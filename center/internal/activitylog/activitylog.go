@@ -55,6 +55,13 @@ const (
 	ResultNotFound = "not_found"
 )
 
+// SnapshotStateReminding is the activity-log display hint SnapshotFromNode
+// emits for a node that is still class-active but has already been reminded at
+// least once ("reminding 2/5"). It is not a lifecycle state and never a
+// canvas-written value; the producer (SnapshotFromNode) and the formatter
+// (app.sessionTestState) share this constant so the literal cannot drift.
+const SnapshotStateReminding = "reminding"
+
 type Snapshot struct {
 	State         string `json:"state"`
 	StateColor    string `json:"stateColor"`
@@ -100,10 +107,16 @@ type Recorder interface {
 
 func SnapshotFromNode(node *sheet.Node, reminderLimit int) Snapshot {
 	if node == nil {
-		return Snapshot{State: sheet.StateDeleted}
+		// No node to describe: report nothing rather than inventing a state
+		// name (the caller phrases the "session is gone" case itself).
+		return Snapshot{}
 	}
-	if node.ReminderedCount > 0 && node.State == sheet.StateWorking {
-		return Snapshot{State: "reminding", StateColor: node.StateColor, ReminderCount: node.ReminderedCount, ReminderLimit: reminderLimit}
+	// "reminding" is an activity-log hint, not a lifecycle state: the session is
+	// still active but has already been reminded at least once. Read the canvas
+	// -written class instead of comparing a state name, so a renamed active
+	// state keeps the hint.
+	if node.ReminderedCount > 0 && node.StateClassValue() == sheet.StateClassActive {
+		return Snapshot{State: SnapshotStateReminding, StateColor: node.StateColor, ReminderCount: node.ReminderedCount, ReminderLimit: reminderLimit}
 	}
 	return Snapshot{State: node.State, StateColor: node.StateColor}
 }

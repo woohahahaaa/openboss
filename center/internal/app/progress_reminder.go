@@ -1,8 +1,10 @@
-// Progress-reminder subsystem (EYE/_design/progress-report.md §3): a periodic
-// scan that reminds working MAIN sessions (no parent) to report progress via
-// boss_progress when they have been silent for the configured interval.
-// Reminders reuse the quiet-reminder send path (send.message type=reminder),
-// so the eye-side duplicate guard and echo suppression behave identically.
+// Progress-reminder helpers: rendering the progress prompt and evaluating one
+// root session for a progress reminder. The drawn canvas owns automatic
+// progress reminders (the entry-3 progress branch) — the former periodic scan
+// fallback is gone; only the manual /api/session/test/remind trigger still
+// drives progressRemindNodeOnce directly. Reminders reuse the quiet-reminder
+// send path (send.message type=reminder), so the eye-side duplicate guard and
+// echo suppression behave identically.
 package app
 
 import (
@@ -13,92 +15,45 @@ import (
 	"time"
 
 	"github.com/woohahahaaa/wogo/center/internal/activitylog"
-	"github.com/woohahahaaa/wogo/center/internal/config"
 	"github.com/woohahahaaa/wogo/center/internal/reminder"
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
 )
 
-// progressReminderScanSec is the wall-clock interval between progress-reminder
-// scans. Far below the 10-minute reminder cadence so sends are timely.
-const progressReminderScanSec = 30
-
-// runProgressReminders is the periodic scan loop. It respects the global
-// monitoring gate: while the switch is off, progress reminders are not sent.
-// loadConfig is called once per scan so updates to the on-disk config (via
-// the /api/config or /api/config/reset endpoints) take effect on the next
-// scan without restarting Center.
-//
-// canvasActive, when non-nil, reports whether the drawn entry-3 topology owns
-// the reminder decision (定时器(周期秒=1) present). While it does, this scan
-// stands down entirely so the canvas's progress branch is the only sender —
-// otherwise every prompt would be sent twice.
-func runProgressReminders(ctx context.Context, sh *sheet.Sheet, sender reminder.Sender, loadConfig func() (config.Config, error), sessLog *EventLog, rtStore reminder.DecisionRecorder, monitorEnabled func() bool, canvasActive func() bool, logf func(string, ...any)) {
-	ticker := time.NewTicker(progressReminderScanSec * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-		if monitorEnabled != nil && !monitorEnabled() {
-			continue
-		}
-		if canvasActive != nil && canvasActive() {
-			continue
-		}
-		cfg, err := loadConfig()
-		if err != nil {
-			logf("progress reminder: reload config: %v", err)
-			continue
-		}
-		scanProgressRemindersOnce(sh, sender, time.Now().Unix(), int64(cfg.ProgressReportRemindMin)*60, cfg.ProgressReportText, sessLog, config.DefaultReminderLimit, rtStore, logf)
-	}
-}
-
-// scanProgressRemindersOnce performs one full evaluation pass and returns how
-// many progress reminders were sent. Exposed for tests.
-func scanProgressRemindersOnce(sh *sheet.Sheet, sender reminder.Sender, now, remindSec int64, tpl string, sessLog *EventLog, reminderLimit int, rtStore reminder.DecisionRecorder, logf func(string, ...any)) int {
-	if remindSec <= 0 {
-		return 0
-	}
-	sent := 0
-	for _, root := range sh.SnapshotRoots() {
-		if progressRemindNodeOnce(sh, sender, root, now, remindSec, tpl, sessLog, reminderLimit, rtStore, logf, true) == "" {
-			sent++
-		}
-	}
-	return sent
-}
-
 // progressRemindNodeOnce evaluates one root session for a progress reminder.
-// Shared by the periodic scan and the manual /api/session/test/remind trigger
-// so a manual send performs exactly the automatic path's send plus the same
-// sheet/activity mutations (anchor touch, activity + decision records, the
-// 100%-progress auto-stop). With respectCadence (periodic scan) the reminder
-// only fires after the configured interval; a manual trigger passes false to
+// Driven by the manual /api/session/test/remind trigger; the automatic path is
+// the canvas's progress branch. With respectCadence=true the reminder only
+// fires after the configured interval; the manual trigger passes false to
 // fire on demand. Returns a short skip reason, or "" when the reminder was
-// sent.
-func progressRemindNodeOnce(sh *sheet.Sheet, sender reminder.Sender, root *sheet.Node, now, remindSec int64, tpl string, sessLog *EventLog, reminderLimit int, rtStore reminder.DecisionRecorder, logf func(string, ...any), respectCadence bool) string {
+// sent. stopSession (may be nil) hands a finished session to the drawn
+// canvas's boss-stop branch: the canvas owns the state/EndAt write, Go only
+// decides that the task is done.
+func progressRemindNodeOnce(sh *sheet.Sheet, sender reminder.Sender, root *sheet.Node, now, remindSec int64, tpl string, sessLog *EventLog, reminderLimit int, rtStore reminder.DecisionRecorder, logf func(string, ...any), respectCadence bool, stopSession func(string)) string {
 	// Eligibility, re-checked at scan time:
 	//   - the session is a root (main) session — subagent sessions never
 	//     report, and child nodes are not scanned at all;
-	//   - the session is working or working subagents (sending to a stopped
-	//     or sick session is pointless).
-	if root.State != sheet.StateWorking && root.State != sheet.StateSubsessionWorking {
+	//   - the session is live: active (working) or waiting (working
+	//     subagents) — sending to a stopped or sick session is pointless.
+	//     Read through the lifecycle class (StateClassValue): a state the
+	//     canvas renamed keeps working as long as its class is live, and a row
+	//     whose class is still empty is never treated as running — the canvas
+	//     1s sweep backfills the class (and Go reads no state name at all).
+	if c := root.StateClassValue(); c != sheet.StateClassActive && c != sheet.StateClassWaiting {
 		sh.ClearProgress(root.SessionID)
 		return "会话未在运行"
 	}
-	// 100% progress or 0s remaining means the task is done: apply the same
-	// stop rule as the canvas (live child → subsession_working, otherwise
-	// stopped) and clear the four progress fields. Completed sessions are
-	// never prompted again.
+	// 100% progress or 0s remaining means the task is done: the state write
+	// (stopped, or subsession_working while a live child is still running) is
+	// the canvas's boss-stop branch decision, so it is dispatched there and
+	// never written by Go. The four progress fields are cleared here so a
+	// completed session is never prompted again.
 	if (root.ProgressPercent != nil && *root.ProgressPercent >= 100) ||
 		(root.RemainingSeconds != nil && *root.RemainingSeconds <= 0) {
-		sh.StopOrSubsession(root.SessionID, now)
+		if stopSession != nil {
+			stopSession(root.SessionID)
+		}
 		sh.ClearProgress(root.SessionID)
 		recordSessionActivity(sessLog, sh, reminderLimit, root.SessionID, activitylog.ActionSessionStopped,
-			"轮询发现任务已 100% / 剩余 0 秒：自动按停止处理")
+			"轮询发现任务已 100% / 剩余 0 秒：停止写入交给画布 boss-tool 分支")
 		return "任务已完成，会话已自动处理"
 	}
 	// C (last progress-reminder time) empty → initialize to now; the first

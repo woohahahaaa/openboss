@@ -17,7 +17,10 @@ import type { Node } from '@xyflow/react';
 import { Plus, Ungroup } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
-import type { GroupSlot } from '@/components/node/group';
+import { ExposedParamsSection, type GroupSlot } from '@/components/node/group';
+import { ParamMenu, PromotedChip } from '@/components/node/function-node';
+import { paramDisplayLabel } from '@/components/node/param-labels';
+import { valueText, type ExposedParam, type ExposedRef, type ParamValue } from '@/components/node/link-check';
 import { useSpotlightKeys } from '@/components/node/search-spotlight';
 
 export interface ForeachData {
@@ -34,7 +37,24 @@ export interface ForeachData {
      *  体内连回容器 = 下一轮；maxLoops / breakCondition 在容器入口判定。 */
     loopKind?: boolean;
     /** 循环容器的配置值（maxLoops / breakCondition），与 function 节点的 values 同形。 */
-    values?: Record<string, string>;
+    values?: Record<string, ParamValue>;
+    /** 容器自身参数的提升状态（maxLoops / breakCondition → 父级面板上的引用）；
+     *  与「内部成员被提升上来」的 exposed 是两回事：这份是容器自己在外面的链接。 */
+    ownExposed?: Record<string, ExposedRef>;
+    /** 容器是否在父容器里（决定自身参数的「暴露到父级」是否可用；
+     *  顶层容器没有父级面板可暴露 → 不出右键菜单）。 */
+    ownHasParent?: boolean;
+    /** 容器自身参数的右键菜单动作：暴露 / 取消暴露 / 跳到父级面板。 */
+    onExposeOwnParam?: (param: string) => void;
+    onUnexposeOwnParam?: (param: string) => void;
+    onFocusParent?: () => void;
+    /** 面板上的暴露参数（编组参数提升）：内部成员被提升上来的值归本容器所有。 */
+    exposed?: ExposedParam[];
+    exposeLinkCount?: (id: string) => number;
+    exposeFlash?: string;
+    onExposeValueChange?: (id: string, value: string) => void;
+    onExposeLabelChange?: (id: string, label: string) => void;
+    onExposeRemove?: (id: string) => void;
     onUngroup?: (gid: string) => void;
     onRename?: (gid: string, title: string) => void;
     onAddPort?: (gid: string, dir: 'in' | 'out') => void;
@@ -98,7 +118,18 @@ export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) 
     const breakOutput = outputs.find((x) => x.breakPort);
     const regularOutputs = outputs.filter((x) => !x.breakPort);
     const cfg = data.values ?? {};
+    // 容器自身参数（循环配置）的右键菜单：暴露到父级 / 取消暴露 / 跳转到父级。
+    // 顶层容器没有父级可暴露、自身也没有已提升参数 → 不拦截右键（原生菜单照常）。
+    const ownExposed = data.ownExposed ?? {};
+    const [paramMenu, setParamMenu] = useState<{ param: 'maxLoops' | 'breakCondition'; x: number; y: number } | null>(null);
+    const openParamMenu = (param: 'maxLoops' | 'breakCondition') => (e: React.MouseEvent) => {
+        if (!ownExposed[param] && !data.ownHasParent) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setParamMenu({ param, x: e.clientX, y: e.clientY });
+    };
     return (
+        <>
         <Card
             className={cn(
                 'w-[300px] overflow-visible gap-0 border-2 border-dashed py-0',
@@ -259,33 +290,93 @@ export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) 
                 {loop && (
                     <section className="border-b border-border px-3 py-2">
                         <div className="pb-1 text-[10px] uppercase tracking-wider text-muted-foreground">循环配置</div>
-                        <label className="flex items-center gap-2 pb-1 text-[11px]">
+                        <label
+                            className="flex items-center gap-2 pb-1 text-[11px]"
+                            onContextMenu={openParamMenu('maxLoops')}
+                            title={
+                                ownExposed.maxLoops
+                                    ? '已提升到父级面板：值在父级面板上维护'
+                                    : data.ownHasParent
+                                      ? '右键：暴露到父级'
+                                      : undefined
+                            }
+                        >
                             <span className="w-14 shrink-0 text-muted-foreground">最大循环</span>
-                            <input
-                                className="nodrag h-6 min-w-0 flex-1 rounded border border-input bg-transparent px-1 font-mono text-[11px] outline-none"
-                                value={cfg.maxLoops ?? ''}
-                                placeholder="10"
-                                onChange={(e) => data.onConfigChange?.('maxLoops', e.target.value)}
-                            />
+                            {ownExposed.maxLoops ? (
+                                <PromotedChip exposed={ownExposed.maxLoops} fallback="10" />
+                            ) : (
+                                <input
+                                    className="nodrag h-6 min-w-0 flex-1 rounded border border-input bg-transparent px-1 font-mono text-[11px] outline-none"
+                                    value={valueText(cfg.maxLoops)}
+                                    placeholder="10"
+                                    onChange={(e) => data.onConfigChange?.('maxLoops', e.target.value)}
+                                />
+                            )}
                         </label>
-                        <label className="flex items-center gap-2 text-[11px]">
+                        <label
+                            className="flex items-center gap-2 text-[11px]"
+                            onContextMenu={openParamMenu('breakCondition')}
+                            title={
+                                ownExposed.breakCondition
+                                    ? '已提升到父级面板：值在父级面板上维护'
+                                    : data.ownHasParent
+                                      ? '右键：暴露到父级'
+                                      : undefined
+                            }
+                        >
                             <span className="w-14 shrink-0 text-muted-foreground">跳出条件</span>
-                            <input
-                                className="nodrag h-6 min-w-0 flex-1 rounded border border-input bg-transparent px-1 font-mono text-[11px] outline-none"
-                                value={cfg.breakCondition ?? ''}
-                                placeholder='例如 {"field":"loopCount","op":">=","value":"3"}'
-                                onChange={(e) => data.onConfigChange?.('breakCondition', e.target.value)}
-                            />
+                            {ownExposed.breakCondition ? (
+                                <PromotedChip exposed={ownExposed.breakCondition} fallback="" />
+                            ) : (
+                                <input
+                                    className="nodrag h-6 min-w-0 flex-1 rounded border border-input bg-transparent px-1 font-mono text-[11px] outline-none"
+                                    value={valueText(cfg.breakCondition)}
+                                    placeholder='例如 {"field":"loopCount","op":">=","value":"3"}'
+                                    onChange={(e) => data.onConfigChange?.('breakCondition', e.target.value)}
+                                />
+                            )}
                         </label>
                         <div className="pt-1 text-[10px] text-muted-foreground/70">
                             留空 = 只靠次数保险丝；满足即从「跳出」口出去。
                         </div>
                     </section>
                 )}
+                <ExposedParamsSection
+                    exposed={data.exposed ?? []}
+                    linkCount={data.exposeLinkCount}
+                    flashId={data.exposeFlash}
+                    onValueChange={data.onExposeValueChange}
+                    onLabelChange={data.onExposeLabelChange}
+                    onRemove={data.onExposeRemove}
+                />
                 <div className="relative flex items-center gap-1.5 border-t border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                     双击进入内部编辑
                 </div>
             </CardContent>
         </Card>
+        {/* 容器自身参数（循环配置）的右键菜单：提升到父容器面板 / 取消 / 跳过去。
+            顶层容器没有可暴露的父级时 openParamMenu 已不打开菜单。 */}
+        {paramMenu && (
+            <ParamMenu
+                at={{ x: paramMenu.x, y: paramMenu.y }}
+                title={`${data.customTitle?.trim() || initialTitle} · ${paramDisplayLabel('Loop', paramMenu.param)}`}
+                exposed={ownExposed[paramMenu.param]}
+                canExpose={!!data.ownHasParent}
+                onClose={() => setParamMenu(null)}
+                onExpose={() => {
+                    setParamMenu(null);
+                    data.onExposeOwnParam?.(paramMenu.param);
+                }}
+                onUnexpose={() => {
+                    setParamMenu(null);
+                    data.onUnexposeOwnParam?.(paramMenu.param);
+                }}
+                onFocusParent={() => {
+                    setParamMenu(null);
+                    data.onFocusParent?.();
+                }}
+            />
+        )}
+        </>
     );
 }

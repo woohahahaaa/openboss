@@ -13,6 +13,7 @@ import (
 
 	"github.com/woohahahaaa/wogo/center/internal/activitylog"
 	"github.com/woohahahaaa/wogo/center/internal/config"
+	"github.com/woohahahaaa/wogo/center/internal/debuglog"
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
 )
 
@@ -51,16 +52,16 @@ type forceRemindSender interface {
 }
 
 // SheetAPI is the narrow view the Queue needs on the activity sheet.
+// State writes are not part of it: the terminal reminder transitions (cap
+// reached → sick, send failures exceeded → remind_failed) are canvas events
+// dispatched through the StateDispatcher — the drawn flow owns every state
+// write. Only the queue's own bookkeeping (counts, cooldowns) is written to
+// the sheet.
 type SheetAPI interface {
 	// Find re-fetches a node by ID; lets the queue see fresh state at dispatch time.
 	Find(id string) (*sheet.Node, bool)
 	// IncReminderedCount atomically increments the reminded count and returns the new value.
 	IncReminderedCount(id string) int
-	// MarkSick retains a node after the reminder cap and stops its lifecycle.
-	MarkSick(id string, now int64)
-	// MarkRemindFailed puts a node whose reminder sends failed too many times
-	// in a row into the failed-in-reminding state (a stopped substate).
-	MarkRemindFailed(id string, now int64)
 	// SetLastRemindedAt records the timestamp of a successful reminder send.
 	SetLastRemindedAt(id string, at int64)
 }
@@ -92,6 +93,10 @@ type Queue struct {
 	// package): while it reports false, dequeued reminders are dropped instead
 	// of dispatched. nil means monitoring is always on.
 	monitorEnabled func() bool
+	// dispatchState hands a terminal transition to the canvas as an event
+	// (reminder_sick / remind_failed): the drawn flow owns the state write.
+	// nil = no canvas wired; the queue keeps its bookkeeping and logs the gap.
+	dispatchState func(sessionID, eventType string)
 
 	mu      sync.Mutex
 	items   []string
@@ -170,6 +175,27 @@ func (q *Queue) SetActivityRecorder(recorder activitylog.Recorder) {
 // Nil-safe: without one the queue dispatches normally.
 func (q *Queue) SetMonitorEnabled(f func() bool) {
 	q.monitorEnabled = f
+}
+
+// SetStateDispatch installs the callback that hands the queue's terminal
+// transitions to the canvas: eventType reminder_sick when the per-session
+// reminder cap is reached, remind_failed when the send-failure threshold is
+// hit. The queue decides when (its bookkeeping is unchanged) and the drawn
+// flow writes what. Nil-safe: without one the decision is logged and no state
+// is written — Go never falls back to a direct state write.
+func (q *Queue) SetStateDispatch(fn func(sessionID, eventType string)) {
+	q.dispatchState = fn
+}
+
+// dispatch hands one state event to the canvas; without a wired dispatcher
+// the decision is logged so the lost transition is visible, never written
+// from here.
+func (q *Queue) dispatch(sessionID, eventType string) {
+	if q.dispatchState == nil {
+		q.logf("reminder: %s: no canvas state dispatch wired, %s not written", sessionID, eventType)
+		return
+	}
+	q.dispatchState(sessionID, eventType)
 }
 
 // SetTemplate installs the reminder body template used at dispatch time. An
@@ -318,8 +344,11 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 		}
 		return
 	}
-	if node.State != sheet.StateWorking {
-		// Stopped and sick sessions are exempt from reminders; the poller evicts them.
+	if node.StateClassValue() != sheet.StateClassActive {
+		// Only a session the canvas classifies as active is remindable: stopped
+		// and sick sessions (and any renamed terminal state) are exempt. The
+		// class is written by the canvas next to the state, so renaming a state
+		// never silently disables reminders.
 		if q.decisions != nil {
 			q.decisions.AppendDecision("", sessionID, "remind_skip", fmt.Sprintf("会话未在运行（当前状态 %s）", node.State))
 		}
@@ -383,8 +412,9 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	// lifecycle, drops the node out of the parent's subsession_working
 	// reconciliation (a sick node is not a live child), and the node is
 	// evicted by the stop-grace window like before. The frontend labels this
-	// state "remind exhausted".
-	q.sheet.MarkSick(sessionID, q.now().Unix())
+	// state "remind exhausted". The sick write itself is the canvas's
+	// reminder_sick branch (entry-1 route).
+	q.dispatch(sessionID, "reminder_sick")
 	if q.decisions != nil {
 		q.decisions.AppendDecision("", sessionID, "remind_maxed", "limit reached")
 	}
@@ -504,11 +534,13 @@ func (q *Queue) requeueIfDue(sessionID string) {
 // with the transition so the debug console shows why the session could not
 // be reminded.
 func (q *Queue) markRemindFailedAfterSendFailures(sessionID string, failures int, lastErr error) {
-	q.sheet.MarkRemindFailed(sessionID, q.now().Unix())
+	// The state write is the canvas's remind_failed branch (entry-1 route);
+	// the queue only decides that the threshold was hit.
+	q.dispatch(sessionID, "remind_failed")
 	q.clearFailure(sessionID)
 	detail := fmt.Sprintf("send failed %d times in a row: %v", failures, lastErr)
 	if q.decisions != nil {
-		q.decisions.AppendDecision("", sessionID, "remind_failed", detail)
+		q.decisions.AppendDecision("", sessionID, debuglog.DecisionRemindFailed, detail)
 	}
 	q.logf("reminder: %s: marked failed-in-reminding after %d consecutive send failures: %v", sessionID, failures, lastErr)
 }

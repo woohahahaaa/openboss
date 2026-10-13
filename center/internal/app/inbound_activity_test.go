@@ -122,7 +122,7 @@ func TestInboundActivityActionUnknownFrameFallsBack(t *testing.T) {
 func TestInboundActivityRecordSkipsSidelessAndLogsSessioned(t *testing.T) {
 	log := NewEventLog()
 	sh := sheet.New(5, nil)
-	sh.UpsertActiveFor("opencode", "S1", nil, 1700000000)
+	seedActiveFor(sh, "opencode", "S1", nil, 1700000000)
 
 	inboundActivityRecord(log, sh, 10, envWith(t, protocol.EventHeartbeat, protocol.HeartbeatDetail{}, ""))
 	if got := log.Entries(""); len(got) != 0 {

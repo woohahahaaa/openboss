@@ -36,6 +36,11 @@ func TestEntry3ChainReminders(t *testing.T) {
 	}
 	// I is a parent with a live child; J is a stale subsession_working parent.
 	sh.EnsureNodeForHost("opencode", "h1", "I-child", []string{"I"})
+	// The canvas writes the class next to the state; the live-child check reads
+	// only the stored class.
+	if c, ok := sh.Find("I-child"); ok {
+		c.StateClass = sheet.StateClassActive
+	}
 	edit := func(id, f, v string) {
 		base.EditSheet(base.SheetOption{Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: id, WriteField: f, NewValue: v, Mode: "writeThenRead"})
 	}
@@ -69,7 +74,7 @@ func TestEntry3ChainReminders(t *testing.T) {
 	if sentTo("A") != 1 || reminded("A") != 1 {
 		t.Fatalf("A 安静达标应发 1 次并记 1：发送=%d 计数=%d", sentTo("A"), reminded("A"))
 	}
-	if state("B") != sheet.StateSick {
+	if state("B") != "sick" {
 		t.Fatalf("B 第 10 次应置 sick，got %q（发送=%d 计数=%d）", state("B"), sentTo("B"), reminded("B"))
 	}
 	if sentTo("C") != 0 {
@@ -81,7 +86,7 @@ func TestEntry3ChainReminders(t *testing.T) {
 	if sentTo("F") != 1 || remindedAt("F") < now-10 {
 		t.Fatalf("F 进度到间隔应发并刷新 C：发送=%d C=%d", sentTo("F"), remindedAt("F"))
 	}
-	if state("G") != sheet.StateStopped {
+	if state("G") != "stopped" {
 		t.Fatalf("G 进度 100%% 应停，got %q", state("G"))
 	}
 	if n, _ := sh.Find("G"); n.ProgressReportedAt != 0 || n.ProgressPercent != nil || n.RemainingSeconds != nil || n.ProgressRemindedAt != 0 {
@@ -90,10 +95,10 @@ func TestEntry3ChainReminders(t *testing.T) {
 	if sentTo("H") != 0 {
 		t.Fatalf("H 冻结不该发")
 	}
-	if state("I") != sheet.StateSubsessionWorking {
+	if state("I") != "subsession_working" {
 		t.Fatalf("I 有活跃子会话应置 subsession_working，got %q", state("I"))
 	}
-	if state("J") != sheet.StateWorking {
+	if state("J") != "working" {
 		t.Fatalf("J 无活跃子会话应退回 working，got %q", state("J"))
 	}
 }
@@ -111,6 +116,9 @@ func TestEntry3ProgressFullWithLiveChild(t *testing.T) {
 	defer base.SetRuntime(nil)
 	sh.EnsureNodeForHost("opencode", "h1", "P", nil)
 	sh.EnsureNodeForHost("opencode", "h1", "PC", []string{"P"})
+	if pc, ok := sh.Find("PC"); ok {
+		pc.StateClass = sheet.StateClassActive // 画布写入的类别
+	}
 	now := time.Now().Unix()
 	base.EditSheet(base.SheetOption{
 		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "P",
@@ -127,7 +135,7 @@ func TestEntry3ProgressFullWithLiveChild(t *testing.T) {
 		t.Fatalf("RunPoll1: %v", err)
 	}
 	pn, _ := sh.Find("P")
-	if pn.State != sheet.StateSubsessionWorking {
+	if pn.State != "subsession_working" {
 		t.Fatalf("有活跃子应先提升 subsession_working，got %q", pn.State)
 	}
 	if pn.ProgressPercent == nil || *pn.ProgressPercent != 100 {
@@ -137,20 +145,20 @@ func TestEntry3ProgressFullWithLiveChild(t *testing.T) {
 	// 子会话停止：先退回 working，下一轮才 stopped + 清空。
 	base.EditSheet(base.SheetOption{
 		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "PC",
-		WriteField: "State", NewValue: "stopped", Mode: "writeThenRead",
+		WriteField: "State;StateClass", NewValue: "stopped;terminal", Mode: "writeThenRead",
 	})
 	if err := eng.RunPoll(map[string]any{}); err != nil {
 		t.Fatalf("RunPoll2: %v", err)
 	}
 	pn, _ = sh.Find("P")
-	if pn.State != sheet.StateWorking {
+	if pn.State != "working" {
 		t.Fatalf("子会话结束后应退回 working，got %q", pn.State)
 	}
 	if err := eng.RunPoll(map[string]any{}); err != nil {
 		t.Fatalf("RunPoll3: %v", err)
 	}
 	pn, _ = sh.Find("P")
-	if pn.State != sheet.StateStopped {
+	if pn.State != "stopped" {
 		t.Fatalf("第 3 轮应 stopped，got %q", pn.State)
 	}
 	if pn.ProgressReportedAt != 0 || pn.ProgressPercent != nil || pn.RemainingSeconds != nil || pn.ProgressRemindedAt != 0 {

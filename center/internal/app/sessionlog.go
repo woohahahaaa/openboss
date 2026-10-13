@@ -50,10 +50,15 @@ func sessionLogColor(sh *sheet.Sheet, sessionID string) string {
 // sessionLogState renders the entry-state column from the live sheet node —
 // the same state the activity sheet shows. Historical per-entry snapshots are
 // not retained in the unified log (v1 simplification, documented).
+//
+// A session that is no longer on the sheet has no state value: return "" and
+// let the view show its neutral placeholder. Inventing a state name here (the
+// old deleted-state fallback) would fabricate lifecycle vocabulary the canvas
+// may have renamed away.
 func sessionLogState(sh *sheet.Sheet, sessionID string, reminderLimit int) string {
 	node, ok := sh.Find(sessionID)
 	if !ok {
-		return sheet.StateDeleted
+		return ""
 	}
 	return sessionTestState(activitylog.SnapshotFromNode(node, reminderLimit))
 }
@@ -194,12 +199,20 @@ func sessionLogAction(e debuglog.DebugEvent) (origin, action string, ok bool) {
 					return "Center", "提醒跳过：" + e.Detail, true
 				}
 				return "Center", "提醒跳过", true
-			case "remind_failed":
+			case debuglog.DecisionRemindFailed:
 				return "Center", "提醒多次失败，标记异常", true
 			}
 		case debuglog.TypeWatchdogProgress:
 			return "Center", "进度提醒已发送", true
 		case debuglog.TypeWatchdogError:
+			// "error" is the real Center error decision; any other kind that
+			// lands here is unmapped vocabulary (a new node action, or a
+			// decision key renamed upstream). Surface the raw kind verbatim
+			// instead of mislabelling it as a generic error — the debug
+			// console falls back to the raw event string the same way.
+			if e.Event != "" && e.Event != "error" {
+				return "Center", e.Event, true
+			}
 			return "Center", "错误", true
 		case debuglog.TypeSubsessionWorking:
 			return "Center", "发现 sub session working", true

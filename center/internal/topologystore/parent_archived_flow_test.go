@@ -29,12 +29,6 @@ func TestBuiltinFlowParentArchived(t *testing.T) {
 			WriteField: "State", NewValue: state, Mode: "writeThenRead",
 		})
 	}
-	for _, id := range []string{"C", "R", "C2", "C3", "P3", "E", "E2"} {
-		writeState(id, sheet.StateWorking)
-	}
-	writeState("P", sheet.StateArchived)
-	writeState("P2", sheet.StateArchived)
-
 	// 轮询剧本：C2 自己的结果 archived（优先）；E/E2 查询出错（system_error）；
 	// 父 P/P2 由 EYE 上报 archived；其余 ok。
 	res := map[string]string{"C2": "archived", "P": "archived", "P2": "archived", "E": "error", "E2": "error"}
@@ -48,6 +42,13 @@ func TestBuiltinFlowParentArchived(t *testing.T) {
 		},
 	})
 	defer base.SetRuntime(nil)
+	// 落表行走画布写入面，先绑定活动表运行时再写（Go 不再给新行写默认状态：
+	// 创建出来的行状态为空，播种必须显式写）。
+	for _, id := range []string{"C", "R", "C2", "C3", "P3", "E", "E2"} {
+		writeState(id, "working")
+	}
+	writeState("P", "archived")
+	writeState("P2", "archived")
 
 	eng, err := base.NewEngine(BuiltinDefaultFlow(), nodelogic.NodeRunner)
 	if err != nil {
@@ -64,30 +65,30 @@ func TestBuiltinFlowParentArchived(t *testing.T) {
 		}
 		return n.State, n.StateColor
 	}
-	if s, _ := state("C"); s != sheet.StateParentArchived {
+	if s, _ := state("C"); s != "parent_archived" {
 		t.Fatalf("C (parent archived) → %q, want parent_archived", s)
 	}
 	if _, c := state("C"); c != "#868686" {
 		t.Fatalf("C StateColor = %q, want #868686", c)
 	}
-	if s, _ := state("C2"); s != sheet.StateArchived {
+	if s, _ := state("C2"); s != "archived" {
 		t.Fatalf("C2 (own archived) → %q, want archived (own beats parent)", s)
 	}
-	if s, _ := state("C3"); s != sheet.StateWorking {
+	if s, _ := state("C3"); s != "working" {
 		t.Fatalf("C3 (parent working) → %q, want working", s)
 	}
-	if s, _ := state("R"); s != sheet.StateWorking {
+	if s, _ := state("R"); s != "working" {
 		t.Fatalf("R (root) → %q, want working", s)
 	}
 	// 查询出错有防抖：一轮出错不再直接落 system_error（连续 3 轮才落，
 	// 期间保持原状态），父归档判定也不参与。
-	if s, _ := state("E"); s != sheet.StateWorking {
+	if s, _ := state("E"); s != "working" {
 		t.Fatalf("E (one query error, parent archived) → %q, want working (debounce)", s)
 	}
-	if s, _ := state("E2"); s != sheet.StateWorking {
+	if s, _ := state("E2"); s != "working" {
 		t.Fatalf("E2 (one query error) → %q, want working (debounce)", s)
 	}
-	if s, _ := state("P"); s != sheet.StateArchived {
+	if s, _ := state("P"); s != "archived" {
 		t.Fatalf("P mutated to %q, want archived", s)
 	}
 	// 第三轮连续出错 → 防抖阈值到达，落 system_error（终态宽限之后由
@@ -97,10 +98,10 @@ func TestBuiltinFlowParentArchived(t *testing.T) {
 			t.Fatalf("RunPollResult #%d: %v", i+2, err)
 		}
 	}
-	if s, _ := state("E"); s != sheet.StateError {
+	if s, _ := state("E"); s != "system_error" {
 		t.Fatalf("E after 3 error cycles → %q, want system_error", s)
 	}
-	if s, _ := state("E2"); s != sheet.StateError {
+	if s, _ := state("E2"); s != "system_error" {
 		t.Fatalf("E2 after 3 error cycles → %q, want system_error", s)
 	}
 }

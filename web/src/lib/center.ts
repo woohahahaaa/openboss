@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentEntry, AgentInfo, CenterState, ProcessLocation, ProcessSummary, SheetNode } from './types';
+import { stateClassOf } from './types';
 import { useMonitor } from './monitor';
 
 interface UseCenterStateResult {
@@ -174,7 +175,7 @@ function walkSnapshot(nodes: SheetNode[] | undefined, triggered: Set<string>): v
     for (const node of nodes ?? []) {
         const age =
             node.lastWorkingAt > 0 ? Math.max(0, Math.floor(Date.now() / 1000) - node.lastWorkingAt) : 0;
-        const overdue = node.state === 'working' && node.quietSeconds > 0 && age >= node.quietSeconds;
+        const overdue = stateClassOf(node) === 'active' && node.quietSeconds > 0 && age >= node.quietSeconds;
         if (overdue) {
             if (!triggered.has(node.sessionID)) {
                 triggered.add(node.sessionID);

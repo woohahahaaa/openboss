@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -14,39 +15,60 @@ import (
 // 画布执行引擎
 // ---------------------------------------------------------------------------
 
+// flowParam 是节点函数声明的参数（画布落盘时随节点实例一起存进
+// data.node.params[]）：引擎只用它做「悬空链接回落默认值」与链接类型校验。
+type flowParam struct {
+	Name        string   `json:"name"`
+	Type        string   `json:"type"`
+	HasDefault  bool     `json:"hasDefault"`
+	DefaultText string   `json:"defaultText"`
+	Enum        []string `json:"enum"`
+}
+
+// flowNodeData 是节点 data 段在引擎视图的投影。
+type flowNodeData struct {
+	Node struct {
+		ID     string      `json:"id"`
+		Name   string      `json:"name"`
+		Params []flowParam `json:"params"`
+	} `json:"node"`
+	Title       string   `json:"title"`
+	CustomTitle string   `json:"customTitle"`
+	Children    []string `json:"children"`
+	ArrayField  string   `json:"arrayField"`
+	// BuiltinArray：端口节点专用——foreach 内置的「等待遍历的数组」输入口
+	// （绿色、唯一、不可删）。引擎靠它区分「数组入口」（保持指向容器触发
+	// 逐元素执行）与「常规输入口」（改写成直达成员，当变量/常量用）。
+	BuiltinArray bool   `json:"builtinArray"`
+	PortOf       string `json:"portOf"`
+	// Values：画布配置值。值有两种形态——字面量字符串，或指向某个祖先容器
+	// 暴露参数的链接对象（{"$expose":"e1"}，见 expose.go）。
+	Values map[string]paramValue `json:"values"`
+	// Exposed：容器面板上暴露出来的参数（只有带子节点的容器会用）。
+	Exposed []exposedParam `json:"exposed"`
+	// Parent：成员归属的父容器 id（编组/容器内的节点才有）。
+	Parent string `json:"parent"`
+	// Deprecated：前端扫描发现该节点对应的函数已被删除（历史画布残留）。
+	// 引擎构建时跳过该节点（连同它的边），链路其余部分照常执行。
+	Deprecated bool `json:"deprecated"`
+	// LoopKind：循环容器（仍是 foreach 家族的可执行容器盒）——数据进容器
+	// 即跑一轮「循环体」；内部连回容器 = 下一轮；跳出条件/最大循环在容器
+	// 入口判定（复用 Loop 节点实现），跳出时从内置「跳出」口下发。
+	LoopKind bool `json:"loopKind"`
+	// DataPort / BreakPort：端口节点专用标记——循环容器的内置「数据」输入口
+	// 与「跳出」输出口。
+	DataPort  bool `json:"dataPort"`
+	BreakPort bool `json:"breakPort"`
+}
+
 // flowNode 是画布节点在引擎视图的最小投影（浏览器 persistFlow 的字段）。
 // 两种节点：function（扫描出来的节点函数）与 foreach（可执行容器——像编组
 // 一样把一个「逐条处理」的子流程装在里面，数组从容器进入，内部节点按元素
 // 各跑一遍）。
 type flowNode struct {
-	ID   string `json:"id"`
-	Type string `json:"type"`
-	Data struct {
-		Node struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		} `json:"node"`
-		Title      string   `json:"title"`
-		Children   []string `json:"children"`
-		ArrayField string   `json:"arrayField"`
-		// BuiltinArray：端口节点专用——foreach 内置的「等待遍历的数组」输入口
-		// （绿色、唯一、不可删）。引擎靠它区分「数组入口」（保持指向容器触发
-		// 逐元素执行）与「常规输入口」（改写成直达成员，当变量/常量用）。
-		BuiltinArray bool              `json:"builtinArray"`
-		PortOf       string            `json:"portOf"`
-		Values       map[string]string `json:"values"`
-		// Deprecated：前端扫描发现该节点对应的函数已被删除（历史画布残留）。
-		// 引擎构建时跳过该节点（连同它的边），链路其余部分照常执行。
-		Deprecated bool `json:"deprecated"`
-		// LoopKind：循环容器（仍是 foreach 家族的可执行容器盒）——数据进容器
-		// 即跑一轮「循环体」；内部连回容器 = 下一轮；跳出条件/最大循环在容器
-		// 入口判定（复用 Loop 节点实现），跳出时从内置「跳出」口下发。
-		LoopKind bool `json:"loopKind"`
-		// DataPort / BreakPort：端口节点专用标记——循环容器的内置「数据」输入口
-		// 与「跳出」输出口。
-		DataPort  bool `json:"dataPort"`
-		BreakPort bool `json:"breakPort"`
-	} `json:"data"`
+	ID   string       `json:"id"`
+	Type string       `json:"type"`
+	Data flowNodeData `json:"data"`
 }
 
 // isContainer 报告该节点是否为可执行容器（Foreach 容器；循环容器是它的分支）。
@@ -105,6 +127,15 @@ type Engine struct {
 	nodes  map[string]flowNode
 	outs   map[string][]flowEdge // source -> edges
 	runner NodeRunner
+	// all：全量节点表（含编组、端口节点、已废弃节点）——暴露参数解析与链接
+	// 完整性校验要沿 data.parent 找到承载暴露 id 的容器。
+	all map[string]flowNode
+	// danglingReported：悬空暴露链接的上报去重（扫表链每秒执行，同一条
+	// 问题只报一次）。
+	danglingReported *sync.Map
+	// linkIssues：构建时发现的链接完整性告警（悬空 / 类型不匹配）。硬错误
+	// （循环提升）直接让构建失败，不会留在这里。
+	linkIssues []LinkIssue
 	// collectEdges：成员 → foreach 输出端口的内边（源为成员节点）。运行期成员
 	// 产出到达输出端口时，按「容器 + 端口」把值收集起来，遍历结束后聚合成数组
 	// 一次性发往下游（gout:<portId>）。
@@ -124,8 +155,16 @@ type Engine struct {
 // Deprecated 列出构建时被跳过的已废弃节点（人类可读标签）。
 func (e *Engine) Deprecated() []string { return e.skipped }
 
+// LinkIssues 列出构建时发现的链接完整性告警（暴露参数悬空 / 类型不匹配）。
+// 悬空链接执行期回落到参数声明默认值，这里只是把问题暴露给宿主上报。
+func (e *Engine) LinkIssues() []LinkIssue { return e.linkIssues }
+
 // ErrCycle：画布存在非法自循环链路（环上的边前端已标红），引擎拒绝构建。
 var ErrCycle = errors.New("画布存在非法自循环链路（连线已标红）")
+
+// ErrExposeLink：画布存在非法的暴露参数链接（循环提升——把容器的参数提升给
+// 它自己内部的容器），引擎拒绝构建。
+var ErrExposeLink = errors.New("画布存在非法的暴露参数链接")
 
 // NewEngine 解析 flow 文档 JSON；仅保留 type=function 的可执行节点。
 // 编组（group）与端口（group-input/group-output）节点本身不可执行，但跨组
@@ -146,13 +185,24 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 		all[n.ID] = n
 	}
 	e := &Engine{
-		nodes:          map[string]flowNode{},
-		outs:           map[string][]flowEdge{},
-		collectEdges:   map[string][]flowEdge{},
-		collectAt:      map[string]string{},
-		loopBreakEdges: map[string][]flowEdge{},
-		groupChildren:  map[string][]string{},
-		runner:         runner,
+		nodes:            map[string]flowNode{},
+		outs:             map[string][]flowEdge{},
+		all:              all,
+		danglingReported: &sync.Map{},
+		collectEdges:     map[string][]flowEdge{},
+		collectAt:        map[string]string{},
+		loopBreakEdges:   map[string][]flowEdge{},
+		groupChildren:    map[string][]string{},
+		runner:           runner,
+	}
+	// 链接完整性校验（暴露参数）：硬错误（循环提升）拒绝构建——与自循环
+	// 链路同一个口径；悬空/类型不匹配只记告警，执行期按声明默认值回落。
+	issues := validateExpose(doc, all)
+	for _, is := range issues {
+		if is.Hard() {
+			return nil, fmt.Errorf("%w：%s", ErrExposeLink, is.Text)
+		}
+		e.linkIssues = append(e.linkIssues, is)
 	}
 	for _, n := range doc.Nodes {
 		if n.Type == "group" {
@@ -383,7 +433,7 @@ func (e *Engine) Timers() []TimerSpec {
 		if n.Data.Node.Name != "Timer" {
 			continue
 		}
-		sec, err := strconv.Atoi(strings.TrimSpace(n.Data.Values["periodSeconds"]))
+		sec, err := strconv.Atoi(strings.TrimSpace(e.paramText(n, "periodSeconds")))
 		if err != nil || sec <= 0 {
 			continue
 		}
@@ -422,7 +472,7 @@ func (e *Engine) timerTriggers(sec string) []string {
 	out := []string{}
 	for _, id := range ids {
 		n := e.nodes[id]
-		if n.Data.Node.Name == "Timer" && strings.TrimSpace(n.Data.Values["periodSeconds"]) == sec {
+		if n.Data.Node.Name == "Timer" && strings.TrimSpace(e.paramText(n, "periodSeconds")) == sec {
 			out = append(out, id)
 		}
 	}
@@ -436,7 +486,7 @@ func (e *Engine) timerTriggers(sec string) []string {
 // sending reminders before it is rebuilt from the new default.
 func (e *Engine) LegacyProgressCanvas() bool {
 	for _, n := range e.nodes {
-		for _, v := range n.Data.Values {
+		for _, v := range e.resolveValues(n) {
 			if strings.Contains(v, "sinceProgressAnchorSec") || strings.Contains(v, "ProgressAnchorAt") {
 				return true
 			}
@@ -514,7 +564,7 @@ func (e *Engine) runFrom(start string, event map[string]any) error {
 		if n.Data.Node.Name != "Constant" {
 			continue
 		}
-		out, err := e.runner(ctxOf(n, nil, aux))
+		out, err := e.runner(e.ctxOf(n, nil, aux))
 		if err != nil {
 			return fmt.Errorf("节点 %s(%s) 执行: %w", n.ID, n.Data.Node.Name, err)
 		}
@@ -596,7 +646,7 @@ func (e *Engine) drain(queue []qEntry, aux map[string]map[string]any, rs *runSta
 			}
 			continue
 		}
-		out, err := e.runner(ctxOf(n, cur.packet, aux))
+		out, err := e.runner(e.ctxOf(n, cur.packet, aux))
 		if err != nil {
 			return fmt.Errorf("节点 %s(%s) 执行: %w", n.ID, n.Data.Node.Name, err)
 		}
@@ -717,7 +767,7 @@ func (e *Engine) containerRoots(c flowNode) []string {
 // 循环体跑完后，链路若把包连回容器（一条 target=容器的边），即代表下一轮，
 // 引擎会再次进这里判门槛。
 func (e *Engine) runLoopContainer(c flowNode, packet any, q *[]qEntry, aux map[string]map[string]any, rs *runState) error {
-	out, err := e.runner(NodeContext{ID: c.ID, Name: "Loop", Values: c.Data.Values, Packet: packet})
+	out, err := e.runner(NodeContext{ID: c.ID, Name: "Loop", Values: e.resolveValues(c), Packet: packet})
 	if err != nil {
 		return fmt.Errorf("循环容器 %s 门槛执行: %w", c.label(), err)
 	}
@@ -841,12 +891,14 @@ func popDelay(out any) (time.Duration, bool) {
 	}
 }
 
-// ctxOf 组装一次节点执行上下文。
-func ctxOf(n flowNode, packet any, aux map[string]map[string]any) NodeContext {
+// ctxOf 组装一次节点执行上下文。参数值在这里做一次「暴露链接解析」：被提升
+// 到父容器的参数取容器上的当前值，悬空链接回落到声明默认值——只为本次执行
+// 构造副本，画布数据（data.values）永不被改写。
+func (e *Engine) ctxOf(n flowNode, packet any, aux map[string]map[string]any) NodeContext {
 	return NodeContext{
 		ID:     n.ID,
 		Name:   n.Data.Node.Name,
-		Values: n.Data.Values,
+		Values: e.resolveValues(n),
 		Packet: packet,
 		Aux:    aux,
 	}

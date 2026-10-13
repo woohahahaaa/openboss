@@ -175,8 +175,11 @@ func sessionTestResult(result string) string {
 }
 
 func sessionTestState(snapshot activitylog.Snapshot) string {
-	if snapshot.State == "reminding" && snapshot.ReminderLimit > 0 {
-		return "reminding " + strconv.Itoa(snapshot.ReminderCount) + "/" + strconv.Itoa(snapshot.ReminderLimit)
+	// The reminding pseudo-state is produced by activitylog.SnapshotFromNode;
+	// read the shared constant so a change there cannot silently drop the
+	// count format here.
+	if snapshot.State == activitylog.SnapshotStateReminding && snapshot.ReminderLimit > 0 {
+		return activitylog.SnapshotStateReminding + " " + strconv.Itoa(snapshot.ReminderCount) + "/" + strconv.Itoa(snapshot.ReminderLimit)
 	}
 	return snapshot.State
 }

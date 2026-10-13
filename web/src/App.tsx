@@ -17,7 +17,7 @@ import { InstallAgentModal } from '@/components/modals/InstallAgentModal';
 import { NotificationsModal } from '@/components/modals/NotificationsModal';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import { ProcessSwitchConfirmModal } from '@/components/modals/ProcessSwitchConfirmModal';
-import { Broom, Skull } from 'lucide-react';
+import { Broom } from 'lucide-react';
 import { fetchConfig } from '@/lib/api';
 import {
     useFrozenCenterState,
@@ -34,7 +34,7 @@ import { useUpdateStatus } from '@/lib/update';
 import { useEyeUpdates } from '@/lib/eye-update';
 import { useIsMobile } from '@/lib/mobile';
 import type { ProcessSummary, AgentInfo, EyeSessionSummary, SheetNode } from '@/lib/types';
-import { hostLabel } from '@/lib/types';
+import { hostLabel, stateClassOf } from '@/lib/types';
 
 type ModalKind = 'settings' | 'notifications' | null;
 
@@ -246,26 +246,22 @@ const handleSelectAgent = (info: AgentInfo) => {
         });
     };
 
+    // The header's single cleanup action: clear ALL of the selected agent's
+    // sessions (empty agent = every agent). It removes sessions that are still
+    // running too, so the user confirms first. window.confirm is the codebase's
+    // existing guard for destructive one-shot actions (see DebugConsolePage).
     const handlePurgeSessions = async () => {
+        if (
+            !window.confirm(
+                '清空该 Agent 的全部 session（仅清空数据，不改动状态）？运行中的 session 也会被一并清除。',
+            )
+        ) {
+            return;
+        }
         const response = await fetch('/api/session/purge', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ agent: selection?.agent ?? '' }),
-        });
-        if (!response.ok) {
-            push({ text: '清除失败', kind: 'error' });
-            return;
-        }
-        const result = (await response.json()) as { removed: number };
-        push({ text: `已清除 ${result.removed} 个 session`, kind: 'success' });
-        refresh();
-    };
-
-    const handleClearAllSessions = async () => {
-        const response = await fetch('/api/session/purge', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ agent: selection?.agent ?? '', all: true }),
         });
         if (!response.ok) {
             push({ text: '清空失败', kind: 'error' });
@@ -447,20 +443,11 @@ const handleSelectAgent = (info: AgentInfo) => {
                         <button
                             type="button"
                             className="wg-purge-btn"
-                            aria-label="清除 finished（system_error / deleted / archived / parent_archived / stopped / remind_failed）session"
-                            title="清除 finished（system_error / deleted / archived / parent_archived / stopped / remind_failed）session"
+                            aria-label="清空该 Agent 的全部 session（仅清空数据，不改动状态）"
+                            title="清空该 Agent 的全部 session（仅清空数据，不改动状态）"
                             onClick={() => void handlePurgeSessions()}
                         >
                             <Broom size={15} strokeWidth={2} />
-                        </button>
-                        <button
-                            type="button"
-                            className="wg-purge-btn"
-                            aria-label="清空该 Agent 的全部 session"
-                            title="清空该 Agent 的全部 session（仅清空数据，不改动状态）"
-                            onClick={() => void handleClearAllSessions()}
-                        >
-                            <Skull size={15} strokeWidth={2} />
                         </button>
                     </span>
                 </div>
@@ -656,13 +643,16 @@ function locationOf(info: AgentInfo): string {
     return hostLabel(p.location, p.groupID);
 }
 
-/** Total / working / sick counts for an agent's session snapshot. */
+/** Total / working / sick counts for an agent's session snapshot. Working =
+ *  the live classes (active/waiting); sick = un-classed (sick carries no
+ *  class), so renamed live and sick states keep counting correctly. */
 function sessionCensus(snapshot: SheetNode[] | undefined): { total: number; working: number; sick: number } {
     const acc = { total: 0, working: 0, sick: 0 };
     for (const n of snapshot ?? []) {
         acc.total += 1;
-        if (n.state === 'working' || n.state === 'subsession_working') acc.working += 1;
-        if (n.state === 'sick') acc.sick += 1;
+        const cls = stateClassOf(n);
+        if (cls === 'active' || cls === 'waiting') acc.working += 1;
+        else if (cls === '') acc.sick += 1;
     }
     return acc;
 }

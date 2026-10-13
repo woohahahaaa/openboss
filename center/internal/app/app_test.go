@@ -16,10 +16,13 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/agentregistry"
 	"github.com/woohahahaaa/wogo/center/internal/debuglog"
 	"github.com/woohahahaaa/wogo/center/internal/installer"
+	"github.com/woohahahaaa/wogo/center/internal/nodelogic"
+	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
 	"github.com/woohahahaaa/wogo/center/internal/overrides"
 	"github.com/woohahahaaa/wogo/center/internal/protocol"
 	"github.com/woohahahaaa/wogo/center/internal/reminderstate"
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
+	"github.com/woohahahaaa/wogo/center/internal/topologystore"
 	"github.com/woohahahaaa/wogo/center/internal/wsserver"
 )
 
@@ -154,14 +157,74 @@ func newTestSheet(t *testing.T) (*sheet.Sheet, *overrides.Store, chan string) {
 	return sh, ov, make(chan string, 8)
 }
 
+// seedActive replaced the deleted activity writer in fixtures: it wires the
+// node chain through the live state-neutral observer and stamps the activity
+// clock (the observer itself never moves it).
+func seedActive(sh *sheet.Sheet, id string, ancestors []string, now int64) *sheet.Node {
+	return seedActiveFor(sh, "", id, ancestors, now)
+}
+
+// seedActiveFor is seedActive with the reporting agent recorded.
+func seedActiveFor(sh *sheet.Sheet, agent, id string, ancestors []string, now int64) *sheet.Node {
+	n := sh.EnsureNodeForHost(agent, "", id, ancestors)
+	if n == nil {
+		return nil
+	}
+	sh.SetLastActivityAt(id, now)
+	for _, a := range ancestors {
+		if a == "" || a == id {
+			break
+		}
+		sh.SetLastActivityAt(a, now)
+	}
+	return n
+}
+
+// stampCanvasState stamps a canvas-written lifecycle tuple on a row: the state
+// label, its class and its colour all belong to the drawn flow, so a fixture
+// that wants a labelled row applies the same fields a canvas write node would
+// (Go declares no state name and writes none).
+func stampCanvasState(sh *sheet.Sheet, id, state, class, color string) {
+	n, ok := sh.Find(id)
+	if !ok {
+		return
+	}
+	n.State = state
+	n.StateClass = class
+	n.StateColor = color
+}
+
+// stopRowCanvasWrite stamps the canvas 停止写入值 fields on a row: state
+// "stopped" + terminal class + the EndAt anchor + the freezing countdown.
+func stopRowCanvasWrite(sh *sheet.Sheet, id string, endAt int64) {
+	n, ok := sh.Find(id)
+	if !ok {
+		return
+	}
+	stampCanvasState(sh, id, "stopped", sheet.StateClassTerminal, "#f07900")
+	n.EndAt = endAt
+	n.Freezing = 5
+}
+
+// bossStopViaSheet is the minimal stopSession stub for handleCommand plumbing
+// tests: it stands in for the drawn canvas's boss-stop write — Go itself never
+// writes a lifecycle field any more (the real write is the canvas's 停止写入值,
+// covered end-to-end by the builtin-flow tests in internal/topologystore). Here
+// the dispatch only has to land something the plumbing assertion can see.
+func bossStopViaSheet(sh *sheet.Sheet) func(string) {
+	return func(id string) {
+		stopRowCanvasWrite(sh, id, protocol.Now())
+	}
+}
+
 // TestHandleCommandStopAlias asserts `/wogo stop` and `/wogo p` stop the
 // session instead of being parsed as minutes, and push no error.
 func TestHandleCommandStopAlias(t *testing.T) {
 	for _, args := range []string{"stop", "p"} {
 		sh, ov, errCh := newTestSheet(t)
-		sh.UpsertActive("S1", nil, protocol.Now())
+		seedActive(sh, "S1", nil, protocol.Now())
 
-		handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "boss", Args: args}, sh, ov, 300, errCh)
+		handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "boss", Args: args}, sh, ov, 300, errCh, bossStopViaSheet(sh))
 
 		n, ok := sh.Find("S1")
 		if !ok {
@@ -183,9 +246,9 @@ func TestHandleCommandStopAlias(t *testing.T) {
 // monitoring stopped until the next user message revives it).
 func TestHandleCommandNumericMinutes(t *testing.T) {
 	sh, ov, errCh := newTestSheet(t)
-	sh.UpsertActive("S1", nil, protocol.Now())
+	seedActive(sh, "S1", nil, protocol.Now())
 
-	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "boss", Args: "30"}, sh, ov, 300, errCh)
+	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "boss", Args: "30"}, sh, ov, 300, errCh, bossStopViaSheet(sh))
 
 	if secs, ok := ov.Lookup("S1"); !ok || secs != 1800 {
 		t.Fatalf("override = %d, %v; want 1800, true", secs, ok)
@@ -204,36 +267,70 @@ func TestHandleCommandNumericMinutes(t *testing.T) {
 	}
 }
 
-func TestHandleCommandNumericStopsOrKeepsSickAndResetsReminderEpisode(t *testing.T) {
+// TestHandleCommandNumericRunsCanvasBossStopAndResetsReminderEpisode: a
+// numeric /boss argument dispatches the canvas boss-stop event, so the drawn
+// flow's stop policy decides (a sick session keeps its abnormal reason; a
+// stopped or errored one is normalized to stopped), and Center's own
+// bookkeeping (reminder-episode reset) still runs.
+func TestHandleCommandNumericRunsCanvasBossStopAndResetsReminderEpisode(t *testing.T) {
 	cases := []struct {
 		name  string
 		state string
 		want  string
 	}{
 		// A stopped session stays stopped (stop-style abort re-stops).
-		{name: "stopped stays stopped", state: sheet.StateStopped, want: sheet.StateStopped},
+		{name: "stopped stays stopped", state: "stopped", want: "stopped"},
 		// An errored session is stopped by the command.
-		{name: "error becomes stopped", state: sheet.StateError, want: sheet.StateStopped},
-		// A sick session must NOT be downgraded to a normal stopped state: sheet
-		// protects sick nodes (abnormal stop) from being promoted to stop.
-		{name: "sick stays sick", state: sheet.StateSick, want: sheet.StateSick},
+		{name: "error becomes stopped", state: "system_error", want: "stopped"},
+		// A sick session must NOT be downgraded to a normal stopped state:
+		// the canvas boss-stop branch gates it (abnormal stop).
+		{name: "sick stays sick", state: "sick", want: "sick"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			sh, ov, errCh := newTestSheet(t)
-			sh.UpsertActive("S1", nil, 1000)
+			seedActive(sh, "S1", nil, 1000)
 			switch tc.state {
-			case sheet.StateStopped:
-				sh.Stop("S1", 1100)
-			case sheet.StateError:
-				sh.MarkInactivityError("S1")
-			case sheet.StateSick:
-				sh.MarkSick("S1", 1100)
+			case "stopped":
+				// The canvas owns the stop write; seed the stopped row the
+				// same way the canvas 停止写入值 would.
+				stopRowCanvasWrite(sh, "S1", 1100)
+			case "system_error":
+				// The canvas owns the error transition now; seed the row
+				// directly for this fixture.
+				if n, ok := sh.Find("S1"); ok {
+					n.State = "system_error"
+				}
+			case "sick":
+				// The canvas owns the sick transition now; seed the row
+				// directly for this fixture (classless sick contract).
+				if n, ok := sh.Find("S1"); ok {
+					n.State = "sick"
+					n.StateClass = ""
+					n.EndAt = 1100
+				}
 			}
 			sh.IncReminderedCount("S1")
 
-			handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "boss", Args: "30"}, sh, ov, 300, errCh)
+			eng, err := base.NewEngine(topologystore.BuiltinDefaultFlow(), nodelogic.NodeRunner)
+			if err != nil {
+				t.Fatalf("NewEngine(builtin): %v", err)
+			}
+			base.SetRuntime(&base.Runtime{Sheet: sh, RemoveSession: sh.Remove})
+			t.Cleanup(func() { base.SetRuntime(nil) })
 
+			var dispatched []string
+			handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "boss", Args: "30"}, sh, ov, 300, errCh,
+				func(id string) {
+					dispatched = append(dispatched, id)
+					if err := eng.Run(map[string]any{"sessionID": id, "eventType": "boss_stop"}); err != nil {
+						t.Fatalf("canvas boss_stop: %v", err)
+					}
+				})
+
+			if len(dispatched) != 1 || dispatched[0] != "S1" {
+				t.Fatalf("dispatched = %v, want exactly [S1]", dispatched)
+			}
 			n, _ := sh.Find("S1")
 			if n.State != tc.want {
 				t.Fatalf("state=%q, want %q", n.State, tc.want)
@@ -250,14 +347,14 @@ func TestHandleCommandNumericStopsOrKeepsSickAndResetsReminderEpisode(t *testing
 // writing a redundant one, so the session inherits the default.
 func TestHandleCommandDefaultClearsOverride(t *testing.T) {
 	sh, ov, errCh := newTestSheet(t)
-	sh.UpsertActive("S1", nil, protocol.Now())
+	seedActive(sh, "S1", nil, protocol.Now())
 
-	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "boss", Args: "30"}, sh, ov, 300, errCh)
+	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "boss", Args: "30"}, sh, ov, 300, errCh, bossStopViaSheet(sh))
 	if _, ok := ov.Lookup("S1"); !ok {
 		t.Fatal("expected seeded override to exist")
 	}
 
-	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "boss", Args: "5"}, sh, ov, 300, errCh)
+	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "boss", Args: "5"}, sh, ov, 300, errCh, bossStopViaSheet(sh))
 	if _, ok := ov.Lookup("S1"); ok {
 		t.Fatal("override equal to default must be removed")
 	}
@@ -272,9 +369,9 @@ func TestHandleCommandDefaultClearsOverride(t *testing.T) {
 }
 func TestHandleCommandInvalidMinutes(t *testing.T) {
 	sh, ov, errCh := newTestSheet(t)
-	sh.UpsertActive("S1", nil, protocol.Now())
+	seedActive(sh, "S1", nil, protocol.Now())
 
-	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "boss", Args: "abc"}, sh, ov, 300, errCh)
+	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "boss", Args: "abc"}, sh, ov, 300, errCh, bossStopViaSheet(sh))
 
 	n, ok := sh.Find("S1")
 	if !ok || n.EndAt != 0 {
@@ -291,9 +388,9 @@ func TestHandleCommandInvalidMinutes(t *testing.T) {
 // ignored entirely.
 func TestHandleCommandRejectsLegacyWogo(t *testing.T) {
 	sh, ov, errCh := newTestSheet(t)
-	sh.UpsertActive("S1", nil, protocol.Now())
+	seedActive(sh, "S1", nil, protocol.Now())
 
-	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "stop"}, sh, ov, 300, errCh)
+	handleCommand(protocol.CommandPayload{SessionID: "S1", Command: "wogo", Args: "stop"}, sh, ov, 300, errCh, bossStopViaSheet(sh))
 
 	n, ok := sh.Find("S1")
 	if !ok || n.EndAt != 0 {
@@ -325,8 +422,8 @@ func TestHandleCommandReturnsAppliedFlag(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			sh, ov, errCh := newTestSheet(t)
-			sh.UpsertActive("S1", nil, protocol.Now())
-			got := handleCommand(protocol.CommandPayload{SessionID: "S1", Command: tc.cmd, Args: tc.args}, sh, ov, 300, errCh)
+			seedActive(sh, "S1", nil, protocol.Now())
+			got := handleCommand(protocol.CommandPayload{SessionID: "S1", Command: tc.cmd, Args: tc.args}, sh, ov, 300, errCh, bossStopViaSheet(sh))
 			if got != tc.want {
 				t.Fatalf("handleCommand(%s, %q) = %v, want %v", tc.cmd, tc.args, got, tc.want)
 			}
@@ -339,8 +436,8 @@ func TestHandleCommandReturnsAppliedFlag(t *testing.T) {
 // 观察者本身不改状态/时钟；复活等语义由 nodelogic 引擎测试覆盖。
 func TestObserveActiveDoesNotTouchStateOrClock(t *testing.T) {
 	sh, _, _ := newTestSheet(t)
-	sh.UpsertActive("S1", nil, 1000)
-	sh.Stop("S1", 2000)
+	seedActive(sh, "S1", nil, 1000)
+	stopRowCanvasWrite(sh, "S1", 2000)
 	sh.IncReminderedCount("S1")
 
 	for _, p := range []protocol.ActivePayload{
@@ -356,7 +453,7 @@ func TestObserveActiveDoesNotTouchStateOrClock(t *testing.T) {
 	if !ok {
 		t.Fatal("session missing after observer")
 	}
-	if n.State != sheet.StateStopped || n.EndAt != 2000 {
+	if n.State != "stopped" || n.EndAt != 2000 {
 		t.Fatalf("observer must not touch state: %q stoppedAt=%d", n.State, n.EndAt)
 	}
 	if n.ReminderedCount != 1 {
@@ -416,7 +513,7 @@ func TestObserveActiveRecordsActivityLog(t *testing.T) {
 	}
 	for _, tc := range cases {
 		sh, _, _ := newTestSheet(t)
-		sh.UpsertActive("S1", nil, 1000)
+		seedActive(sh, "S1", nil, 1000)
 		log := NewEventLog()
 		observeActive(tc.p, "opencode", sh, log, nil, "")
 
@@ -437,7 +534,7 @@ func TestObserveActiveRecordsActivityLog(t *testing.T) {
 func TestObserveActiveUserMessageRecordsActivityResetElapsed(t *testing.T) {
 	sh, _, _ := newTestSheet(t)
 	dl := debuglog.New("")
-	sh.UpsertActive("S1", nil, protocol.Now())
+	seedActive(sh, "S1", nil, protocol.Now())
 	sh.SetLastActivityAt("S1", time.Now().Unix()-133)
 
 	observeActive(protocol.ActivePayload{SessionID: "S1", User: true}, "opencode", sh, NewEventLog(), dl, "")
@@ -492,7 +589,7 @@ func TestRestoreReminderOnlyWhenStoreNewer(t *testing.T) {
 		}
 	})
 	// 内存里已有更新的一轮（1000 之后）：文件旧值不得回写覆盖。
-	sh.UpsertActive("S1", nil, 1000)
+	seedActive(sh, "S1", nil, 1000)
 	sh.RestoreReminder("S1", 2000, 5)
 
 	restoreReminderFromStore(sh, rs)("S1")

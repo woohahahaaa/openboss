@@ -16,8 +16,10 @@ func newQueryFilterSheet(t *testing.T) *sheet.Sheet {
 	sh.EnsureNodeForHost("opencode", "h1", "A", nil)
 	sh.EnsureNodeForHost("opencode", "h1", "B", nil)
 	sh.EnsureNodeForHost("opencode", "h1", "C", nil)
-	base.EditSheet(base.SheetOption{Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "B", WriteField: "State", NewValue: "stopped", Mode: "writeThenRead"})
-	base.EditSheet(base.SheetOption{Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "C", WriteField: "State", NewValue: "error", Mode: "writeThenRead"})
+	// 状态由画布写入面盖：Go 创建行不再写默认状态，三行的状态都得显式写。
+	for id, state := range map[string]string{"A": "working", "B": "stopped", "C": "error"} {
+		base.EditSheet(base.SheetOption{Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: id, WriteField: "State", NewValue: state, Mode: "writeThenRead"})
+	}
 	return sh
 }
 

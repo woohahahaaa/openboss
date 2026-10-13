@@ -24,11 +24,14 @@ func TestSubsessionCheckCountsLiveChildren(t *testing.T) {
 	defer base.SetRuntime(nil)
 
 	c1, _ := sh.Find("C1")
-	c1.State = sheet.StateSubsessionWorking
+	c1.State = "subsession_working"
+	c1.StateClass = sheet.StateClassWaiting
 	c2, _ := sh.Find("C2")
-	c2.State = sheet.StateStopped
+	c2.State = "stopped"
+	c2.StateClass = sheet.StateClassTerminal
 	c3, _ := sh.Find("C3")
-	c3.State = sheet.StateStopped
+	c3.State = "stopped"
+	c3.StateClass = sheet.StateClassTerminal
 
 	out := SubsessionCheck(map[string]any{"sessionID": "P", "agent": "opencode", "host": "h1"})
 	if out["count"] != 1 {
@@ -42,7 +45,8 @@ func TestSubsessionCheckCountsLiveChildren(t *testing.T) {
 	}
 
 	// No live child → false.
-	c1.State = sheet.StateStopped
+	c1.State = "stopped"
+	c1.StateClass = sheet.StateClassTerminal
 	out = SubsessionCheck(map[string]any{"sessionID": "P", "agent": "opencode", "host": "h1"})
 	if out["count"] != 0 || out["hasActive"] != false {
 		t.Fatalf("count = %v hasActive = %v, want 0/false", out["count"], out["hasActive"])
@@ -57,14 +61,14 @@ func TestSubsessionCheckCountsLiveChildren(t *testing.T) {
 
 // TestSubsessionCheckUsesLifecycleClass asserts the live-child count follows
 // the canvas-written class, not the state name: a renamed active child counts,
-// a renamed terminal child does not, and a legacy (empty-class) working child
-// still counts exactly like before.
+// a renamed terminal child does not, and an un-classed child does not count
+// until the canvas backfills its class (Go no longer maps names to classes).
 func TestSubsessionCheckUsesLifecycleClass(t *testing.T) {
 	sh := sheet.New(5, nil)
 	sh.EnsureNodeForHost("opencode", "h1", "P", nil)
 	sh.EnsureNodeForHost("opencode", "h1", "renamedActive", []string{"P"})
 	sh.EnsureNodeForHost("opencode", "h1", "renamedTerminal", []string{"P"})
-	sh.EnsureNodeForHost("opencode", "h1", "legacyWorking", []string{"P"})
+	sh.EnsureNodeForHost("opencode", "h1", "unclassedWorking", []string{"P"})
 
 	base.SetRuntime(&base.Runtime{Sheet: sh})
 	base.SetSheet(sh)
@@ -78,8 +82,8 @@ func TestSubsessionCheckUsesLifecycleClass(t *testing.T) {
 	rt.StateClass = sheet.StateClassTerminal
 
 	out := SubsessionCheck(map[string]any{"sessionID": "P", "agent": "opencode", "host": "h1"})
-	if out["count"] != 2 {
-		t.Fatalf("count = %v, want 2 (renamed active + legacy working)", out["count"])
+	if out["count"] != 1 {
+		t.Fatalf("count = %v, want 1 (renamed active only; the un-classed child waits for the canvas)", out["count"])
 	}
 }
 

@@ -98,23 +98,35 @@ const (
 	ResultSkipped  = "skipped"
 )
 
+// Decision kinds whose names shadow lifecycle state labels (AppendDecision's
+// kind argument), plus the poller's sibling for leaving the waiting class.
+// They are Center-internal decision identifiers — never node states: the
+// callers decide by stateClass (reminder.go reads StateClassValue, the poller
+// records class transitions), so the canvas renaming its states cannot change
+// these keys, and watchdogTypeAndResult below never compares a state name.
+const (
+	DecisionRemindFailed       = "remind_failed"
+	DecisionSubsessionWorking  = "subsession_working"
+	DecisionSubsessionFinished = "subsession_finished"
+)
+
 // DebugEvent is one captured observation. The JSON wire shape is the exact
 // contract the debug console web UI consumes; do not rename fields.
 type DebugEvent struct {
-	ID        int64  `json:"id"`
-	TS        int64  `json:"ts"`
-	Class     string `json:"class"`     // protocol | watchdog
-	Direction string `json:"direction"` // in | out | center (protocol only)
-	Kind      string `json:"kind"`      // frame | command | result | debug_info | version_gate | watchdog
-	SessionID string `json:"sessionID"`
+	ID          int64  `json:"id"`
+	TS          int64  `json:"ts"`
+	Class       string `json:"class"`     // protocol | watchdog
+	Direction   string `json:"direction"` // in | out | center (protocol only)
+	Kind        string `json:"kind"`      // frame | command | result | debug_info | version_gate | watchdog
+	SessionID   string `json:"sessionID"`
 	SessionName string `json:"sessionName,omitempty"` // envelope sessionName (inbound unified frames)
-	EyeID     string `json:"eyeID"`
-	Agent     string `json:"agent"`
-	HostID    string `json:"hostID,omitempty"` // the host the eye registered from (register HostID); Center-derived events may lack it
-	Event     string `json:"event"`
-	Type      string `json:"type"`   // stable machine-readable semantic event type
-	Result    string `json:"result"` // "" | success | failure | timeout | not_found | skipped
-	Detail    string `json:"detail"` // semantic description (sanitized for protocol, raw for watchdog)
+	EyeID       string `json:"eyeID"`
+	Agent       string `json:"agent"`
+	HostID      string `json:"hostID,omitempty"` // the host the eye registered from (register HostID); Center-derived events may lack it
+	Event       string `json:"event"`
+	Type        string `json:"type"`   // stable machine-readable semantic event type
+	Result      string `json:"result"` // "" | success | failure | timeout | not_found | skipped
+	Detail      string `json:"detail"` // semantic description (sanitized for protocol, raw for watchdog)
 	// Project is the session's project/workspace key as reported by the eye
 	// (the agent's own naming: "project"/"空间"/workspace). NO_PROJECT ("-1")
 	// means the host has no project concept for the session. Empty when the
@@ -135,25 +147,25 @@ type DebugEvent struct {
 // debug console filter consumes this closed set.
 const (
 	// Inbound protocol frames — the unified EYE → Center event types (17).
-	TypeFrameRegister          = "register"
-	TypeFrameHeartbeat         = "heartbeat"
-	TypeFrameUnregister        = "unregister"
-	TypeUserTextInput          = "user_text_input"
-	TypeUserCommand            = "user_command"
-	TypeAgentTextOutput        = "agent_text_output"
-	TypeAgentToolCall          = "agent_tool_call"
-	TypeSessionIdle            = "session_idle"
-	TypeSessionAbort           = "session_abort"
-	TypeSessionDeleted         = "session_deleted"
+	TypeFrameRegister   = "register"
+	TypeFrameHeartbeat  = "heartbeat"
+	TypeFrameUnregister = "unregister"
+	TypeUserTextInput   = "user_text_input"
+	TypeUserCommand     = "user_command"
+	TypeAgentTextOutput = "agent_text_output"
+	TypeAgentToolCall   = "agent_tool_call"
+	TypeSessionIdle     = "session_idle"
+	TypeSessionAbort    = "session_abort"
+	TypeSessionDeleted  = "session_deleted"
 	// TypeSessionInfo is the plugin's passive session-info report (title rides
 	// the envelope's sessionName on every upload once known).
-	TypeSessionInfo = "session.info"
-	TypeToolBoss               = "boss_quiet"
-	TypeToolBossStop           = "boss_stop"
-	TypeToolBossProgress       = "boss_progress"
-	TypeAck                    = "ack"
-	TypeDebugInfo              = "debug"
-	TypeError                  = "error"
+	TypeSessionInfo      = "session.info"
+	TypeToolBoss         = "boss_quiet"
+	TypeToolBossStop     = "boss_stop"
+	TypeToolBossProgress = "boss_progress"
+	TypeAck              = "ack"
+	TypeDebugInfo        = "debug"
+	TypeError            = "error"
 
 	// Outbound commands / results / diagnostics (Center-side semantics).
 	TypeCmdSendMessage  = "cmd.send_message"
@@ -196,6 +208,11 @@ const (
 	// A map-reading node received an array packet (mis-wired canvas): it would
 	// silently no-op, so the engine surfaces the mismatch instead.
 	TypeNodeTypeMismatch = "node.type_mismatch"
+	// A promoted parameter's {"$expose":…} link no longer resolves (the owner
+	// container dropped or renumbered the entry): the node falls back to the
+	// declared default and keeps running — a canvas-wiring warning, not an
+	// error.
+	TypeNodeExposeDangling = "node.expose_dangling"
 )
 
 // KnownType reports whether t is a type this build emits. replayFromDisk
@@ -215,7 +232,8 @@ func KnownType(t string) bool {
 		TypeWatchdogProgress, TypeWatchdogError,
 		TypeSubsessionWorking, TypeSubsessionFinished, TypeAutoStopped,
 		TypeTimeoutNoActivity, TypePairedEye, TypeActivityReset,
-		TypeNodeSheetDelete, TypeNodeSheetWrite, TypeNodeBossQuiet:
+		TypeNodeSheetDelete, TypeNodeSheetWrite, TypeNodeBossQuiet,
+		TypeNodeTypeMismatch, TypeNodeExposeDangling:
 		return true
 	default:
 		return false
@@ -527,7 +545,7 @@ func watchdogTypeAndResult(kind string) (string, string) {
 		return TypeWatchdogRemind, ResultFailure
 	case "remind_skip":
 		return TypeWatchdogRemind, ResultSkipped
-	case "remind_failed":
+	case DecisionRemindFailed:
 		return TypeWatchdogRemind, ResultSkipped
 	case "progress_remind_sent":
 		return TypeWatchdogProgress, ResultSuccess
@@ -536,9 +554,9 @@ func watchdogTypeAndResult(kind string) (string, string) {
 	// Center-derived session events (unified log): written by Center business
 	// logic where a reminder/poller decision or an app handler produces a
 	// session fact without any EYE frame.
-	case "subsession_working":
+	case DecisionSubsessionWorking:
 		return TypeSubsessionWorking, ""
-	case "subsession_finished":
+	case DecisionSubsessionFinished:
 		return TypeSubsessionFinished, ""
 	case "auto_stopped":
 		return TypeAutoStopped, ""
@@ -587,6 +605,8 @@ func watchdogTypeAndResult(kind string) (string, string) {
 		return TypeNodeBossQuiet, ""
 	case "node_type_mismatch":
 		return TypeNodeTypeMismatch, ResultFailure
+	case "expose_dangling":
+		return TypeNodeExposeDangling, ResultFailure
 	default:
 		return TypeWatchdogError, ""
 	}

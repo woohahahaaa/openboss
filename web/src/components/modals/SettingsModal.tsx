@@ -267,7 +267,8 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
             await fetch('/api/session/purge', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ all: true }),
+                // Single clear-all action: an empty agent clears every session.
+                body: JSON.stringify({}),
             }).catch(() => undefined);
         }
         push({

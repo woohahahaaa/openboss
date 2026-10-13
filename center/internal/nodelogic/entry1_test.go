@@ -9,6 +9,7 @@ import (
 )
 
 // newChainSheet 建一张带父子关系的活动表：父 P 挂两个子 C1(working)、C2(stopped)。
+// 状态由画布写入面盖（Go 创建行不再写任何状态）。
 func newChainSheet(t *testing.T) *sheet.Sheet {
 	t.Helper()
 	sh := sheet.New(5, nil)
@@ -16,12 +17,14 @@ func newChainSheet(t *testing.T) *sheet.Sheet {
 	sh.EnsureNodeForHost("opencode", "h1", "P", nil)
 	sh.EnsureNodeForHost("opencode", "h1", "C1", []string{"P"})
 	sh.EnsureNodeForHost("opencode", "h1", "C2", []string{"P"})
-	rec := base.EditSheet(base.SheetOption{
-		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "C2",
-		WriteField: "State", NewValue: "stopped", Mode: "writeThenRead",
-	})
-	if r, _ := rec["record"].(map[string]any); r == nil || r["State"] != "stopped" {
-		t.Fatalf("C2 置 stopped 失败: %v", rec["record"])
+	for id, state := range map[string]string{"C1": "working", "C2": "stopped"} {
+		rec := base.EditSheet(base.SheetOption{
+			Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: id,
+			WriteField: "State", NewValue: state, Mode: "writeThenRead",
+		})
+		if r, _ := rec["record"].(map[string]any); r == nil || r["State"] != state {
+			t.Fatalf("%s 置 %s 失败: %v", id, state, rec["record"])
+		}
 	}
 	return sh
 }
@@ -69,16 +72,39 @@ func Test子会话状态判断Zero(t *testing.T) {
 	}
 }
 
-// Test子会话状态判断DefaultStates 状态清单留空 = 默认 working;subsession_working。
-func Test子会话状态判断DefaultStates(t *testing.T) {
+// Test子会话状态判断EmptyStatesZero 状态清单留空 = 零命中（清单是画布数据，
+// 节点不再自带硬编码回落清单）；类别口径（编组面板/调色板预设
+// states=active;waiting + field=StateClass）照常数数。
+func Test子会话状态判断EmptyStatesZero(t *testing.T) {
 	newChainSheet(t)
 	defer base.SetRuntime(nil)
-	out := ChildCheck(map[string]any{
+	data := map[string]any{
 		"sessionID":       "P",
 		"childSessionIDs": []string{"C1", "C2"},
-	}, "", "")
+	}
+	out := ChildCheck(data, "", "")
+	if out["count"] != 0 {
+		t.Fatalf("清单留空应零命中（不再有默认清单）: %v", out["count"])
+	}
+	if out["childCount"] != 2 {
+		t.Fatalf("子会话数 = %v, want 2", out["childCount"])
+	}
+	// 预设口径：StateClass = active;waiting 数「活着的子会话」。
+	base.EditSheet(base.SheetOption{
+		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "C1",
+		WriteField: "StateClass", NewValue: sheet.StateClassActive, Mode: "writeThenRead",
+	})
+	base.EditSheet(base.SheetOption{
+		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "C2",
+		WriteField: "StateClass", NewValue: sheet.StateClassTerminal, Mode: "writeThenRead",
+	})
+	out = ChildCheck(data, "active;waiting", "StateClass")
 	if out["count"] != 1 {
-		t.Fatalf("默认状态清单应命中 C1: %v", out["count"])
+		t.Fatalf("类别口径应命中 C1: %v", out["count"])
+	}
+	hit, _ := out["matched"].([]any)
+	if len(hit) != 1 || hit[0] != "C1" {
+		t.Fatalf("命中 = %v, want [C1]", hit)
 	}
 }
 
@@ -86,7 +112,7 @@ func Test子会话状态判断DefaultStates(t *testing.T) {
 func Test子会话状态判断SheetFallback(t *testing.T) {
 	newChainSheet(t)
 	defer base.SetRuntime(nil)
-	out := ChildCheck(map[string]any{"sessionID": "P"}, "", "")
+	out := ChildCheck(map[string]any{"sessionID": "P"}, "working", "State")
 	if out["count"] != 1 || out["childCount"] != 2 {
 		t.Fatalf("表回退: 数量=%v 子会话数=%v", out["count"], out["childCount"])
 	}
@@ -124,6 +150,48 @@ func Test子会话状态判断RunnerDispatchAux(t *testing.T) {
 	}
 }
 
+// Test子会话状态判断RunnerConfigStates 分发：状态清单也可以来自节点配置
+// （调色板预设 states=active;waiting，或「暴露到父级」后由编组面板提供的值），
+// 外接输入口仍然优先。
+func Test子会话状态判断RunnerConfigStates(t *testing.T) {
+	newChainSheet(t)
+	defer base.SetRuntime(nil)
+	data := map[string]any{"sessionID": "P", "childSessionIDs": []string{"C1", "C2"}}
+	// 配置口径：field 留空走节点默认 StateClass，states 走配置值。
+	base.EditSheet(base.SheetOption{
+		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "C2",
+		WriteField: "StateClass", NewValue: sheet.StateClassWaiting, Mode: "writeThenRead",
+	})
+	out, err := runNode(base.NodeContext{
+		ID:     "test#ChildCheck",
+		Name:   "Child Check",
+		Values: map[string]string{"states": "active;waiting"},
+		Packet: data,
+	})
+	if err != nil {
+		t.Fatalf("runNode: %v", err)
+	}
+	m, _ := out.(map[string]any)
+	if m["count"] != 1 {
+		t.Fatalf("配置清单应命中类别为 waiting 的 C2: %v", m["count"])
+	}
+	// 外接输入口（常量节点）仍然优先于配置值。
+	out, err = runNode(base.NodeContext{
+		ID:     "test#ChildCheck",
+		Name:   "Child Check",
+		Values: map[string]string{"states": "active;waiting", "field": "State"},
+		Packet: data,
+		Aux:    map[string]map[string]any{"test#ChildCheck": {"states": map[string]any{"value": "stopped"}}},
+	})
+	if err != nil {
+		t.Fatalf("runNode(aux): %v", err)
+	}
+	m, _ = out.(map[string]any)
+	if m["count"] != 1 {
+		t.Fatalf("外接 counts 清单应命中 C2(stopped): %v", m["count"])
+	}
+}
+
 // Test条件判断ArrayEmptiness 为空/非空 按原始值判断数组字段。
 func Test条件判断ArrayEmptiness(t *testing.T) {
 	规则 := `[{"name":"hasChild","match":"all","conds":[{"field":"childSessionIDs","op":"notEmpty","value":""}]}]`
@@ -155,11 +223,11 @@ func TestEntry1ChainFullFlow(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	pn, _ := sh.Find("P")
-	if pn.State != sheet.StateWorking {
+	if pn.State != "working" {
 		t.Fatalf("活跃事件应复活为 working（提升交给入口3）: P.State = %q", pn.State)
 	}
 	c2, _ := sh.Find("C2")
-	if c2.State != sheet.StateStopped {
+	if c2.State != "stopped" {
 		t.Fatalf("child 记录不应被父事件改写: C2.State = %q", c2.State)
 	}
 
@@ -172,7 +240,7 @@ func TestEntry1ChainFullFlow(t *testing.T) {
 		t.Fatalf("Run2: %v", err)
 	}
 	pn, _ = sh.Find("P")
-	if pn.State != sheet.StateWorking {
+	if pn.State != "working" {
 		t.Fatalf("child 全停: P.State = %q, want working", pn.State)
 	}
 }
@@ -191,7 +259,7 @@ func TestEntry1ChainAgentTextStopped(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	pn, _ := sh.Find("P")
-	if pn.State != sheet.StateStopped {
+	if pn.State != "stopped" {
 		t.Fatalf("stopped 会话的 Agent 输出不应改变状态: P.State = %q", pn.State)
 	}
 }
@@ -209,14 +277,14 @@ func TestEntry1ChainBossTool(t *testing.T) {
 		wantState string
 		wantClear bool
 	}{
-		{"boss quiet", "boss_quiet", map[string]any{"minutes": float64(10)}, false, true, sheet.StateWorking, false},
-		{"boss stop, live child", "boss_stop", nil, false, false, sheet.StateStopped, true},
-		{"boss stop, no child", "boss_stop", nil, true, false, sheet.StateStopped, true},
-		{"progress 50%, live child", "boss_progress", map[string]any{"progressPercent": float64(50), "remainingSeconds": float64(600)}, false, true, sheet.StateWorking, false},
-		{"progress 50%, no child", "boss_progress", map[string]any{"progressPercent": float64(50), "remainingSeconds": float64(600)}, true, true, sheet.StateWorking, false},
-		{"progress 100%, live child", "boss_progress", map[string]any{"progressPercent": float64(100)}, false, false, sheet.StateStopped, true},
-		{"progress 100%, no child", "boss_progress", map[string]any{"progressPercent": float64(100)}, true, false, sheet.StateStopped, true},
-		{"progress 0s, no child", "boss_progress", map[string]any{"remainingSeconds": float64(0)}, true, false, sheet.StateStopped, true},
+		{"boss quiet", "boss_quiet", map[string]any{"minutes": float64(10)}, false, true, "working", false},
+		{"boss stop, live child", "boss_stop", nil, false, false, "stopped", true},
+		{"boss stop, no child", "boss_stop", nil, true, false, "stopped", true},
+		{"progress 50%, live child", "boss_progress", map[string]any{"progressPercent": float64(50), "remainingSeconds": float64(600)}, false, true, "working", false},
+		{"progress 50%, no child", "boss_progress", map[string]any{"progressPercent": float64(50), "remainingSeconds": float64(600)}, true, true, "working", false},
+		{"progress 100%, live child", "boss_progress", map[string]any{"progressPercent": float64(100)}, false, false, "stopped", true},
+		{"progress 100%, no child", "boss_progress", map[string]any{"progressPercent": float64(100)}, true, false, "stopped", true},
+		{"progress 0s, no child", "boss_progress", map[string]any{"remainingSeconds": float64(0)}, true, false, "stopped", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -225,6 +293,11 @@ func TestEntry1ChainBossTool(t *testing.T) {
 			if !tc.childless {
 				sh.EnsureNodeForHost("opencode", "h1", "C1", []string{"P"})
 			}
+			// 行先落在画布的正常在跑写下（State=working + 类别）：Go 创建行
+			// 不再写任何状态，stop 分支之外的用例就靠这份种子观察「没被改」。
+			n, _ := sh.Find("P")
+			n.State = "working"
+			n.StateClass = sheet.StateClassActive
 			// 预置进度字段，观察 stop 分支是否清空 / 有效进度是否更新。
 			pct, secs := 30, int64(300)
 			sh.UpdateProgress("P", &pct, &secs)
@@ -290,7 +363,7 @@ func TestEntry1ChainUnroutedEvents(t *testing.T) {
 			t.Fatalf("%s: %v", et, err)
 		}
 		n, _ := sh.Find("C1")
-		if n.State != sheet.StateWorking {
+		if n.State != "working" {
 			t.Fatalf("%s 不应改变状态: C1.State = %q", et, n.State)
 		}
 	}

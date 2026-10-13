@@ -48,11 +48,17 @@ func runNode(ctx base.NodeContext) (any, error) {
 	case "BossTool", "BossStop":
 		// 旧画布兼容：迁移前的 BossTool（全类型）与 BossStop（只停止）节点按
 		// 上游 eventType 自行认领；新画布已拆成 BossQuiet / BossProgress +
-		// 「Session Sheet 写 stopped」（见 app 的 boss 节点迁移）。Center 不再
+		// 「Session Sheet 写 stopped」（stopped 写入值 常量）。Center 不再
 		// 提供「发送中止」节点。
 		return bossTool(jsonField(packetMap(ctx), "eventType"), packetMap(ctx)), nil
 	case "ChildCheck", "Child Check":
-		return ChildCheck(packetMap(ctx), auxStr(ctx.Aux, ctx.ID, "states"), values["field"]), nil
+		// 状态清单两种给法：外接输入口（常量节点，优先级高）或本节点的
+		// 「状态清单」配置（可提升到父级面板，整组共用一份）。都没有 = 零命中。
+		states := auxStr(ctx.Aux, ctx.ID, "states")
+		if states == "" {
+			states = values["states"]
+		}
+		return ChildCheck(packetMap(ctx), states, values["field"]), nil
 	case "SubsessionCheck", "Subsession Check":
 		return SubsessionCheck(packetMap(ctx)), nil
 	case "ClearProgress", "Clear Progress":

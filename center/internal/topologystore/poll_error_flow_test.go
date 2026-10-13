@@ -24,7 +24,7 @@ func TestBuiltinFlowPollErrorDebounce(t *testing.T) {
 	base.SetRuntime(&base.Runtime{Sheet: sh})
 	defer base.SetRuntime(nil)
 	sh.EnsureNodeForHost("opencode", "h1", "E", nil)
-	base.EditSheet(base.SheetOption{Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "E", WriteField: "State", NewValue: sheet.StateWorking, Mode: "writeThenRead"})
+	base.EditSheet(base.SheetOption{Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "E", WriteField: "State", NewValue: "working", Mode: "writeThenRead"})
 	base.SetRuntime(&base.Runtime{
 		Sheet: sh,
 		QuerySession: func(_, _, sid string) (string, string, map[string]string) {
@@ -59,7 +59,7 @@ func TestBuiltinFlowPollErrorDebounce(t *testing.T) {
 	cycle(2)
 
 	// Then — the session is untouched and the streak counts the errors.
-	if s := state(); s != sheet.StateWorking {
+	if s := state(); s != "working" {
 		t.Fatalf("after 2 error cycles → %q, want working (debounce)", s)
 	}
 	if n, _ := sh.Find("E"); n.PollErrorStreak != 2 || n.PollErrorStreakAt == 0 {
@@ -70,7 +70,7 @@ func TestBuiltinFlowPollErrorDebounce(t *testing.T) {
 	cycle(1)
 
 	// Then — system_error.
-	if s := state(); s != sheet.StateError {
+	if s := state(); s != "system_error" {
 		t.Fatalf("after 3 error cycles → %q, want system_error", s)
 	}
 
@@ -79,7 +79,7 @@ func TestBuiltinFlowPollErrorDebounce(t *testing.T) {
 	// poller's WalkAndEnqueue path, covered by
 	// TestWalkAndEnqueueEvictsStaleErrorAndDeleted; the canvas itself only
 	// decides the state, which is what this test pins.
-	if s := state(); s != sheet.StateError {
+	if s := state(); s != "system_error" {
 		t.Fatalf("after 3 error cycles → %q, want system_error", s)
 	}
 	if n, _ := sh.Find("E"); n.PollErrorStreak != 3 {

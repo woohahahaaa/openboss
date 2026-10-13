@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ChevronRightIcon, Plus, SettingsIcon } from 'lucide-react';
 import NeedleIcon from '@icon-park/react/es/icons/Needle';
 import type { AgentInfo } from '@/lib/types';
-import { hostLabel } from '@/lib/types';
+import { hostLabel, stateClassOf } from '@/lib/types';
 import type { ProcessSummary, SheetNode } from '@/lib/types';
 import { AgentSettingsModal } from '@/components/modals/AgentSettingsModal';
 import { InstallAgentModal } from '@/components/modals/InstallAgentModal';
@@ -32,13 +32,16 @@ interface AgentSidebarProps {
     eyeUpdates?: Record<string, EyeUpdateInfo>;
 }
 
-/** One-line session census for an agent's process row: total / working / sick. */
+/** One-line session census for an agent's process row: total / working / sick.
+ *  Working = the live classes (active/waiting); sick = un-classed (sick
+ *  carries no class), so renamed live and sick states keep counting. */
 function sessionCensus(snapshot: SheetNode[] | undefined): { total: number; working: number; sick: number } {
     const acc = { total: 0, working: 0, sick: 0 };
     for (const n of snapshot ?? []) {
         acc.total += 1;
-        if (n.state === 'working' || n.state === 'subsession_working') acc.working += 1;
-        if (n.state === 'sick') acc.sick += 1;
+        const cls = stateClassOf(n);
+        if (cls === 'active' || cls === 'waiting') acc.working += 1;
+        else if (cls === '') acc.sick += 1;
     }
     return acc;
 }

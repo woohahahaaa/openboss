@@ -217,7 +217,8 @@ export function TestSessionPanel({ testLog }: { testLog: SessionTestLog }) {
                                                     style={{ background: chipColor(e.stateColor) }}
                                                     aria-hidden="true"
                                                 />
-                                                {changed ? `变为：${e.state}` : e.state}
+                                                {/* 无状态值（会话已不在表上）：中性占位，不编造状态名。 */}
+                                                {changed && e.state ? `变为：${e.state}` : e.state || '—'}
                                             </td>
                                         </tr>
                                     );

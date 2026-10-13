@@ -11,6 +11,7 @@ import (
 )
 
 // entry2Sheet：五个会话，S1(system_error) S2(working) S3(working) S4(working) S5(working)。
+// 状态由画布写入面盖：Go 创建行不再写默认状态。
 func entry2Sheet(t *testing.T) *sheet.Sheet {
 	t.Helper()
 	sh := sheet.New(5, nil)
@@ -19,7 +20,10 @@ func entry2Sheet(t *testing.T) *sheet.Sheet {
 	for _, id := range []string{"S1", "S2", "S3", "S4", "S5"} {
 		sh.EnsureNodeForHost("opencode", "h1", id, nil)
 	}
-	editState(t, sh, "S1", sheet.StateError)
+	for _, id := range []string{"S2", "S3", "S4", "S5"} {
+		editState(t, sh, id, "working")
+	}
+	editState(t, sh, "S1", "system_error")
 	return sh
 }
 
@@ -70,28 +74,28 @@ func TestEntry2ChainFilteredLoopRetry(t *testing.T) {
 	}
 
 	// 同步支路立即可断言。
-	if s := sheetState(sh, "S1"); s != sheet.StateWorking {
+	if s := sheetState(sh, "S1"); s != "working" {
 		t.Fatalf("S1 ok+故障态 → %q, want working", s)
 	}
-	if s := sheetState(sh, "S2"); s != sheet.StateWorking {
+	if s := sheetState(sh, "S2"); s != "working" {
 		t.Fatalf("S2 ok+working → %q, want working", s)
 	}
-	if s := sheetState(sh, "S4"); s != sheet.StateError {
+	if s := sheetState(sh, "S4"); s != "system_error" {
 		t.Fatalf("S4 error+working → %q, want error", s)
 	}
-	if s := sheetState(sh, "S5"); s != sheet.StateArchived {
+	if s := sheetState(sh, "S5"); s != "archived" {
 		t.Fatalf("S5 archived → %q, want archived", s)
 	}
 
 	// 循环支线：S3 延迟 0.05s × 2 圈后 streak=3 → deleted。
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if sheetState(sh, "S3") == sheet.StateDeleted {
+		if sheetState(sh, "S3") == "deleted" {
 			break
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	if s := sheetState(sh, "S3"); s != sheet.StateDeleted {
+	if s := sheetState(sh, "S3"); s != "deleted" {
 		t.Fatalf("S3 循环复查后 → %q, want deleted", s)
 	}
 	// S3 共被查 3 次（主扫 1 + 循环 2）；其他会话各 1 次且不被循环复查。
@@ -132,7 +136,7 @@ func TestEntry2ChainPollsTerminal(t *testing.T) {
 		t.Fatalf("RunPollResult: %v", err)
 	}
 	for _, id := range []string{"S2", "S5"} {
-		if s := sheetState(sh, id); s != sheet.StateWorking {
+		if s := sheetState(sh, id); s != "working" {
 			t.Fatalf("%s 应被查询并恢复 working: %q", id, s)
 		}
 	}

@@ -1,18 +1,19 @@
 // Package poller drives the periodic Session Sheet lifecycle loop. The drawn
-// canvas is the business path: every cycle the poller recomputes the derived
-// Frozen flags, hands each session to the canvas evaluator (entry-3 reminder
-// gate + grace eviction) and runs the canvas entry-2 poll chain — there is no
-// hardcoded state machine left in Go. The poller itself only owns the timing
-// machinery: the 30s tick and the quiet-deadline timer that wakes the canvas
-// when a session's threshold passes.
+// canvas is the business path: every cycle the poller hands each session to
+// the canvas evaluator (entry-3 reminder gate + grace eviction) and runs the
+// canvas entry-2 poll chain — there is no hardcoded state machine left in Go.
+// The poller itself only owns the timing machinery: the poll tick. The 1s
+// sweep (state class backfill, frozen computation, quiet-deadline trigger and
+// the reminder send path) is drawn on the canvas and driven by the gateway's
+// self-timer ticker.
 package poller
 
 import (
 	"context"
-	"sync"
 	"time"
 
 	"github.com/woohahahaaa/wogo/center/internal/activitylog"
+	"github.com/woohahahaaa/wogo/center/internal/debuglog"
 	"github.com/woohahahaaa/wogo/center/internal/protocol"
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
 )
@@ -48,10 +49,6 @@ type SheetAPI interface {
 	Snapshot() []*sheet.Node
 	// All returns every node in the sheet (any depth) for bulk operations.
 	All() []*sheet.Node
-	// SnapshotAll returns a lock-protected deep copy of every node; callers
-	// must use it (not All) when reading fields the reminder goroutine mutates
-	// under the sheet lock, to avoid a data race.
-	SnapshotAll() []*sheet.Node
 	// SnapshotNode returns a lock-protected deep copy of one node (nil when
 	// absent), safe to hand to the evaluation path.
 	SnapshotNode(id string) *sheet.Node
@@ -59,10 +56,6 @@ type SheetAPI interface {
 	Find(id string) (*sheet.Node, bool)
 	// Remove deletes a node and its residual subtree.
 	Remove(id string)
-	// RecomputeFrozenAttrs walks the tree and marks every parent that still
-	// has a live child as Frozen; State is left alone because the canvas
-	// owns it. The poller runs this once per cycle before evaluating nodes.
-	RecomputeFrozenAttrs()
 	// UpdateProject stores the agent-reported project/workspace identity.
 	UpdateProject(id, project string)
 	// UpdateProjectName stores the agent-reported human-readable project name.
@@ -73,10 +66,6 @@ type SheetAPI interface {
 	UpdateSessionName(id, name string)
 	// UpdateSessionModel refreshes the session model from a poll result.
 	UpdateSessionModel(id, model string)
-	// UpdateHierarchy records the host-reported parent session ID and the
-	// host's record-update time, used to rebuild the sheet tree and to
-	// arbitrate parent/child conflicts.
-	UpdateHierarchy(id, parentID string, updatedAt int64)
 }
 
 // EyeAPI is the narrow view the Poller needs on the connected eye.
@@ -130,15 +119,11 @@ type DecisionRecorder interface {
 }
 
 // Poller drives the periodic existence-check loop. Construct with New, then
-// call Run in a dedicated goroutine; it returns when ctx is cancelled.
-//
-// Besides the poll cycle, the Poller also runs a quiet-deadline timer: each
-// working session has a next-reminder instant of max(LastValidAt,
-// LastRemindedAt) + QuietSeconds, and the earliest such instant fires
-// EvaluateSession immediately when it passes — so a session that reaches its
-// quiet threshold is reminded on time, not on the next poll cycle. The queue's
-// cooldown gate (LastRemindedAt + QuietSeconds) prevents deadline fires from
-// fanning out into repeated reminders.
+// call Run in a dedicated goroutine; it returns when ctx is cancelled. The
+// quiet deadline is not computed here any more: the canvas's 1s sweep chain
+// carries the deadline trigger (LastActivityAgo >= QuietSeconds ∧ ¬Frozen ∧
+// count below the limit) and its cooldown gate, so a quiet session is reminded
+// by the next sweep tick.
 type Poller struct {
 	sheet     SheetAPI
 	eye       EyeAPI
@@ -163,12 +148,6 @@ type Poller struct {
 	// The poller then skips its own query + outcome loop entirely, so no
 	// session is queried twice.
 	pollResultEval func() error
-
-	// deadlineCh wakes the Run loop when the earliest quiet deadline passes.
-	// dlMu guards dlTimer (reset from event goroutines racing the Run loop).
-	dlMu       sync.Mutex
-	deadlineCh chan struct{}
-	dlTimer    *time.Timer
 }
 
 // SetCanvasEvaluator installs the canvas-driven per-session decision hook.
@@ -231,9 +210,9 @@ func (p *Poller) SetActivityRecorder(recorder activitylog.Recorder) {
 
 // Run blocks until ctx is cancelled, driving a poll cycle every PollIntervalSec.
 // The first cycle runs immediately; subsequent cycles are wall-clock spaced.
-// While the MonitorEnabled gate reports false, cycles and deadline fires are
-// skipped (the sheet still updates from live events; only the poller-driven
-// quiet evaluation and reminders stop).
+// While the MonitorEnabled gate reports false, cycles are skipped (the sheet
+// still updates from live events; only the poller-driven evaluation and
+// reminders stop).
 func (p *Poller) Run(ctx context.Context) {
 	interval := time.Duration(p.cfg.PollIntervalSec) * time.Second
 
@@ -253,10 +232,6 @@ func (p *Poller) Run(ctx context.Context) {
 			if p.monitoring() {
 				p.pollOnce(ctx)
 			}
-		case <-p.deadlineCh:
-			if p.monitoring() {
-				p.fireDeadlines(ctx)
-			}
 		}
 	}
 }
@@ -265,77 +240,6 @@ func (p *Poller) Run(ctx context.Context) {
 // (no switch wired) means monitoring is always on.
 func (p *Poller) monitoring() bool {
 	return p.cfg.MonitorEnabled == nil || p.cfg.MonitorEnabled()
-}
-
-// fireDeadlines evaluates every active-class session whose quiet deadline has
-// passed, through the canvas (EvaluateSession). The queue's cooldown gate
-// (LastRemindedAt + QuietSeconds) prevents deadline fires from fanning out
-// into repeated reminders. Each EvaluateSession re-arms the next deadline
-// (see refreshDeadline), so the loop continues.
-func (p *Poller) fireDeadlines(ctx context.Context) {
-	now := time.Now()
-	for _, n := range p.sheet.SnapshotAll() {
-		if n == nil || n.StateClassValue() != sheet.StateClassActive || n.Frozen || n.LastValidAt <= 0 {
-			continue
-		}
-		next := reminderAt(n)
-		if !next.After(now) {
-			p.EvaluateSession(n.SessionID) // the canvas decides (remind / evict)
-		}
-	}
-	p.refreshDeadline(time.Now())
-}
-
-// refreshDeadline recomputes the earliest quiet deadline across all working
-// sessions and re-arms the timer. Called after every event-driven
-// EvaluateSession and at the end of every poll cycle.
-func (p *Poller) refreshDeadline(now time.Time) {
-	var minNext time.Time
-	for _, n := range p.sheet.SnapshotAll() {
-		if n == nil || n.StateClassValue() != sheet.StateClassActive || n.Frozen || n.LastValidAt <= 0 {
-			continue
-		}
-		next := reminderAt(n)
-		if minNext.IsZero() || next.Before(minNext) {
-			minNext = next
-		}
-	}
-	p.dlMu.Lock()
-	if p.dlTimer != nil {
-		p.dlTimer.Stop()
-	}
-	p.dlTimer = nil
-	if !minNext.IsZero() {
-		d := time.Until(minNext)
-		if d <= 0 {
-			// The quiet deadline has already passed while the session is
-			// between enqueue and dispatch (send in flight, or backing off a
-			// failed send). Re-arm with a bounded delay instead of 0: a
-			// zero-delay AfterFunc would re-fire fireDeadlines immediately and
-			// spin into a busy loop that re-evaluates the same overdue session
-			// thousands of times per second. The queue's retry gate paces the
-			// actual re-sends.
-			d = time.Duration(p.cfg.PollIntervalSec) * time.Second / 2
-		}
-		p.dlTimer = time.AfterFunc(d, func() {
-			select {
-			case p.deadlineCh <- struct{}{}:
-			default:
-			}
-		})
-	}
-	p.dlMu.Unlock()
-}
-
-// reminderAt returns the next reminder instant for the node: the later of
-// LastValidAt and LastRemindedAt, plus QuietSeconds. Sessions that never
-// reminded fall back on LastValidAt + QuietSeconds.
-func reminderAt(n *sheet.Node) time.Time {
-	base := n.LastValidAt
-	if n.LastRemindedAt > base {
-		base = n.LastRemindedAt
-	}
-	return time.Unix(base+int64(n.QuietSeconds), 0)
 }
 
 // pollOnce runs a single poll cycle. It is safe to call from a single goroutine
@@ -348,16 +252,11 @@ func (p *Poller) pollOnce(ctx context.Context) {
 	}
 
 	beforeClasses := classesByID(p.sheet.Snapshot())
-	// The drawn flow owns State (and StateColor), so the built-in path must
-	// only recompute the derived Frozen flags, never promote/demote State
-	// behind the canvas' back.
-	p.sheet.RecomputeFrozenAttrs()
+	// The canvas owns State, StateColor and the derived Frozen flag (its 1s
+	// sweep carries the 类别回填 / 冻结判定 chains); the poller never writes them.
 	snapshot := p.sheet.Snapshot()
 	p.recordSubsessionTransitions(beforeClasses, snapshot)
 	if len(snapshot) == 0 {
-		// Nothing to poll; make sure a stale quiet-deadline timer cannot fire
-		// for sessions that have since been removed.
-		p.refreshDeadline(time.Now())
 		return
 	}
 
@@ -378,10 +277,6 @@ func (p *Poller) pollOnce(ctx context.Context) {
 		p.WalkAndEnqueue(root)
 	}
 	p.enqueuer.Notify()
-	// Re-arm the quiet-deadline timer from the freshest sheet state so a
-	// session that goes quiet between poll cycles is reminded on time
-	// instead of only at the next 30s tick.
-	p.refreshDeadline(time.Now())
 }
 
 // evaluateNode applies the canvas' per-node decision (reminder gate, grace
@@ -404,9 +299,8 @@ func (p *Poller) evaluateNode(n *sheet.Node) {
 // not enqueued twice. Sessions removed from the sheet are no-ops.
 func (p *Poller) EvaluateSession(sessionID string) {
 	// The event-driven evaluation path (called from activity/command/stop
-	// handlers and the deadline timer) is part of the global monitoring
-	// machinery: while monitoring is off, no quiet evaluation or reminder
-	// enqueue happens.
+	// handlers) is part of the global monitoring machinery: while monitoring
+	// is off, no quiet evaluation or reminder enqueue happens.
 	if !p.monitoring() {
 		return
 	}
@@ -416,14 +310,12 @@ func (p *Poller) EvaluateSession(sessionID string) {
 	}
 	p.evaluateNode(n)
 	p.enqueuer.Notify()
-	p.refreshDeadline(time.Now())
 }
 
 // WalkAndEnqueue performs a depth-first walk: children first, then the node.
 // At each node it hands the session to the canvas evaluator, which owns the
 // reminder gate and grace eviction (there is no hardcoded decision left).
-// Nodes marked Frozen by RecomputeFrozenAttrs are still walked — the canvas
-// decides what to do with them.
+// Frozen nodes are still walked — the canvas decides what to do with them.
 //
 // Exported so callers (e.g. tests) can walk a snapshot clone they
 // already hold and observe the walker's in-place mutations directly. The poller
@@ -459,10 +351,10 @@ func (p *Poller) recordSubsessionTransitions(before map[string]string, after []*
 		switch {
 		case class == sheet.StateClassWaiting && before[sessionID] != sheet.StateClassWaiting:
 			p.recordActivity(sessionID, activitylog.ActionSubsessionWorking, activitylog.ResultNone, "")
-			p.recordSubsessionDecision(sessionID, "subsession_working")
+			p.recordSubsessionDecision(sessionID, debuglog.DecisionSubsessionWorking)
 		case class == sheet.StateClassActive && before[sessionID] == sheet.StateClassWaiting:
 			p.recordActivity(sessionID, activitylog.ActionSubsessionFinished, activitylog.ResultNone, "")
-			p.recordSubsessionDecision(sessionID, "subsession_finished")
+			p.recordSubsessionDecision(sessionID, debuglog.DecisionSubsessionFinished)
 		}
 	}
 }

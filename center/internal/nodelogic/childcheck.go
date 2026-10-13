@@ -10,22 +10,24 @@ import (
 // 节点只负责数数、不做是非判断——下游接一个条件判断（如 数量 > 0）去分流，
 // 判断口径随时可调。child 列表优先取上游包的 childSessionIDs（Session Sheet
 // 读取输出的字段）；缺失时按包内 sessionID 查活动表取直接孩子。
+//
+// 状态清单与比对字段都是节点配置（也可「暴露到父级」到所在编组面板上，整组
+// 共用一份口径）：清单留空 = 零命中——节点不再自带硬编码回落清单，判断口径
+// 完全由画布决定；比对字段默认走类别字段 StateClass（状态改名的解耦口径）。
 // @name Child Check
 // - @in data：上游整包 JSON（Session Sheet 读取输出，或含 sessionID）
-// - @in states：要比对的状态清单，连常量节点给出（分号多选，如 working;subsession_working）；空 = 用默认 working;subsession_working
-//   - @config field=State：子会话记录里比对的字段名（支持点路径）
+//   - @config states=active;waiting：要比对的状态清单（分号分隔多候选，任一命中即算）；留空 = 零命中
+//   - @config field=StateClass：子会话记录里比对的字段名（支持点路径；StateClass = 状态类别，与具体状态名解耦）
 //
 // 输出 JSON：count / childCount / matched / 上游原字段
 //
 //	count = 状态命中清单的 child 个数；childCount = 直接 child 总数；matched = 命中的 child ID 列表
 func ChildCheck(data map[string]any, states string, field string) map[string]any {
 	if strings.TrimSpace(field) == "" {
-		field = "State"
+		field = "StateClass"
 	}
+	// 清单是画布数据：留空 = 零命中（没有硬编码回落清单——不配置就不匹配）。
 	wanted := splitList(states)
-	if len(wanted) == 0 {
-		wanted = []string{"working", "subsession_working"}
-	}
 	ids := childIDList(data)
 	hit := []any{}
 	for _, id := range ids {

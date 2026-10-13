@@ -2,28 +2,29 @@ package sheet
 
 import "testing"
 
-// TestStateClassValueStoredWinsAndLegacyFallback pins the class contract: the
-// stored (canvas-written) class is the source of truth; an empty class is
-// derived from the legacy state name for un-migrated rows only.
-func TestStateClassValueStoredWinsAndLegacyFallback(t *testing.T) {
+// TestStateClassValueStoredOnly pins the class contract: the stored
+// (canvas-written) class is the single source of truth; an empty class stays
+// empty for every state name — Go no longer maps names to classes (the canvas
+// 1s sweep backfills un-classed rows from its own lists).
+func TestStateClassValueStoredOnly(t *testing.T) {
 	cases := []struct {
 		name  string
 		state string
 		class string
 		want  string
 	}{
-		{name: "stored class wins over legacy name", state: StateWorking, class: StateClassTerminal, want: StateClassTerminal},
+		{name: "stored class wins over legacy name", state: "working", class: StateClassTerminal, want: StateClassTerminal},
 		{name: "renamed state with class", state: "removed", class: StateClassTerminal, want: StateClassTerminal},
 		{name: "renamed state as active", state: "running", class: StateClassActive, want: StateClassActive},
-		{name: "legacy working", state: StateWorking, want: StateClassActive},
-		{name: "legacy subsession working", state: StateSubsessionWorking, want: StateClassWaiting},
-		{name: "legacy stopped", state: StateStopped, want: StateClassTerminal},
-		{name: "legacy remind failed", state: StateRemindFailed, want: StateClassTerminal},
-		{name: "legacy system error", state: StateError, want: StateClassTerminal},
-		{name: "legacy deleted", state: StateDeleted, want: StateClassTerminal},
-		{name: "legacy archived", state: StateArchived, want: StateClassTerminal},
-		{name: "legacy parent archived", state: StateParentArchived, want: StateClassTerminal},
-		{name: "legacy sick has no class", state: StateSick, want: ""},
+		{name: "un-classed working derives nothing", state: "working", want: ""},
+		{name: "un-classed subsession working derives nothing", state: "subsession_working", want: ""},
+		{name: "un-classed stopped derives nothing", state: "stopped", want: ""},
+		{name: "un-classed remind failed derives nothing", state: "remind_failed", want: ""},
+		{name: "un-classed system error derives nothing", state: "system_error", want: ""},
+		{name: "un-classed deleted derives nothing", state: "deleted", want: ""},
+		{name: "un-classed archived derives nothing", state: "archived", want: ""},
+		{name: "un-classed parent archived derives nothing", state: "parent_archived", want: ""},
+		{name: "classless sick stays classless", state: "sick", want: ""},
 		{name: "unknown renamed state has no class", state: "removed", want: ""},
 		{name: "empty state has no class", state: "", want: ""},
 	}
@@ -55,80 +56,48 @@ func TestStateClassFieldIsExposed(t *testing.T) {
 	t.Fatal("SheetFields does not expose stateClass")
 }
 
-// TestRemoveFinishedUsesLifecycleClass: purge acts on the class, so a canvas
-// that renames its states (or writes terminal on any of them) keeps working
-// without a Go change; legacy rows keep today's behaviour.
-func TestRemoveFinishedUsesLifecycleClass(t *testing.T) {
-	s := New(5, nil)
-	s.UpsertActive("renamedTerminal", nil, 1000)
-	rt, _ := s.Find("renamedTerminal")
-	rt.State = "removed"
-	rt.StateClass = StateClassTerminal
-
-	s.UpsertActive("renamedActive", nil, 1000)
-	ra, _ := s.Find("renamedActive")
-	ra.State = "running"
-	ra.StateClass = StateClassActive
-
-	// Legacy rows: state name only, no class.
-	s.UpsertActive("legacyWorking", nil, 1000)
-	s.UpsertActive("legacySick", nil, 1000)
-	ls, _ := s.Find("legacySick")
-	ls.State = StateSick
-
-	if !isFinishedState(rt) {
-		t.Fatal("terminal-class renamed state must count as finished")
+// TestLifecycleClassReadersUseClassNotName pins the two readers that still
+// consume the class: quiet-deadline eligibility (only `active` rows are
+// remindable) and child liveness for freezing (`active` / `waiting` rows keep
+// their parent frozen). Cleanup is NOT a class reader any more — clear-all
+// removes every row regardless of state — but a canvas that renames states
+// still gets the right behaviour from these two.
+func TestLifecycleClassReadersUseClassNotName(t *testing.T) {
+	renamedActive := &Node{State: "running", StateClass: StateClassActive}
+	if got := renamedActive.StateClassValue(); got != StateClassActive {
+		t.Fatalf("renamed active class = %q, want %q", got, StateClassActive)
 	}
-	if isFinishedState(ra) {
-		t.Fatal("active-class renamed state must not count as finished")
-	}
-	if isFinishedState(ls) {
-		t.Fatal("legacy sick must not count as finished")
+	if !renamedActive.IsLiveChild() {
+		t.Fatal("active-class renamed state must count as a live child")
 	}
 
-	removed := s.RemoveFinished("")
-	if removed != 1 {
-		t.Fatalf("RemoveFinished removed %d, want 1 (the terminal-class row)", removed)
+	renamedWaiting := &Node{State: "waiting_on_children", StateClass: StateClassWaiting}
+	if got := renamedWaiting.StateClassValue(); got != StateClassWaiting {
+		t.Fatalf("renamed waiting class = %q, want %q", got, StateClassWaiting)
 	}
-	if _, ok := s.Find("renamedTerminal"); ok {
-		t.Fatal("terminal-class renamed row survived the purge")
+	if !renamedWaiting.IsLiveChild() {
+		t.Fatal("waiting-class renamed state must count as a live child")
 	}
-	for _, id := range []string{"renamedActive", "legacyWorking", "legacySick"} {
-		if _, ok := s.Find(id); !ok {
-			t.Fatalf("%s was purged but must survive", id)
-		}
+
+	renamedTerminal := &Node{State: "removed", StateClass: StateClassTerminal}
+	if got := renamedTerminal.StateClassValue(); got != StateClassTerminal {
+		t.Fatalf("renamed terminal class = %q, want %q", got, StateClassTerminal)
 	}
-}
-
-// TestRecomputeFrozenAttrsUsesLifecycleClass: a child keeps its parent frozen
-// through its class (active/waiting), and a renamed terminal child does not —
-// the state label is irrelevant.
-func TestRecomputeFrozenAttrsUsesLifecycleClass(t *testing.T) {
-	s := New(5, nil)
-	s.UpsertActive("p1", nil, 1000)
-	s.UpsertActive("c1", []string{"p1"}, 1000)
-	c1, _ := s.Find("c1")
-	c1.State = "running"
-	c1.StateClass = StateClassActive
-
-	s.UpsertActive("p2", nil, 1000)
-	s.UpsertActive("c2", []string{"p2"}, 1000)
-	c2, _ := s.Find("c2")
-	c2.State = "removed"
-	c2.StateClass = StateClassTerminal
-
-	s.UpsertActive("p3", nil, 1000)
-	s.UpsertActive("c3", []string{"p3"}, 1000) // legacy working child, no class
-
-	s.RecomputeFrozenAttrs()
-
-	if p1, _ := s.Find("p1"); !p1.Frozen {
-		t.Fatal("parent of an active-class child must be frozen")
+	if renamedTerminal.IsLiveChild() {
+		t.Fatal("terminal-class state must not count as a live child")
 	}
-	if p2, _ := s.Find("p2"); p2.Frozen {
-		t.Fatal("parent of a terminal-class child must not be frozen")
+
+	// Un-classed rows carry no liveness: the class is the only input any more
+	// (the canvas backfills an empty class from its own state lists).
+	unclassedWorking := &Node{State: "working"}
+	if unclassedWorking.IsLiveChild() {
+		t.Fatal("un-classed working must not count as a live child until the canvas classes it")
 	}
-	if p3, _ := s.Find("p3"); !p3.Frozen {
-		t.Fatal("parent of a legacy working child must be frozen")
+	unclassedWaiting := &Node{State: "subsession_working"}
+	if unclassedWaiting.IsLiveChild() {
+		t.Fatal("un-classed subsession_working must not count as a live child")
+	}
+	if (&Node{State: "sick"}).IsLiveChild() {
+		t.Fatal("sick must not count as a live child")
 	}
 }

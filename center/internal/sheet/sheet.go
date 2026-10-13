@@ -17,26 +17,11 @@ import (
 	"time"
 )
 
-// Lifecycle states describe Center's authoritative view of a session.
-const (
-	StateWorking           = "working"
-	StateStopped           = "stopped"
-	StateSick              = "sick"
-	StateRemindFailed      = "remind_failed"
-	StateError             = "system_error"
-	StateDeleted           = "deleted"
-	StateSubsessionWorking = "subsession_working"
-	StateArchived          = "archived"
-	// StateParentArchived is a session whose own record is alive but whose
-	// direct parent is archived (canvas 入口2 的父级归档判定). It is treated
-	// exactly like archived: no reminders, revoked by real activity or a
-	// successful poll, and evicted after the same terminal grace.
-	StateParentArchived = "parent_archived"
-)
-
 // Lifecycle classes are the canvas-written, name-independent grouping of the
-// state labels above: the Go side compares classes, never state spellings, so
-// renaming a state on the canvas cannot silently change Center's behaviour.
+// canvas's state labels: the Go side compares classes, never state spellings,
+// so renaming a state on the canvas cannot silently change Center's behaviour.
+// Go carries no session-state vocabulary at all — no state name is declared,
+// compared or written here; the drawn flow owns every `state` value.
 const (
 	// StateClassActive = the session is working right now.
 	StateClassActive = "active"
@@ -47,38 +32,17 @@ const (
 	StateClassTerminal = "terminal"
 )
 
-// isFinishedState reports whether a node counts as finished garbage for the
-// session purge: its canvas-written lifecycle class is terminal (stopped,
-// remind-failed, system_error, deleted, archived, parent_archived).
-func isFinishedState(n *Node) bool {
-	if n == nil {
-		return false
-	}
-	return n.StateClassValue() == StateClassTerminal
-}
-
 // StateClassValue returns the node's lifecycle class. The stored class is the
-// source of truth (written by the canvas alongside State); when it is empty
-// (old persisted rows created before the class column existed) the value is
-// derived from the legacy state name — MIGRATION ONLY, so rows keep today's
-// behaviour until the canvas rewrites them. sick/unknown names have no class
-// (neither live nor finished), exactly like before.
+// single source of truth: the canvas writes it alongside State (the 1s sweep
+// backfills rows whose class is still empty from the canvas's own state lists;
+// see the 类别回填 chain). sick/unknown rows have no class (neither live nor
+// finished), exactly like before — Go never derives a class from a state name
+// any more.
 func (n *Node) StateClassValue() string {
 	if n == nil {
 		return ""
 	}
-	if c := strings.TrimSpace(n.StateClass); c != "" {
-		return c
-	}
-	switch n.State {
-	case StateWorking:
-		return StateClassActive
-	case StateSubsessionWorking:
-		return StateClassWaiting
-	case StateStopped, StateRemindFailed, StateError, StateDeleted, StateArchived, StateParentArchived:
-		return StateClassTerminal
-	}
-	return ""
+	return strings.TrimSpace(n.StateClass)
 }
 
 // IsLiveChild reports whether the node's lifecycle class counts as live for a
@@ -94,13 +58,6 @@ func (n *Node) IsLiveChild() bool {
 	}
 	return false
 }
-
-// defaultStopHoldSec is how long a stopped session stays stopped despite
-// incoming active events, so trailing activity right after a stop cannot
-// instantly revive it. 0 disables the window: any active event revives.
-// The eye already suppresses agent trailing activity while stopped and only
-// forwards user messages, so the default window is disabled.
-const defaultStopHoldSec = 0
 
 // QuietLookup is the narrow view the Sheet needs on the user override table.
 // *overrides.Store satisfies it.
@@ -153,13 +110,18 @@ type Node struct {
 	// hosts that cannot report a parent. When both this upward link and a
 	// parent's downward ChildSessionID claim an edge, UpdatedAt arbitrates.
 	ParentSessionID string `json:"parentSessionID" group:"基础信息" desc:"父会话 ID（EYE 直接上报的向上关系）" kind:"text"`
-	// State is Center's authoritative lifecycle state.
-	State string `json:"state" group:"生命周期" desc:"生命周期状态（working/stopped/sick/deleted/archived 等）" kind:"state"`
+	// State is the canvas-written lifecycle label shown to the user. Free
+	// text: the drawn flow may rename or add labels at will — Go never
+	// declares, compares or writes a state name (the class beside it is the
+	// only lifecycle value Go acts on).
+	State string `json:"state" group:"生命周期" desc:"生命周期状态（由画布写入的显示标签）" kind:"state"`
 	// StateClass is the state's canvas-written lifecycle class
 	// (active/waiting/terminal) — the name-independent value the Go side
 	// compares, so renaming a state on the canvas cannot change behaviour.
-	// Empty on rows persisted before the column existed: StateClassValue
-	// falls back to the legacy state name for those.
+	// The canvas writes it alongside State (every state transition is a canvas
+	// branch now; the Go-side state writers were deleted) and the 1s sweep
+	// backfills rows whose class is still empty from its own state lists —
+	// Go never maps a state name to a class.
 	StateClass string `json:"stateClass" group:"生命周期" desc:"生命周期分类（active/waiting/terminal，由画布写入）" kind:"text"`
 	// StateColor is the display color of the state dot. It is the single
 	// source of truth for the color: the canvas node flow writes it and every
@@ -169,13 +131,21 @@ type Node struct {
 	// EndAt is the unix-seconds timestamp when the session entered an
 	// expiring terminal state (stopped / sick / remind_failed); 0 means not
 	// terminal. Terminal nodes are exempt from reminders and are removed
-	// after the stop grace period unless new activity revives them.
+	// after the stop grace period unless new activity revives them. Written
+	// by the canvas's terminal write values.
 	EndAt int64 `json:"endAt" group:"生命周期" desc:"终结时刻（stopped/sick/remind_failed）" kind:"epoch"`
+	// Freezing is the anti-revive countdown (seconds) armed by the canvas when
+	// it stops/pauses a session: while it is > 0, agent-side activity (tool
+	// calls, text output) must not revive the session. The canvas's 1s sweep
+	// decrements it to 0. Go never reads it — the gate is a canvas condition —
+	// but it is persisted so the countdown survives a restart.
+	Freezing int `json:"freezing" group:"生命周期" desc:"反复活冷冻剩余秒数（0=未冷冻）" kind:"num"`
 	// Frozen marks a parent whose own clock is suspended: it has at least one
 	// child still in Normal state (working or recently active). Frozen
 	// parents are exempt from quiet-clock accumulation and reminder
-	// evaluation; their children are processed normally. Recomputed by the
-	// poller each cycle. Serialised so every field reaches the sheet page.
+	// evaluation; their children are processed normally. Written by the
+	// canvas (1s sweep 冻结判定 chain: live-classed child or a frozen child
+	// propagates up). Serialised so every field reaches the sheet page.
 	Frozen bool `json:"frozen" group:"生命周期" desc:"有运行中子会话时父节点被冻结" kind:"bool"`
 	// QuietSeconds is the idle threshold after which a reminder is due.
 	QuietSeconds int `json:"quietSeconds" group:"监工提醒" desc:"安静多久后触发提醒（秒）" kind:"num"`
@@ -281,7 +251,6 @@ type Sheet struct {
 	lookupQuiet  func(string) (int, bool)
 	defaultQuiet func() int
 	nowFn        func() int64
-	stopHoldSec  int
 	// reminderSink, when set, is called after every reminder-cooldown mutation
 	// so a caller can persist lastRemindedAt/count across restarts. It receives
 	// the sessionID plus the mutated node values. Called with the sheet lock
@@ -301,7 +270,6 @@ func New(quietDefaultMin int, ov QuietLookup) *Sheet {
 		index:        make(map[string]*Node),
 		defaultQuiet: func() int { return quietDefaultMin * 60 },
 		nowFn:        func() int64 { return time.Now().Unix() },
-		stopHoldSec:  defaultStopHoldSec,
 	}
 	if ov != nil {
 		s.lookupQuiet = ov.Lookup
@@ -384,17 +352,6 @@ func (s *Sheet) SetLastActivityAt(id string, ts int64) bool {
 	}
 	n.LastValidAt = ts
 	return true
-}
-
-// SetStopHoldSec overrides the stop-protection window in seconds; 0 revives
-// stopped sessions on any activity. Primarily for tests.
-func (s *Sheet) SetStopHoldSec(sec int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if sec < 0 {
-		sec = 0
-	}
-	s.stopHoldSec = sec
 }
 
 // LookupQuiet returns the user override for a session, if one is configured.
@@ -489,65 +446,6 @@ func (s *Sheet) All() []*Node {
 	return out
 }
 
-// RecomputeFrozenAttrs recomputes the derived Frozen flags: a parent with at
-// least one live direct child is marked Frozen so its idle clock is suspended.
-// State is never rewritten — the canvas node flow owns that decision, and the
-// built-in promotion/demotion would otherwise fight the canvas (and leave
-// StateColor stale). Called by the poller each cycle and after a sheet load.
-func (s *Sheet) RecomputeFrozenAttrs() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.recomputeFrozenLocked()
-}
-
-// recomputeFrozenLocked is the shared walk behind RecomputeFrozenAttrs.
-func (s *Sheet) recomputeFrozenLocked() {
-	var walk func(n *Node) bool
-	walk = func(n *Node) bool {
-		if n == nil {
-			return false
-		}
-		frozen := false
-		for _, c := range n.Children {
-			if walk(c) {
-				frozen = true
-			}
-			if isLiveChild(c) {
-				frozen = true
-			}
-		}
-		n.Frozen = frozen
-		return frozen
-	}
-	for _, r := range s.roots {
-		walk(r)
-	}
-}
-
-// isLiveChild reports whether c counts as live for the parent's frozen
-// reconciliation, based on its canvas-written lifecycle class (active or
-// waiting).
-func isLiveChild(c *Node) bool {
-	if c == nil {
-		return false
-	}
-	return c.IsLiveChild()
-}
-
-// hasLiveDirectChild reports whether n has at least one direct child that
-// isLiveChild considers live.
-func hasLiveDirectChild(n *Node) bool {
-	if n == nil {
-		return false
-	}
-	for _, c := range n.Children {
-		if isLiveChild(c) {
-			return true
-		}
-	}
-	return false
-}
-
 // Find returns the live node for a session ID.
 func (s *Sheet) Find(id string) (*Node, bool) {
 	s.mu.Lock()
@@ -592,49 +490,14 @@ func (s *Sheet) FindWhere(hostID, agentID, sessionID string) (*Node, bool) {
 	return best, true
 }
 
-// UpsertActive ensures the session and every ancestor in ancestors exist,
-// wires them into a single chain, and marks each node active at unix-seconds now.
-// ancestors is root-first; the last element is the immediate parent of id.
-// Self-references are ignored to keep a malformed eye payload from
-// corrupting the sheet.
-func (s *Sheet) UpsertActive(id string, ancestors []string, now int64) *Node {
-	return s.upsertActiveLocked("", "", id, ancestors, now, true)
-}
-
-// UpsertActiveFor is UpsertActive with the reporting agent recorded on the
-// node (and on any ancestors created along the way). Center uses it to
-// bucket sessions per agent so each agent's sheet view stays separate.
-func (s *Sheet) UpsertActiveFor(agent, id string, ancestors []string, now int64) *Node {
-	return s.upsertActiveLocked(agent, "", id, ancestors, now, true)
-}
-
-// UpsertActiveForHost is UpsertActiveFor with the reporting host recorded on
-// the node as well. hostID is the host the reporting eye registered from;
-// it is stamped only when the node (or ancestor) has none yet, so a session
-// keeps the host that first created it.
-func (s *Sheet) UpsertActiveForHost(agent, hostID, id string, ancestors []string, now int64) *Node {
-	return s.upsertActiveLocked(agent, hostID, id, ancestors, now, true)
-}
-
-// EnsureFor records eye ownership and tree topology without treating the
-// event as activity for an existing node.
-func (s *Sheet) EnsureFor(agent, id string, ancestors []string, now int64) *Node {
-	return s.upsertActiveLocked(agent, "", id, ancestors, now, false)
-}
-
-// EnsureForHost is EnsureFor with the reporting host recorded (same
-// stamping semantics as UpsertActiveForHost).
-func (s *Sheet) EnsureForHost(agent, hostID, id string, ancestors []string, now int64) *Node {
-	return s.upsertActiveLocked(agent, hostID, id, ancestors, now, false)
-}
-
 // EnsureNodeForHost is the state-neutral activity observer: it only ensures
 // the session (and ancestors) exist as sheet nodes and stamps the reporting
-// agent/host — it never touches State, LastValidAt or any
-// other managed column. State and clock decisions belong to the canvas node
-// flow (entry-1), which runs afterwards and reads the true current state.
-// New nodes are born in the ensureLocked default (working, clock now), which
-// matches what the canvas entry-1 chains would write for any fresh activity.
+// agent/host — it never touches State, StateColor, StateClass, LastValidAt or
+// any other managed column. State and clock decisions belong to the canvas
+// node flow (entry-1), which runs afterwards and reads the true current state.
+// A new node is born with only the activity clock: the lifecycle fields stay
+// empty and the canvas stamps them (the 1s sweep writes the canvas's default
+// onto a row whose State is still empty).
 func (s *Sheet) EnsureNodeForHost(agent, hostID, id string, ancestors []string) *Node {
 	if id == "" {
 		return nil
@@ -668,63 +531,6 @@ func (s *Sheet) EnsureNodeForHost(agent, hostID, id string, ancestors []string) 
 	return n
 }
 
-func (s *Sheet) upsertActiveLocked(agent, hostID, id string, ancestors []string, now int64, touch bool) *Node {
-	if id == "" {
-		return nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if now <= 0 {
-		now = s.nowFn()
-	}
-
-	var prev *Node
-	for _, a := range ancestors {
-		// Stop at the first self-reference or empty slot: ancestors are
-		// root-first, so anything after a self-reference can't be a real
-		// ancestor and is silently dropped.
-		if a == "" || a == id {
-			break
-		}
-		prev = s.ensureLocked(a, prev, now)
-		if agent != "" && prev.Agent == "" {
-			prev.Agent = agent
-		}
-		if hostID != "" && prev.HostID == "" {
-			prev.HostID = hostID
-		}
-	}
-	n := s.ensureLocked(id, prev, now)
-	if agent != "" && n.Agent == "" {
-		n.Agent = agent
-	}
-	if hostID != "" && n.HostID == "" {
-		n.HostID = hostID
-	}
-
-	if !touch {
-		// 纯存在性上报（EnsureFor*）：只保节点与树，不碰活动时钟。
-		// State 的复活由画布入口1 链决定，Go 侧不再代改。
-		return n
-	}
-	for cur := n; cur != nil; cur = cur.Parent {
-		if cur.Frozen {
-			// A parent whose clock is suspended must not be reset by its
-			// child's activity; the poller will keep the child's clock ticking
-			// while this node stays frozen.
-			continue
-		}
-		if cur.State == StateArchived || cur.State == StateParentArchived {
-			continue
-		}
-		cur.LastValidAt = now
-		// Reminder count is NOT cleared here: resetting the reminder episode
-		// is a separate action (ResetReminder) with its own trigger
-		// conditions, applied by the caller.
-	}
-	return n
-}
-
 // ensureLocked returns the node for id, creating it (and attaching it to
 // parent) if needed. Caller holds s.mu.
 func (s *Sheet) ensureLocked(id string, parent *Node, now int64) *Node {
@@ -743,7 +549,6 @@ func (s *Sheet) ensureLocked(id string, parent *Node, now int64) *Node {
 	n := &Node{
 		SessionID:    id,
 		QuietSeconds: s.quietFor(id),
-		State:        StateWorking,
 		LastValidAt:  now,
 	}
 	if parent != nil {
@@ -781,8 +586,18 @@ func removeChild(list []*Node, target *Node) []*Node {
 // SetHierarchy records a session's host-reported hierarchy facts: the direct
 // parent session ID (upward link) and the host's own record-update timestamp.
 // updatedAt is monotonic per the host, so a stale claim (older than the one
-// already stored) is ignored. When parentID is non-empty and its node is
-// known (or creatable), the node is (re)attached under it with a cycle guard.
+// already stored) is ignored. When parentID is non-empty and its node really
+// exists, the node is (re)attached under it with a cycle guard.
+//
+// A parent is only a parent once it has really reported. When the named parent
+// is not on the sheet yet, the child's ParentSessionID is still recorded but
+// the child stays exactly where it is — a root, or under its current parent —
+// and no placeholder row is created for the parent. Until the parent reports,
+// the child counts as a root, which is intended (e.g. progress reminders treat
+// it as a main session). The canvas write path calls SetHierarchy on every
+// ParentSessionID write and the load-time rebuild re-attaches from the fields,
+// so the link is applied as soon as the parent exists and the child's parent
+// field is written again.
 func (s *Sheet) SetHierarchy(id, parentID string, updatedAt int64) {
 	if id == "" {
 		return
@@ -807,9 +622,9 @@ func (s *Sheet) SetHierarchy(id, parentID string, updatedAt int64) {
 	n.ParentSessionID = parentID
 	parent, ok := s.index[parentID]
 	if !ok || parent == nil {
-		// The parent has not reported yet: materialize a placeholder root so
-		// the edge survives, and let the parent's own first report fill it.
-		parent = s.ensureLocked(parentID, nil, s.nowFn())
+		// The parent has not reported yet: keep the recorded link, leave the
+		// child where it is and never materialize a placeholder parent row.
+		return
 	}
 	s.applyHierarchyLocked(n, parent)
 }
@@ -831,76 +646,6 @@ func (s *Sheet) applyHierarchyLocked(n, parent *Node) {
 	s.detachLocked(n)
 	n.Parent = parent
 	parent.Children = append(parent.Children, n)
-}
-
-// MarkPollResult records authoritative poll results. A not_found / no-session
-// poll never alone deletes the session — both the consecutive-miss count
-// (NotFoundStreak) AND the wall-clock span of the streak (NotFoundStreakAt)
-// must reach their debounce thresholds (3 polls, 3 seconds) before the
-// session is moved to StateDeleted. A single bad query or a transient
-// serve blip therefore cannot delete a live session; a successful poll at
-// any time clears the streak.
-func (s *Sheet) MarkPollResult(id string, ok bool, nowSec int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	n, found := s.index[id]
-	if !found {
-		return
-	}
-	if ok {
-		n.NotFoundStreak = 0
-		n.NotFoundStreakAt = 0
-		if n.State == StateError || n.State == StateSick || n.State == StateDeleted || n.State == StateArchived || n.State == StateParentArchived {
-			n.State = StateWorking
-			n.EndAt = 0
-		}
-		return
-	}
-	if n.NotFoundStreakAt == 0 {
-		n.NotFoundStreakAt = nowSec
-	}
-	n.NotFoundStreak++
-	const missingPollsToDelete = 3
-	const missingSecondsToDelete = 3
-	if n.NotFoundStreak >= missingPollsToDelete && nowSec-n.NotFoundStreakAt >= missingSecondsToDelete {
-		n.State = StateDeleted
-	}
-}
-
-// MarkPollError transitions a working session to error after its global idle
-// threshold elapses. It leaves poll diagnostics and valid activity untouched.
-func (s *Sheet) MarkPollError(id string, now int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if n, ok := s.index[id]; ok && n.State == StateWorking {
-		n.State = StateError
-	}
-}
-
-// MarkInactivityError transitions a working session to the terminal error state.
-func (s *Sheet) MarkInactivityError(id string) {
-	s.MarkPollError(id, 0)
-}
-
-// MarkDeleted retains a session whose poll returned not-found.
-func (s *Sheet) MarkDeleted(id string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if n, ok := s.index[id]; ok {
-		n.State = StateDeleted
-	}
-}
-
-// MarkArchived marks a session whose eye reports it as archived. Like
-// deleted/error the node is retained so the poller keeps polling it; as long
-// as it stays archived it is ignored, and a later non-archived poll result
-// clears the state via MarkPollResult.
-func (s *Sheet) MarkArchived(id string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if n, ok := s.index[id]; ok {
-		n.State = StateArchived
-	}
 }
 
 // UpdateSessionName overwrites the display name of a session.
@@ -977,13 +722,6 @@ func (s *Sheet) EyeIDOf(id string) string {
 		return n.EyeID
 	}
 	return ""
-}
-
-// UpdateHierarchy records the host-reported parent link and record-update time
-// for a session (a thin wrapper over SetHierarchy, exposed on the narrow view
-// the poller depends on).
-func (s *Sheet) UpdateHierarchy(id, parentID string, updatedAt int64) {
-	s.SetHierarchy(id, parentID, updatedAt)
 }
 
 // UpdateProgress stores the agent's latest boss_progress report (fields
@@ -1112,19 +850,6 @@ func (s *Sheet) SnapshotNode(id string) *Node {
 	return snapshotLocked(n)
 }
 
-// SnapshotAll returns a deep copy of every node on the sheet, taken under the
-// sheet lock. Use for bulk reads (deadline computation) so no field is ever
-// read outside the lock the writers hold.
-func (s *Sheet) SnapshotAll() []*Node {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	out := make([]*Node, 0, len(s.index))
-	for _, n := range s.index {
-		out = append(out, snapshotLocked(n))
-	}
-	return out
-}
-
 // snapshotLocked deep-copies n and its subtree. Caller must hold s.mu (R or
 // exclusive).
 func snapshotLocked(n *Node) *Node {
@@ -1151,125 +876,14 @@ func cloneChildren(children []*Node) []*Node {
 	return out
 }
 
-// Stop marks the session as stopped at unix-seconds now. Stopped nodes are
-// exempt from reminders and are removed after the stop grace period unless
-// new activity revives them. A node already marked sick keeps the sick
-// reason: the abort acknowledgment that follows a reminder cap must not
-// downgrade the abnormal stop into a normal stop. No-op when the session
-// is not on the sheet.
-func (s *Sheet) Stop(id string, now int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if now <= 0 {
-		now = s.nowFn()
-	}
-	if n, ok := s.index[id]; ok {
-		if n.State == StateSick {
-			return
-		}
-		n.EndAt = now
-		n.State = StateStopped
-	}
-}
-
-// StopOrSubsession applies the shared stop rule: a session that still has at
-// least one live direct child (working / subsession_working) becomes
-// subsession_working; otherwise it stops. The canvas applies the same rule in
-// the drawn flow; this is the Go-side fallback (polling scan / legacy canvas).
-func (s *Sheet) StopOrSubsession(id string, now int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	n, ok := s.index[id]
-	if !ok {
-		return
-	}
-	if hasLiveDirectChild(n) {
-		n.State = StateSubsessionWorking
-		return
-	}
-	if n.State == StateSick {
-		return
-	}
-	if now <= 0 {
-		now = s.nowFn()
-	}
-	n.EndAt = now
-	n.State = StateStopped
-}
-
-// MarkSick retains the session but stops its clock and reminder lifecycle.
-// Sick is the abnormal counterpart of Stop and is cleared by new activity.
-func (s *Sheet) MarkSick(id string, now int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if now <= 0 {
-		now = s.nowFn()
-	}
-	if n, ok := s.index[id]; ok {
-		n.EndAt = now
-		n.State = StateSick
-	}
-}
-
-// MarkRemindFailed marks a session whose reminder sends failed enough times
-// in a row as failed-in-reminding. It is a substate of stopped: the node
-// keeps the stopped lifecycle (exempt from reminders, evicted after the stop
-// grace period, revived by a genuine new user message) and differs only in
-// the visible label, so the abnormal stop reason survives until eviction.
-func (s *Sheet) MarkRemindFailed(id string, now int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if now <= 0 {
-		now = s.nowFn()
-	}
-	if n, ok := s.index[id]; ok {
-		n.EndAt = now
-		n.State = StateRemindFailed
-	}
-}
-
-// Revive clears the stopped/sick suspension for a session, returning it to
-// active monitoring. Unlike regular activity, this is only called for a
-// genuine new user message, so a stopped session stays stopped despite agent
-// wrap-up events forwarded by sibling eyes. It does NOT clear the
-// reminder count; that is ResetReminder's job.
-func (s *Sheet) Revive(id string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if n, ok := s.index[id]; ok && (n.State == StateStopped || n.State == StateError || n.State == StateSick || n.State == StateRemindFailed) {
-		n.EndAt = 0
-		n.State = StateWorking
-	}
-}
-
-// RewriteState folds a retired state token onto its replacement across every
-// session on the sheet. Startup migration: older Center builds wrote "error"
-// as the query-failure state, which is now "system_error"; without this a
-// restored sheet mirror would carry rows that no current canvas list matches.
-// Returns the number of rows rewritten.
-func (s *Sheet) RewriteState(from, to string) int {
-	if from == "" || to == "" || from == to {
-		return 0
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rewritten := 0
-	for _, n := range s.index {
-		if n != nil && n.State == from {
-			n.State = to
-			rewritten++
-		}
-	}
-	return rewritten
-}
-
 // ResetReminder clears the reminder counter for a session. This is the
-// standalone "reset reminding count" action, separated from Revive: the
-// caller decides which events qualify (user message, tool call) instead of
-// every activity resetting the episode. The cooldown anchor (LastRemindedAt)
-// is deliberately kept: resetting the count restarts the reminder episode,
-// but a steady stream of tool calls must not reset the cooldown clock, or a
-// quiet session would be re-reminded on every poll.
+// standalone "reset reminding count" action, separated from the state
+// transitions (revival is the canvas entry-1 chain): the caller decides which
+// events qualify (user message, tool call) instead of every activity resetting
+// the episode. The cooldown anchor (LastRemindedAt) is deliberately kept:
+// resetting the count restarts the reminder episode, but a steady stream of
+// tool calls must not reset the cooldown clock, or a quiet session would be
+// re-reminded on every poll.
 func (s *Sheet) ResetReminder(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1311,74 +925,6 @@ func (s *Sheet) removeLocked(n *Node) {
 	drop(n)
 }
 
-// RemoveFinished evicts every node belonging to the given agent whose state is
-// finished (stopped, remind-failed, error, deleted, or archived), together
-// with its subtree. Live sessions (working / sick / subsession_working) are
-// never cleared: they survive the purge and are reattached at the removed
-// node's former parent. Pass an empty agent to purge across all agents.
-// Returns how many nodes were removed.
-func (s *Sheet) RemoveFinished(agent string) int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var doomed []string
-	var walk func(n *Node)
-	walk = func(n *Node) {
-		if n == nil {
-			return
-		}
-		if isFinishedState(n) && (agent == "" || n.Agent == agent) {
-			doomed = append(doomed, n.SessionID)
-		}
-		for _, c := range n.Children {
-			walk(c)
-		}
-	}
-	for _, r := range s.roots {
-		walk(r)
-	}
-	removed := 0
-	for _, id := range doomed {
-		n, ok := s.index[id]
-		if !ok {
-			continue
-		}
-		s.hoistKeptLocked(n, n.Parent)
-		s.removeLocked(n)
-		removed++
-	}
-	return removed
-}
-
-// hoistKeptLocked detaches every live (non-finished) subtree found inside n's
-// subtree and reattaches it at restoreTo (nil = sheet roots) so dropping n
-// does not clear sessions the purge must keep. Caller holds s.mu.
-func (s *Sheet) hoistKeptLocked(n *Node, restoreTo *Node) {
-	var kept []*Node
-	var collect func(x *Node)
-	collect = func(x *Node) {
-		if !isFinishedState(x) {
-			kept = append(kept, x)
-			return
-		}
-		for _, c := range x.Children {
-			collect(c)
-		}
-	}
-	for _, c := range n.Children {
-		collect(c)
-	}
-	for _, k := range kept {
-		s.detachLocked(k)
-		if restoreTo != nil {
-			restoreTo.Children = append(restoreTo.Children, k)
-			k.Parent = restoreTo
-		} else {
-			s.roots = append(s.roots, k)
-			k.Parent = nil
-		}
-	}
-}
-
 // Len returns the total number of nodes on the sheet.
 func (s *Sheet) Len() int {
 	s.mu.RLock()
@@ -1392,10 +938,9 @@ const FileName = "sheet.json"
 // ---------------------------------------------------------------------------
 // Persistence (restart-survival): Save writes the node forest to a JSON file,
 // LoadInto replaces the current forest from it. The Node struct is the
-// persisted schema — Parent is skipped by its json:"-" tag, and derived state
-// (Frozen) is recomputed by the load path.
-// LoadInto callers must run RecomputeFrozenAttrs afterwards. Atomic write via
-// tmp+rename.
+// persisted schema — Parent is skipped by its json:"-" tag. Every field,
+// including the canvas-written Frozen flag, is restored verbatim; the canvas's
+// 1s sweep recomputes Frozen on the next tick. Atomic write via tmp+rename.
 // ---------------------------------------------------------------------------
 
 // Save writes the flat forest (every node once, tree links in
@@ -1417,8 +962,9 @@ func (s *Sheet) Save(path string) error {
 
 // LoadInto replaces the current forest with the one persisted at path. A
 // missing file is a no-op (first run). Parent pointers and the node index are
-// rebuilt; callers should run RecomputeFrozenAttrs afterwards to restore the
-// derived Frozen flags.
+// rebuilt. Rows are restored verbatim: the load path carries no state-name
+// migration (the canvas owns every `state` value and rewrites a row with its
+// own write values — the 1s sweep stamps the default onto a stateless row).
 func (s *Sheet) LoadInto(path string) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -1442,18 +988,6 @@ func (s *Sheet) LoadInto(path string) error {
 		s.index[n.SessionID] = n
 	}
 	s.attachChildrenLocked(nodes)
-	// 历史数据兜底：空 State（曾被空新值写入擦掉）按终结标志推导。
-	// 已有非空值不覆盖。旧持久化数据里的 running/subsession_running 迁移到新命名。
-	for _, n := range s.index {
-		switch n.State {
-		case "":
-			n.State = deriveStateFromFlags(n)
-		case "running":
-			n.State = StateWorking
-		case "subsession_running":
-			n.State = StateSubsessionWorking
-		}
-	}
 	return nil
 }
 
@@ -1502,16 +1036,6 @@ func decodeSheetNodes(raw []byte) ([]*Node, error) {
 		return nil, err
 	}
 	return nodes, nil
-}
-
-// deriveStateFromFlags 从终结标志推导缺失的 State：有终结时刻按 stopped 兜底，
-// 否则 working。仅用于历史数据兜底（State 曾被空写入擦掉）；正常数据 State
-// 总是非空。
-func deriveStateFromFlags(n *Node) string {
-	if n.EndAt > 0 {
-		return StateStopped
-	}
-	return StateWorking
 }
 
 // attachChildrenLocked rebuilds the in-memory parent/child pointer tree from

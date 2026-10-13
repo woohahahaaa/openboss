@@ -11,7 +11,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 import type { FunctionNode, ParamInfo } from '@/lib/topologyTypes';
 import { fetchConfig } from '@/lib/api';
-import { X, Bug } from 'lucide-react';
+import { X, Bug, Link2, Unlink, CornerUpLeft } from 'lucide-react';
+import { valueText, type ExposedRef, type ParamValue } from '@/components/node/link-check';
+import { paramDisplayLabel } from '@/components/node/param-labels';
 import { useSpotlightKeys } from '@/components/node/search-spotlight';
 import {
     CondRuleDialog,
@@ -27,7 +29,8 @@ import {
 /** RF 节点数据：承载扫描节点本体 + 配置值 + 操作回调。 */
 export interface FunctionNodeData {
     node: FunctionNode;
-    values: Record<string, string>;
+    /** 配置值：字面量字符串，或指向父容器暴露参数的链接对象（{"$expose":"e1"}）。 */
+    values: Record<string, ParamValue>;
     routeHandles?: string[];
     onConfigChange: (param: string, value: string) => void;
     onRemove: () => void;
@@ -37,6 +40,14 @@ export interface FunctionNodeData {
     /** 用户自定义显示名（双击标题改名；只改显示，node.name 不动）。 */
     customTitle?: string;
     onRename?: (title: string) => void;
+    /** 被提升到父容器的参数：参数名 → 父级暴露项（只读渲染 + 悬浮提示）。 */
+    exposed?: Record<string, ExposedRef>;
+    /** 该节点是否在编组/容器里（决定「暴露到父级」是否可用）。 */
+    hasParent?: boolean;
+    /** 右键菜单动作：暴露 / 取消暴露 / 跳到父级面板。 */
+    onExposeParam?: (param: string) => void;
+    onUnexposeParam?: (param: string) => void;
+    onFocusParent?: () => void;
 }
 
 // data 需要 RF 的 Record<string, unknown> 约束（v12 节点数据类型约束）。
@@ -114,38 +125,6 @@ const OUT_TYPE_LABELS: Record<string, string> = {
     'QueryEye:all': '数组',
 };
 
-/** 个别节点的参数显示名覆盖（键 = 节点名）。 */
-const NODE_INPUT_LABELS: Record<string, Record<string, string>> = {
-    'Json Merge': { value: '值', field: '字段名' },
-    JsonMerge: { value: '值', field: '字段名' },
-};
-
-/** 输入参数的语义名（扫描器只给英文名 + help，这里补中文显示名）。 */
-const INPUT_LABELS: Record<string, string> = {
-    data: '数据包',
-    matchFields: '定位字段',
-    op: '操作',
-    writeFields: '写入字段',
-    newValues: '新值',
-    rules: '规则',
-    value: '常量值',
-    field: '字段',
-    defaultValue: '默认值',
-    arrayField: '数组字段',
-    sessionFields: '会话字段',
-    maxLoops: '最大循环',
-    breakCondition: '跳出条件',
-    delaySeconds: '延迟秒',
-    states: '状态清单',
-    periodSeconds: '周期秒',
-    remindSource: '提醒来源',
-    remindText: '提醒文案',
-    createIfMissing: '无记录则新建',
-    createValues: '新建补充',
-    writeValues: '写入值',
-    valueType: '值类型',
-};
-
 /** 输入类型 → 中文显示（map[string]any=JSON / string=文本 / int=整数，其余原样）。
  * any = 数组直传节点的输入（数组或整包二选一）；[]any = 数组输出。 */
 function typeLabelOf(type: string | undefined): string {
@@ -179,22 +158,152 @@ function PortHandle({ type, id }: { type: 'target' | 'source'; id: string }) {
     );
 }
 
-/** 参数行：一行内名字 + 类型 + 端口标题，输入 handle 嵌在行内（与文字同行）。 */
-function PortRow({ param, nodeName }: { param: ParamInfo; nodeName?: string }) {
+/** 参数行：一行内名字 + 类型 + 端口标题，输入 handle 嵌在行内（与文字同行）。
+ *  右键出「暴露到父级 / 取消暴露 / 跳转到父级」菜单；被提升的参数行显示
+ *  绿色只读链接块（值由父级编组面板提供）。 */
+function PortRow({
+    param,
+    nodeName,
+    exposed,
+    onContextMenu,
+}: {
+    param: ParamInfo;
+    nodeName?: string;
+    exposed?: ExposedRef;
+    onContextMenu?: (e: React.MouseEvent) => void;
+}) {
     const typeLabel = typeLabelOf(param.type);
+    const label = paramDisplayLabel(nodeName, param.name);
     return (
-        <div className="relative flex h-5 items-center gap-2 px-3 text-[11px]">
+        <div
+            className={cn(
+                'relative flex h-5 items-center gap-2 px-3 text-[11px]',
+                exposed && 'bg-emerald-500/10',
+            )}
+            onContextMenu={onContextMenu}
+        >
             <PortHandle type="target" id={`in:${param.name}`} />
             <span className="min-w-0 shrink truncate font-mono" title={param.help || param.name}>
-                {NODE_INPUT_LABELS[nodeName ?? '']?.[param.name] ?? INPUT_LABELS[param.name] ?? param.name}
+                {label}
             </span>
-            {typeLabel && <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{typeLabel}</span>}
+            {exposed ? (
+                <PromotedChip exposed={exposed} fallback={param.defaultText} />
+            ) : (
+                typeLabel && <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{typeLabel}</span>
+            )}
         </div>
     );
 }
 
-/** 配置控件本体：bool → 开关行，数字 → 数字输入，联合类型 → 下拉，其余 → 文本。 */
-function ConfigControl({
+/** ownerLabelOf 只读块的父级名（悬空时显示溯源节点 id）。 */
+function ownerLabelOf(exposed: ExposedRef): string {
+    if (exposed.owner) {
+        const d = exposed.owner.data as { customTitle?: string; title?: string };
+        return d.customTitle?.trim() || d.title?.trim() || exposed.owner.id;
+    }
+    return exposed.entry.src?.node ?? exposed.entry.id;
+}
+
+/** 被提升参数的只读链接块：绿色底（悬空 = 琥珀底）+ 链接图标 + 值。
+ *  值由父级编组面板提供，这里只读；悬空时显示回落的声明默认值。 */
+export function PromotedChip({ exposed, fallback }: { exposed: ExposedRef; fallback?: string }) {
+    const dangling = !!exposed.dangling;
+    const raw = dangling ? (fallback ?? '') : (exposed.entry.value ?? '');
+    const title = dangling
+        ? `父级面板上已没有这个暴露参数（${exposed.entry.id}）：执行时回落到参数默认值`
+        : `由父级「${ownerLabelOf(exposed)}」提供：${exposed.entry.label ?? exposed.entry.id}（只读）`;
+    return (
+        <span
+            className={cn(
+                'relative ml-auto flex min-w-0 shrink items-center gap-1 rounded px-1 py-px',
+                dangling ? 'bg-amber-500/15 text-amber-600' : 'bg-emerald-500/15 text-emerald-700',
+            )}
+            title={title}
+        >
+            {dangling ? <Unlink className="size-3 shrink-0" /> : <Link2 className="size-3 shrink-0" />}
+            <span className="min-w-0 truncate font-mono text-[10px]">
+                {raw.trim() !== '' ? raw : '(由父级提供)'}
+            </span>
+        </span>
+    );
+}
+
+/** 参数行右键菜单：暴露到父级 / 取消暴露 / 跳转到父级。手写弹层（与添加节点
+ *  菜单同一套样式与交互）：fixed 定位 + 全屏透明遮罩点击关闭。函数节点的
+ *  参数行与循环容器的自身参数（maxLoops / breakCondition）共用。 */
+export function ParamMenu({
+    at,
+    title,
+    exposed,
+    canExpose,
+    onClose,
+    onExpose,
+    onUnexpose,
+    onFocusParent,
+}: {
+    at: { x: number; y: number };
+    title: string;
+    exposed?: ExposedRef;
+    canExpose: boolean;
+    onClose: () => void;
+    onExpose: () => void;
+    onUnexpose: () => void;
+    onFocusParent: () => void;
+}) {
+    const itemCls =
+        'flex min-h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-xs transition-colors hover:bg-muted';
+    return (
+        <>
+            <div
+                className="fixed inset-0 z-40 bg-transparent"
+                onMouseDown={(e) => {
+                    if (e.button === 0) onClose();
+                }}
+                onContextMenu={(e) => {
+                    e.preventDefault();
+                    onClose();
+                }}
+                aria-hidden="true"
+            />
+            <div
+                className="fixed z-50 flex w-52 flex-col overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+                style={{ left: at.x, top: at.y }}
+                role="menu"
+            >
+                <div className="truncate border-b border-border px-2 py-1 text-[10px] text-muted-foreground" title={title}>
+                    {title}
+                </div>
+                {exposed ? (
+                    <>
+                        <button type="button" className={itemCls} onClick={onUnexpose}>
+                            <Unlink className="size-3.5 shrink-0" />
+                            取消暴露（收回当前值）
+                        </button>
+                        <button type="button" className={itemCls} onClick={onFocusParent}>
+                            <CornerUpLeft className="size-3.5 shrink-0" />
+                            跳转到父级
+                        </button>
+                    </>
+                ) : (
+                    <button
+                        type="button"
+                        className={cn(itemCls, !canExpose && 'cursor-not-allowed opacity-50 hover:bg-transparent')}
+                        disabled={!canExpose}
+                        title={canExpose ? '把本参数提升到父级编组面板，内部显示为只读引用' : '该节点不在编组/容器里：先把它放进编组才能暴露'}
+                        onClick={onExpose}
+                    >
+                        <Link2 className="size-3.5 shrink-0" />
+                        暴露到父级
+                    </button>
+                )}
+            </div>
+        </>
+    );
+}
+
+/** 配置控件本体：bool → 开关行，数字 → 数字输入，联合类型 → 下拉，json → 文本域，
+ *  其余 → 文本。编组面板的「暴露参数」区块复用同一套控件（见 group.tsx）。 */
+export function ConfigControl({
     param,
     value,
     onChange,
@@ -267,6 +376,17 @@ function ConfigControl({
             </select>
         );
     }
+    if (t === 'json' || t.includes('map[') || t.includes('struct{')) {
+        return (
+            <textarea
+                rows={3}
+                value={v}
+                placeholder={param.defaultText || '{"字段":"值"}'}
+                onChange={(e) => onChange(e.target.value)}
+                className="block w-full resize-y rounded-md border border-input bg-transparent px-2 py-1 font-mono text-[10px] leading-snug outline-none nodrag nowheel"
+            />
+        );
+    }
     if (t.includes('int') || t.includes('float') || t.includes('number')) {
         // Timer 的周期秒只许纯数字：带空格/字母的值会让「入口仲裁」与「实际
         // 触发」各说各话（后端已兼容 TrimSpace，前端直接从输入挡掉）。
@@ -295,6 +415,20 @@ function ConfigControl({
 
 export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>) {
     const node = data.node;
+    // 画布配置值：被提升的参数存的是链接对象（只读渲染里单独显示），这里统一
+    // 取字面量文本——其余读数点（规则/字段清单/模式判断）语义不变。
+    const values = data.values ?? {};
+    const vtext = (param: string) => valueText(values[param]);
+    // 被提升到父级的参数（只读 + 绿色链接块）。
+    const exposed = data.exposed ?? {};
+    // 参数行右键菜单（暴露到父级 / 取消暴露 / 跳转到父级）。
+    const [paramMenu, setParamMenu] = useState<{ param: string; x: number; y: number } | null>(null);
+    const openParamMenu = (param: string) => (e: React.MouseEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setParamMenu({ param, x: e.clientX, y: e.clientY });
+    };
+    const paramLabelOf = (param: string) => paramDisplayLabel(node.name, param);
     // 搜索跳转的「命中字段」高亮（context 下发，不入 data，避免被持久化）。
     const spotlightKeys = useSpotlightKeys(id);
     const shot = (key: string) => Boolean(spotlightKeys?.includes(key));
@@ -305,15 +439,15 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
     // 与 foreach / 编组同色的节点：Loop（循环）与 Subsession Check（找子会话）。
     const accentNode = node.name === 'Loop' || node.name === 'Subsession Check';
     // 参数显示名：先看节点级覆盖，再走通用表。
-    const labelOf = (name: string) => NODE_INPUT_LABELS[node.name]?.[name] ?? INPUT_LABELS[name] ?? name;
+    const labelOf = (name: string) => paramDisplayLabel(node.name, name);
     const isSheetNode = node.name === 'Session Sheet';
     // Session Sheet 的「无记录则新建」开关：关着时不出「新建字段」输入口。
-    const sheetCreateOn = (data.values?.['createIfMissing'] ?? 'false') === 'true';
+    const sheetCreateOn = vtext('createIfMissing') === 'true';
     // 旧版逐字段写入配置（writeFields/newValues）：新模型下只读展示；引擎在
     // 未连「写入值」口时仍按它执行。
-    const legacyWriteFields = (data.values?.['writeFields'] ?? '').trim();
+    const legacyWriteFields = vtext('writeFields').trim();
     const legacyWrite = legacyWriteFields
-        ? `${legacyWriteFields} = ${(data.values?.['newValues'] ?? '').trim()}`
+        ? `${legacyWriteFields} = ${vtext('newValues').trim()}`
         : '';
     const isInput = (p: ParamInfo): boolean =>
         p.role === 'in' || (p.role !== 'config' && !p.hasDefault);
@@ -342,7 +476,7 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
             // 不再显示（引擎仍读已存的配置值）。
             ? configs.filter((p) => p.name !== 'arrayField')
             : configs;
-    const condRules = useMemo(() => (isCond ? parseCondRules(data.values?.['rules']) : []), [isCond, data.values]);
+    const condRules = useMemo(() => (isCond ? parseCondRules(valueText(data.values?.['rules'])) : []), [isCond, data.values]);
     const [editingRule, setEditingRule] = useState<number | null>(null);
     const [editingTitle, setEditingTitle] = useState(false);
     // 改名用本地草稿：输入过程中不触发外部状态更新（避免每键重渲染打断
@@ -362,7 +496,7 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
     // Session Sheet：显式 读取/写入/删除 模式。旧数据无「操作」键时按
     // 「写入字段是否为空」推断（删除模式必须显式选中）。
     const isSheet = isSheetNode;
-    const sheetOp = (data.values?.['op'] ?? '').trim();
+    const sheetOp = vtext('op').trim();
     const sheetMode: 'read' | 'write' | 'delete' | null =
         isSheet
             ? (data.sheetMode ??
@@ -372,15 +506,14 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
                       ? 'write'
                       : sheetOp === 'read'
                         ? 'read'
-                        : (data.values?.['readFields'] ?? '').trim()
+                        : vtext('readFields').trim()
                           ? 'read'
-                          : (data.values?.['writeFields'] ?? '').trim()
+                          : vtext('writeFields').trim()
                             ? 'write'
                             : 'read'))
             : null;
     // 读取的输出模式：命中第一条（逐列读值，旧行为）/ 命中所有（筛出一批，数组输出）。
-    const sheetReadAll =
-        (data.values?.['outputMode'] ?? '').trim() === 'all' || sheetOp === 'all';
+    const sheetReadAll = vtext('outputMode').trim() === 'all' || sheetOp === 'all';
     // 发送提醒：来源三态，按钮用与设置页一致的全名。旧存档无「提醒来源」键
     // → 手动输入（引擎同规则，空值沿用手填的提醒文案）。模块值与设置页文案
     // 同名，引擎按名渲染模板。
@@ -390,7 +523,7 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
         progress: '进度汇报提示语',
         manual: '手动输入',
     };
-    const remindMode = remindSources.find((s) => s === (data.values?.['remindSource'] ?? '').trim()) ?? 'manual';
+    const remindMode = remindSources.find((s) => s === vtext('remindSource').trim()) ?? 'manual';
     const remindTextDefault = configs.find((p) => p.name === 'remindText')?.defaultText ?? '';
     // 预览用的两份全局提醒文案（与设置页同源）：多实例共享一次请求。
     const [remindTemplates, setRemindTemplates] = useState(remindTemplatesCache);
@@ -412,12 +545,12 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
         // 读模式：字段行源为「读取字段」；写模式：字段行源为「写入字段」。
         // 切换模式只改 UI 展示与读写目标键，字段行原样保留。
         if (sheetMode === 'read') {
-            const fields = parseFieldList(data.values?.['readFields']);
+            const fields = parseFieldList(valueText(data.values?.['readFields']));
             return fields.map((field) => ({ field, value: '' }));
         }
-        const fields = parseFieldList(data.values?.['writeFields']);
-        const values = (data.values?.['newValues'] ?? '').split(';').map((s) => s.trim());
-        return fields.map((field, i) => ({ field, value: values[i] ?? '' }));
+        const fields = parseFieldList(valueText(data.values?.['writeFields']));
+        const vals = valueText(data.values?.['newValues']).split(';').map((s) => s.trim());
+        return fields.map((field, i) => ({ field, value: vals[i] ?? '' }));
     }, [isSheet, sheetMode, data.values]);
     // 字段名候选：来自后端 @options 声明的可写字段（写入字段 param 的 enum）。
     const sheetFieldOptions =
@@ -449,7 +582,7 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
     const normalizeFilterKey = (k: string) => (k === 'agentID' ? 'agent' : k === 'hostID' ? 'host' : k);
     const filterRows = useMemo(() => {
         if (!isSheet) return [];
-        return parseFieldList(data.values?.['matchFields']).map((key) => ({ key: normalizeFilterKey(key) }));
+        return parseFieldList(valueText(data.values?.['matchFields'])).map((key) => ({ key: normalizeFilterKey(key) }));
     }, [isSheet, data.values]);
     const persistFilterRows = (rows: Array<{ key: string }>) => {
         data.onConfigChange('matchFields', rows.map((r) => normalizeFilterKey(r.key)).join(';'));
@@ -565,7 +698,13 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
                             输入
                         </div>
                         {inputs.map((p) => (
-                            <PortRow key={p.name} param={p} nodeName={node.name} />
+                            <PortRow
+                                key={p.name}
+                                param={p}
+                                nodeName={node.name}
+                                exposed={exposed[p.name]}
+                                onContextMenu={openParamMenu(p.name)}
+                            />
                         ))}
                     </section>
                 )}
@@ -939,7 +1078,7 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
                         </div>
                         {remindMode === 'manual' ? (
                             <textarea
-                                value={data.values?.['remindText'] ?? remindTextDefault}
+                                value={values['remindText'] === undefined ? remindTextDefault : vtext('remindText')}
                                 onChange={(e) => data.onConfigChange('remindText', e.target.value)}
                                 rows={4}
                                 placeholder={remindTextDefault || '提醒正文'}
@@ -973,18 +1112,29 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
                         {visibleConfigs.map((p) => (
                             <div
                                 key={p.name}
-                                className={cn('flex items-center gap-1.5 px-2 py-px text-xs', shotValue(p.name) && 'search-flash')}
+                                className={cn(
+                                    'flex items-center gap-1.5 px-2 py-px text-xs',
+                                    exposed[p.name] && 'bg-emerald-500/10',
+                                    shotValue(p.name) && 'search-flash',
+                                )}
+                                onContextMenu={openParamMenu(p.name)}
                             >
-                                <span className="min-w-14 shrink-0 whitespace-nowrap font-mono text-[10px] text-muted-foreground" title={p.help || p.name}>
+                                <span
+                                    className={cn(
+                                        'min-w-14 shrink-0 whitespace-nowrap font-mono text-[10px]',
+                                        exposed[p.name] ? 'text-emerald-700' : 'text-muted-foreground',
+                                    )}
+                                    title={p.help || p.name}
+                                >
                                     {labelOf(p.name)}
                                 </span>
                                 <div className="min-w-0 flex-1">
-                                    {node.name === 'Constant' &&
-                                    (data.values['valueType'] ?? '').trim() === 'json' &&
-                                    p.name === 'value' ? (
+                                    {exposed[p.name] ? (
+                                        <PromotedChip exposed={exposed[p.name]} fallback={p.defaultText} />
+                                    ) : node.name === 'Constant' && vtext('valueType').trim() === 'json' && p.name === 'value' ? (
                                         <textarea
                                             rows={3}
-                                            value={data.values[p.name] ?? p.defaultText ?? ''}
+                                            value={values[p.name] === undefined ? (p.defaultText || '') : vtext(p.name)}
                                             placeholder='{"State":"working"}'
                                             onChange={(e) => data.onConfigChange(p.name, e.target.value)}
                                             className="block w-full resize-y rounded-md border border-input bg-transparent px-2 py-1 font-mono text-[10px] leading-snug outline-none nodrag nowheel"
@@ -992,7 +1142,7 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
                                     ) : (
                                         <ConfigControl
                                             param={p}
-                                            value={data.values[p.name]}
+                                            value={values[p.name] === undefined ? undefined : vtext(p.name)}
                                             onChange={(v) => data.onConfigChange(p.name, v)}
                                         />
                                     )}
@@ -1077,6 +1227,27 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
                 >{node.filePath.split('/').pop()}</div>
             </CardContent>
         </Card>
+        {paramMenu && (
+            <ParamMenu
+                at={{ x: paramMenu.x, y: paramMenu.y }}
+                title={`${data.customTitle ?? node.name} · ${paramLabelOf(paramMenu.param)}`}
+                exposed={exposed[paramMenu.param]}
+                canExpose={!!data.hasParent}
+                onClose={() => setParamMenu(null)}
+                onExpose={() => {
+                    setParamMenu(null);
+                    data.onExposeParam?.(paramMenu.param);
+                }}
+                onUnexpose={() => {
+                    setParamMenu(null);
+                    data.onUnexposeParam?.(paramMenu.param);
+                }}
+                onFocusParent={() => {
+                    setParamMenu(null);
+                    data.onFocusParent?.();
+                }}
+            />
+        )}
         {/* 废弃节点：对应函数已从源码删除（历史画布残留）。整卡右上→左下斜线
             + 角标；引擎构建时跳过该节点（data.deprecated 已落盘）。 */}
         {deprecated && (

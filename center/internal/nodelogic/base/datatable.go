@@ -55,7 +55,7 @@ type SheetOption struct {
 	// 非空时优先于 KeyField/KeyValue，条件间 AND；值为空串的键 = 通配。
 	WriteField string // 要改写的字段名；为空 = 只读查询
 	NewValue   string // 改写后的新值
-	// WriteValues 是结构化写入值（字段名 → 原始值，宏 now/+1/{字段} 照旧）：
+	// WriteValues 是结构化写入值（字段名 → 原始值，宏 now/+1/-1/{字段} 照旧）：
 	// 新版画布的「写入值」输入口（JSON 对象）。非 nil 时优先于 WriteField/
 	// NewValue（旧画布的逐字段配置）；空 map = 连了口但没给字段（不写）。
 	WriteValues map[string]string
@@ -81,13 +81,14 @@ type SheetOption struct {
 
 // fieldSetters maps the query/write field names (same keys the canvas
 // config uses) onto the real sheet.Node fields. Values are plain strings
-// from the canvas; last value survives the "+1" delta and the "now" macro.
+// from the canvas; last value survives the "+1"/"-1" delta and the "now" macro.
 var fieldSetters = map[string]func(n *sheet.Node, v string) bool{
 	"State":             strPtrSetter(func(n *sheet.Node) *string { return &n.State }),
 	"StateClass":        strPtrSetter(func(n *sheet.Node) *string { return &n.StateClass }),
 	"StateColor":        hexColorSetter(func(n *sheet.Node) *string { return &n.StateColor }),
 	"LastValidAt":       i64Setter(func(n *sheet.Node) *int64 { return &n.LastValidAt }),
 	"EndAt":             i64Setter(func(n *sheet.Node) *int64 { return &n.EndAt }),
+	"Freezing":          intSetter(func(n *sheet.Node) *int { return &n.Freezing }),
 	"ReminderedCount":   intSetter(func(n *sheet.Node) *int { return &n.ReminderedCount }),
 	"LastRemindedAt":    i64Setter(func(n *sheet.Node) *int64 { return &n.LastRemindedAt }),
 	"NotFoundStreak":    intSetter(func(n *sheet.Node) *int { return &n.NotFoundStreak }),
@@ -138,6 +139,7 @@ var fieldClearers = map[string]func(n *sheet.Node){
 	"StateColor":         func(n *sheet.Node) { n.StateColor = "" },
 	"LastValidAt":        func(n *sheet.Node) { n.LastValidAt = 0 },
 	"EndAt":              func(n *sheet.Node) { n.EndAt = 0 },
+	"Freezing":           func(n *sheet.Node) { n.Freezing = 0 },
 	"ReminderedCount":    func(n *sheet.Node) { n.ReminderedCount = 0 },
 	"LastRemindedAt":     func(n *sheet.Node) { n.LastRemindedAt = 0 },
 	"NotFoundStreak":     func(n *sheet.Node) { n.NotFoundStreak = 0 },
@@ -168,6 +170,10 @@ func intSetter(f func(*sheet.Node) *int) func(*sheet.Node, string) bool {
 			*p = *p + 1
 			return true
 		}
+		if v == "-1" {
+			*p = *p - 1
+			return true
+		}
 		i, err := strconv.Atoi(strings.TrimSpace(v))
 		if err != nil {
 			return false
@@ -185,6 +191,10 @@ func i64Setter(f func(*sheet.Node) *int64) func(*sheet.Node, string) bool {
 		}
 		if v == "+1" {
 			*p = *p + 1
+			return true
+		}
+		if v == "-1" {
+			*p = *p - 1
 			return true
 		}
 		i, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
@@ -313,6 +323,7 @@ func SnapshotNode(n *sheet.Node) map[string]any {
 		"StateColor":         n.StateColor,
 		"LastValidAt":        n.LastValidAt,
 		"EndAt":              n.EndAt,
+		"Freezing":           n.Freezing,
 		"ReminderedCount":    n.ReminderedCount,
 		"RemindFailedCount":  n.RemindFailedCount,
 		"LastRemindedAt":     n.LastRemindedAt,

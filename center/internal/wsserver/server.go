@@ -2785,16 +2785,26 @@ func (s *Server) isSelectedConn(c *conn) bool {
 // can surface why a by_host workbuddy eye (PID=0) is rejected — without
 // dropping the frame outright in fallback mode.
 //
+// A superseded connection — an older connection whose register.EyeID has been
+// taken over by a newer connected connection — is denied first, exactly like a
+// failed selection-gate check (reason superseded_eye). It stays open and
+// registered on purpose: closing it would make the plugin reconnect in a
+// ping-pong loop, while dropping its business frames is enough (see
+// isSupersededConn).
+//
 // Fallback: when no process is explicitly selected (selected <= 0) but the
 // eye is grouped under by_host with PID=0 (the WorkBuddy plugin shape), we
 // still let the eye through. The dispatch layer will record the fact that
 // the gate was bypassed so we can audit it.
 func (s *Server) evaluateSelectedConn(c *conn) (bool, string) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	if c == nil || c.register == nil {
 		return false, "conn_or_register_nil"
 	}
+	if s.isSupersededConn(c) {
+		return false, "superseded_eye"
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	agent := c.agent
 	groupID := connectionGroupID(c)
 	key := selectionKey(agent, groupID)
@@ -2835,6 +2845,34 @@ func (s *Server) evaluateSelectedConn(c *conn) (bool, string) {
 		return true, ""
 	}
 	return false, "pid_mismatch"
+}
+
+// isSupersededConn reports whether a newer connected connection has taken over
+// this connection's register.EyeID. Connections join s.active in registration
+// order, so any later connected entry with the same EyeID supersedes the
+// earlier one; only the newest may write. The superseded connection is neither
+// closed nor unregistered (no reconnect ping-pong) — its business frames are
+// dropped by the selection gate with reason superseded_eye instead.
+func (s *Server) isSupersededConn(c *conn) bool {
+	if c == nil || c.register == nil || c.register.EyeID == "" {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	seen := false
+	for _, candidate := range s.active[c.agent] {
+		if candidate == c {
+			seen = true
+			continue
+		}
+		if !seen || candidate == nil || candidate.register == nil {
+			continue
+		}
+		if candidate.register.EyeID == c.register.EyeID {
+			return true
+		}
+	}
+	return false
 }
 
 // recordGateDenial writes a single audit line to the runtime log and

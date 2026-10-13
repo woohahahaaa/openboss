@@ -23,8 +23,7 @@
 //	sheet.Sheet.Snapshot()                 -> []*sheet.Node
 //	sheet.Sheet.All()                      -> []*sheet.Node
 //	sheet.Sheet.Find(id)                   -> (*sheet.Node, bool)
-//	sheet.Sheet.UpsertActive(id, parent, now int64) -> *sheet.Node
-//	sheet.Sheet.MarkPollResult(id string, ok bool)
+//	sheet.Sheet.EnsureNodeForHost(agent, hostID, id, ancestors) -> *sheet.Node
 //	sheet.Sheet.UpdateSessionName(id, name string)
 //	sheet.Sheet.Remove(id)
 //	sheet.Sheet.IncReminderedCount(id)     -> int
@@ -367,26 +366,21 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		logf("prune default overrides: %v", err)
 	}
 
-	// 4. Init sheet. A stopped session stays stopped for the grace window even
-	// if another workspace eye reports activity for it — per-eye stop
-	// suppression cannot see events forwarded by sibling eyes of the same
-	// OpenCode process, so Center itself must hold the stop.
+	// 4. Init sheet. The anti-revive hold an incoming event cannot pierce is
+	// canvas-owned now (the stop/pause write values arm the Freezing field);
+	// Go keeps no stop-hold state of its own.
 	sh := sheet.New(cfg.QuietDefaultMin, ov)
-	sh.SetStopHoldSec(cfg.StopGraceMin * 60)
 	// Restart-survival: the sheet forest is mirrored to a JSON file so the UI
 	// can offer "保留现有监控" after a restart; bootedAtMs lets the web page
 	// detect a Center restart (its boot id changes).
 	sheetPath := statepath.Path(home, sheet.FileName)
+	// Restore is data-only: rows come back verbatim, with no state-name
+	// migration at load time. Every lifecycle field is canvas-owned — a row
+	// that still carries an old state spelling is rewritten by the drawn flow
+	// (the 1s sweep stamps the default onto a stateless row), not by Go.
 	if err := sh.LoadInto(sheetPath); err != nil {
 		logf("sheet restore: %v (starting empty)", err)
 	} else {
-		// Canvas takeover: the drawn flow owns State (and StateColor) once the
-		// poller is wired, so the restore only recomputes the derived Frozen
-		// flags instead of running the built-in promotion/demotion.
-		sh.RecomputeFrozenAttrs()
-		if n := sh.RewriteState("error", sheet.StateError); n > 0 {
-			logf("sheet: rewrote %d legacy error states to %s", n, sheet.StateError)
-		}
 		logf("sheet restored from %s (%d sessions)", sheetPath, sh.Len())
 	}
 	bootedAtMs := time.Now().UnixMilli()
@@ -463,12 +457,14 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		logf("topologystore: load: %v (continuing with empty store)", topoErr)
 		topoStore, _ = topologystore.LoadFrom(statepath.Path(home, "topology.json"))
 	}
-	// The single legacy BossTool node is split into typed boss nodes; rewrite
-	// the stored canvas so both the engine and the browser see the new graph.
-	migrateBossNodes(topoStore, logf)
-	// Entry-2 canvas value fixes (poll filter / ok-revive) are re-applied so a
-	// canvas reset cannot silently revert them.
-	migrateCanvasValues(topoStore, logf)
+	// Stale-canvas safeguard: the feature marker is the only mechanism that
+	// handles an old canvas now. A canvas saved by a build that predates the
+	// current lifecycle branches (deleted分流 / 班级回填 / Frozen / 静默截止触发)
+	// is backed up and rebuilt from the factory default on load — otherwise
+	// classes/frozen would silently stop being maintained and the quiet-deadline
+	// reminder would never fire. Each rebuild keeps its own log line (with the
+	// backup path) plus a one-line count.
+	logStaleCanvasRebuilds(topoStore.StaleCanvasNotes(), topoStore.StaleCanvasRebuildErr(), logf)
 
 	// 4d. Global monitoring switch. When off, Center stops the poll cycle and
 	// quiet reminders (the poller and reminder queue are gated on
@@ -739,7 +735,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			// 统一字段优先，旧 parentID / ancestors 链在此解析成直接父，随
 			// 事件包下发给画布（层级写表由节点链完成）。
 			parentID := protocol.DirectParent(p.ParentSessionID, p.ParentID, p.Ancestors)
-			if handled, err := dispatchActiveEvent(nodeGW, sh, map[string]any{
+			if handled, err := dispatchActiveEvent(nodeGW, map[string]any{
 				"sessionID":       p.SessionID,
 				"eventType":       eventType,
 				"toolName":        p.ToolName,
@@ -797,7 +793,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 		},
 		OnDeleted: func(p protocol.DeletedEventPayload) {
-			sh.MarkDeleted(p.SessionID)
+			// 状态写入归画布：session_deleted 由入口一 的分流落到 deleted
+			// 分支；画布不可用时只记日志，绝不回退 Go 直写。
+			dispatchStateEvent(nodeGW, map[string]any{
+				"sessionID": p.SessionID,
+				"eventType": "session_deleted",
+			}, logf, func(msg string) { pushErr(errCh, msg) })
 			if evaluateSession != nil {
 				evaluateSession(p.SessionID)
 			}
@@ -834,10 +835,20 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				fmt.Sprintf("eye %s 已确认发送消息执行成功 type=%s (taskID=%s)", eyeInstanceID, messageType, taskID))
 		},
 		OnCommand: func(p protocol.CommandPayload) {
-			// /boss applied: the sheet write (stopped + override) is the only
-			// action — the echoing model is left running; Center never aborts
-			// the remote session.
-			_ = handleCommand(p, sh, ov, cfg.QuietDefaultMin*60, errCh)
+			// /boss applied: the stop is the canvas's boss-stop event (the
+			// drawn flow owns the stop policy) and the quiet override stays a
+			// Center-side write — the echoing model is left running; Center
+			// never aborts the remote session.
+			_ = handleCommand(p, sh, ov, cfg.QuietDefaultMin*60, errCh, func(sessionID string) {
+				if handled, err := nodeGW.run(map[string]any{
+					"sessionID": sessionID,
+					"eventType": "boss_stop",
+				}); err != nil {
+					pushErr(errCh, fmt.Sprintf("节点引擎执行 boss_stop 失败: %v", err))
+				} else if !handled {
+					logf("nodelogic: boss_stop 未处理（画布未保存 flow）：session=%s", sessionID)
+				}
+			})
 			if evaluateSession != nil {
 				evaluateSession(p.SessionID)
 			}
@@ -1047,7 +1058,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		// 画布是唯一业务路径：hook 生命周期事件也走节点引擎；任何未处理
 		// （无 flow）都显式告警，不再回退到硬编码业务。
 		runCanvas := func(event map[string]any) {
-			if handled, err := dispatchActiveEvent(nodeGW, sh, event); err != nil {
+			if handled, err := dispatchActiveEvent(nodeGW, event); err != nil {
 				pushErr(errCh, fmt.Sprintf("节点引擎执行 hook 活动失败: %v", err))
 			} else if !handled {
 				logf("nodelogic: hook 活动未处理（画布未保存 flow）：session=%s", env.SessionID)
@@ -1148,10 +1159,15 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			captureHookFrame()
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "error", "agent": agent, "host": hookHost})
 		case protocol.EventSessionDeleted:
-			// 与 WS 路径 OnDeleted 同语义：直接标记已删除（画布入口一没有
-			// session_deleted 出口，之前这一路会被丢弃）。
+			// 与 WS 路径 OnDeleted 同语义：session_deleted 交给画布入口一
+			// 的 deleted 分支落状态；画布不可用时只记日志。
 			captureHookFrame()
-			sh.MarkDeleted(env.SessionID)
+			dispatchStateEvent(nodeGW, map[string]any{
+				"sessionID": env.SessionID,
+				"eventType": "session_deleted",
+				"agent":     agent,
+				"host":      hookHost,
+			}, logf, func(msg string) { pushErr(errCh, msg) })
 			if evaluateSession != nil {
 				evaluateSession(env.SessionID)
 			}
@@ -1582,20 +1598,17 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		}
 		var req struct {
 			Agent string `json:"agent"`
-			All   bool   `json:"all"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "bad body", http.StatusBadRequest)
 			return
 		}
-		var removed int
-		if req.All {
-			// all=true: evict the entire sheet, not just finished sessions.
-			// Scoped to the requested agent (empty agent = every agent).
-			removed = sh.RemoveAllFor(req.Agent)
-		} else {
-			removed = sh.RemoveFinished(req.Agent)
-		}
+		// Single user cleanup action: evict every session of the requested
+		// agent, states and subtrees alike (empty agent = every agent). Center
+		// deliberately has no notion of which states are "finished" — the
+		// canvas's own terminal-grace eviction is the other, automatic half of
+		// cleanup.
+		removed := sh.RemoveAllFor(req.Agent)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]int{"removed": removed})
 	})
@@ -2028,7 +2041,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				writeJSONError(w, http.StatusNotFound, "session 未找到或已删除")
 				return
 			}
-			if node.State != sheet.StateWorking {
+			if node.StateClassValue() != sheet.StateClassActive {
 				writeJSONError(w, http.StatusConflict, "会话未在运行，监工提醒不适用")
 				return
 			}
@@ -2072,7 +2085,20 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			// Force=true: a manual click must inject even inside an open
 			// eye-side suppress window (an earlier reminder's suppressUntil).
-			if reason := progressRemindNodeOnce(sh, &wsSender{ws: ws, logf: logf, force: true}, target, now, remindSec, cfg.ProgressReportText, sessLog, config.DefaultReminderLimit, dl, logf, false); reason != "" {
+			// 任务已完成（100% / 0 秒）时的停止写入交给画布：把会话喂给入口1 的
+			// boss_stop 链（状态/EndAt/冷冻由画布节点落表，Go 不写状态）。
+			stopSession := func(sessionID string) {
+				handled, err := nodeGW.runUser(map[string]any{
+					"sessionID": sessionID,
+					"eventType": "boss_stop",
+				})
+				if err != nil {
+					pushErr(errCh, fmt.Sprintf("节点引擎执行 boss_stop 失败: %v", err))
+				} else if !handled {
+					logf("nodelogic: boss_stop 未处理（画布未保存 flow）：session=%s", sessionID)
+				}
+			}
+			if reason := progressRemindNodeOnce(sh, &wsSender{ws: ws, logf: logf, force: true}, target, now, remindSec, cfg.ProgressReportText, sessLog, config.DefaultReminderLimit, dl, logf, false, stopSession); reason != "" {
 				writeJSONError(w, http.StatusConflict, reason)
 				return
 			}
@@ -2191,6 +2217,15 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	sender := &wsSender{ws: ws, logf: logf}
 	rmdq = reminder.NewWithTemplate(sender, sh, config.DefaultReminderLimit, cfg.ReminderText, logf)
 	rmdq.SetFailSickThreshold(config.DefaultReminderFailSickCount)
+	// 提醒队列只做记账与判定：达提醒上限 → reminder_sick、连续发送失败
+	// 到阈值 → remind_failed，状态写入由画布的对应分支完成（与 boss_stop
+	// 同一条派发路径）。画布不可用时只记日志，不回退 Go 直写。
+	rmdq.SetStateDispatch(func(sessionID, eventType string) {
+		dispatchStateEvent(nodeGW, map[string]any{
+			"sessionID": sessionID,
+			"eventType": eventType,
+		}, logf, func(msg string) { pushErr(errCh, msg) })
+	})
 	rmdq.SetDecisionRecorder(dl)
 	rmdq.SetActivityRecorder(sessLog)
 	// Global monitoring gate: while the switch is off, in-flight queued
@@ -2275,10 +2310,6 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	go func() {
 		defer wg.Done()
 		rmdq.Run(ctx)
-	}()
-	go func() {
-		defer wg.Done()
-		runProgressReminders(ctx, sh, sender, config.Load, sessLog, dl, mon.Enabled, nodeGW.entry3Active, logf)
 	}()
 	go func() {
 		defer wg.Done()
@@ -2991,17 +3022,22 @@ func parseMinutes(arg string) (int, error) {
 }
 
 // handleCommand applies a /boss slash command. `stop` (or `p`) is a textual
-// alias for boss_stop and stops the session directly; a numeric argument
-// sets the per-session quiet threshold override. Errors are pushed to errCh.
-// The boolean result reports whether the command was applied (true, both for
-// stop/p and numeric overrides). Failed parses return false. Center only
-// records the stop on its own sheet — it never aborts the remote session.
-func handleCommand(p protocol.CommandPayload, sh *sheet.Sheet, ov *overrides.Store, defaultQuietSec int, errCh chan<- string) bool {
+// alias for boss_stop and dispatches the canvas boss-stop event; a numeric
+// argument sets the per-session quiet threshold override and stops the same
+// way. Errors are pushed to errCh. The boolean result reports whether the
+// command was applied (true, both for stop/p and numeric overrides). Failed
+// parses return false. Center only records the stop on its own sheet — it
+// never aborts the remote session. The stop decision itself (the drawn flow
+// gates it, e.g. a sick session is not downgraded to a normal stop) belongs
+// to the canvas, hence the stopSession dispatch callback.
+func handleCommand(p protocol.CommandPayload, sh *sheet.Sheet, ov *overrides.Store, defaultQuietSec int, errCh chan<- string, stopSession func(sessionID string)) bool {
 	if p.Command != "boss" || p.SessionID == "" {
 		return false
 	}
 	if p.Args == "stop" || p.Args == "p" {
-		sh.Stop(p.SessionID, protocol.Now())
+		if stopSession != nil {
+			stopSession(p.SessionID)
+		}
 		return true
 	}
 	mins, parseErr := parseMinutes(p.Args)
@@ -3023,10 +3059,14 @@ func handleCommand(p protocol.CommandPayload, sh *sheet.Sheet, ov *overrides.Sto
 		}
 	}
 	// A numeric override behaves like stop: it applies the threshold and
-	// stops the session immediately (stop-style abort), so the model echo
-	// is interrupted and the session is exempt from monitoring until the
-	// next user message revives it.
-	sh.Stop(p.SessionID, protocol.Now())
+	// dispatches the same canvas boss-stop event (stop-style abort), so the
+	// model echo is interrupted and the session is exempt from monitoring
+	// until the next user message revives it. Resetting the reminder episode
+	// is Center-side bookkeeping with no canvas equivalent on this path, so
+	// it stays here.
+	if stopSession != nil {
+		stopSession(p.SessionID)
+	}
 	sh.ResetReminder(p.SessionID)
 	if node, ok := sh.Find(p.SessionID); ok {
 		node.QuietSeconds = secs

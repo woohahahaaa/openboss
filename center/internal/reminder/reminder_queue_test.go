@@ -8,13 +8,40 @@ import (
 	"time"
 
 	"github.com/woohahahaaa/wogo/center/internal/activitylog"
+	"github.com/woohahahaaa/wogo/center/internal/nodelogic"
+	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
+	"github.com/woohahahaaa/wogo/center/internal/topologystore"
 )
+
+// newCanvasDispatcher wires the queue's state dispatch onto the factory canvas
+// flow, so the terminal transitions (reminder_sick / remind_failed) are written
+// by the canvas branches exactly like production — the Go state writers were
+// deleted and the queue only decides when a transition happens.
+func newCanvasDispatcher(t *testing.T, sh *sheet.Sheet) func(sessionID, eventType string) {
+	t.Helper()
+	eng, err := base.NewEngine(topologystore.BuiltinDefaultFlow(), nodelogic.NodeRunner)
+	if err != nil {
+		t.Fatalf("NewEngine(builtin): %v", err)
+	}
+	base.SetRuntime(&base.Runtime{
+		Sheet:         sh,
+		SendReminder:  func(sid, text string) bool { return true },
+		RemindText:    func(source, sid string) string { return source + "@" + sid },
+		RemoveSession: func(sid string) { sh.Remove(sid) },
+	})
+	t.Cleanup(func() { base.SetRuntime(nil) })
+	return func(sessionID, eventType string) {
+		if err := eng.Run(map[string]any{"sessionID": sessionID, "eventType": eventType}); err != nil {
+			t.Errorf("canvas %s: %v", eventType, err)
+		}
+	}
+}
 
 func TestProcessFailedSendPreservesCountAndRetriesAfterCooldown(t *testing.T) {
 	// Given
 	sh := sheet.New(1, nil)
-	sh.UpsertActive("a", nil, 1000)
+	seedActive(sh, "a", nil, 1000)
 	sender := &fakeSender{
 		reminds:   make(chan string, 4),
 		remindErr: errors.New("send failed"),
@@ -71,7 +98,7 @@ func TestProcessFailedSendPreservesCountAndRetriesAfterCooldown(t *testing.T) {
 func TestProcessRecordsTimeoutActivityOnFirstDispatchOnly(t *testing.T) {
 	// Given
 	sh := sheet.New(1, nil)
-	sh.UpsertActive("a", nil, 1000)
+	seedActive(sh, "a", nil, 1000)
 	sh.SetLastActivityAt("a", 400)
 	q, sender := newTestQueue(sh, 3)
 	activity := activitylog.New()
@@ -122,8 +149,11 @@ func TestProcessRecordsTimeoutActivityOnFirstDispatchOnly(t *testing.T) {
 func TestProcessAtLimitMarksSickWithoutAbort(t *testing.T) {
 	// Given
 	sh := sheet.New(1, nil)
-	sh.UpsertActive("a", nil, 1000)
+	seedActive(sh, "a", nil, 1000)
 	q, sender := newTestQueue(sh, 1)
+	// The cap transition is a canvas event now: wire the real canvas so the
+	// sick write lands exactly like production.
+	q.SetStateDispatch(newCanvasDispatcher(t, sh))
 	activity := activitylog.New()
 	q.SetActivityRecorder(activity)
 	n, ok := sh.Find("a")
@@ -168,10 +198,12 @@ func TestProcessAtLimitMarksSickWithoutAbort(t *testing.T) {
 // instead of sending anything.
 func TestProcessAtLimitSkipsStaleEnqueue(t *testing.T) {
 	sh := sheet.New(1, nil)
-	sh.UpsertActive("a", nil, 1000)
+	seedActive(sh, "a", nil, 1000)
 	q, sender := newTestQueue(sh, 2)
+	q.SetStateDispatch(newCanvasDispatcher(t, sh))
 	// Drive the node to the cap through the queue so Sheet state is
-	// authoritative (count=limit, then the queue marks it sick).
+	// authoritative (count=limit, then the canvas reminder_sick branch writes
+	// sick).
 	for i := 0; i < 2; i++ {
 		n, _ := sh.Find("a")
 		q.Enqueue(n)

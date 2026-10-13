@@ -6,6 +6,7 @@ package topologystore
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -59,13 +60,22 @@ func TestBuiltinFlowTerminalGraceEvicts(t *testing.T) {
 			WriteField: "State", NewValue: state, Mode: "writeThenRead",
 		})
 	}
+	// 停止行走画布写入面（Go 侧停止写手已删除）：与 stopped 写入值同字段。
+	stopRow := func(id string, endAt int64) {
+		base.EditSheet(base.SheetOption{
+			Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: id,
+			WriteField: "State;StateClass;EndAt",
+			NewValue:   fmt.Sprintf("stopped;terminal;%d", endAt),
+			Mode:       "writeThenRead",
+		})
+	}
 	now := time.Now().Unix()
-	writeState("E", sheet.StateError)
+	writeState("E", "system_error")
 	sh.SetLastActivityAt("E", now-400) // 宽限（300s）已过
-	sh.Stop("S", now-400)              // stopped + 旧 EndAt
-	writeState("fresh", sheet.StateError)
+	stopRow("S", now-400)              // stopped + 旧 EndAt
+	writeState("fresh", "system_error")
 	sh.SetLastActivityAt("fresh", now-10) // 宽限内
-	sh.Stop("freshStop", now-10)          // stopped + 新 EndAt
+	stopRow("freshStop", now-10)          // stopped + 新 EndAt
 
 	runSweepOnce(t, BuiltinDefaultFlow())
 
@@ -117,7 +127,7 @@ func TestBuiltinFlowWritesLifecycleClass(t *testing.T) {
 	sh.EnsureNodeForHost("opencode", "h1", "E", nil)
 	base.EditSheet(base.SheetOption{
 		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "E",
-		WriteField: "State", NewValue: sheet.StateWorking, Mode: "writeThenRead",
+		WriteField: "State", NewValue: "working", Mode: "writeThenRead",
 	})
 	base.SetRuntime(&base.Runtime{
 		Sheet: sh,
@@ -138,8 +148,8 @@ func TestBuiltinFlowWritesLifecycleClass(t *testing.T) {
 	if !ok {
 		t.Fatal("session missing after error cycles")
 	}
-	if n.State != sheet.StateError {
-		t.Fatalf("State = %q, want %q", n.State, sheet.StateError)
+	if n.State != "system_error" {
+		t.Fatalf("State = %q, want %q", n.State, "system_error")
 	}
 	if n.StateClass != sheet.StateClassTerminal {
 		t.Fatalf("StateClass = %q, want %q (canvas must write the class next to the state)", n.StateClass, sheet.StateClassTerminal)

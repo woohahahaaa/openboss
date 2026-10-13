@@ -21,6 +21,20 @@ func newCreateSheet(t *testing.T) *sheet.Sheet {
 	return sh
 }
 
+// seedActive replaced the deleted activity writer in fixtures: it wires the
+// node chain through the live state-neutral observer and stamps the activity
+// clock (the observer itself never moves it).
+func seedActive(sh *sheet.Sheet, id string, ancestors []string, now int64) {
+	sh.EnsureNodeForHost("", "", id, ancestors)
+	sh.SetLastActivityAt(id, now)
+	for _, a := range ancestors {
+		if a == "" || a == id {
+			break
+		}
+		sh.SetLastActivityAt(a, now)
+	}
+}
+
 // TestSessionSheetCreateIfMissing：勾选「无记录则新建」后，定位不到记录时按
 // 三身份 + parentSessionID 建行，CreateValues 的字段（含 now 宏）落进新行。
 func TestSessionSheetCreateIfMissing(t *testing.T) {
@@ -55,8 +69,13 @@ func TestSessionSheetCreateIfMissing(t *testing.T) {
 // 命中已有记录时一个字段都不动；新建时写入字段照常生效。
 func TestSessionSheetCreateOnlyWhenMissing(t *testing.T) {
 	sh := newCreateSheet(t)
-	sh.UpsertActive("S1", nil, 1000)
-	sh.Stop("S1", 2000)
+	seedActive(sh, "S1", nil, 1000)
+	// 停止行按画布 停止写入值 的字段直接盖：Go 侧停止写手已删除。
+	if n, ok := sh.Find("S1"); ok {
+		n.State = "stopped"
+		n.StateClass = sheet.StateClassTerminal
+		n.EndAt = 2000
+	}
 
 	res := SessionSheet(map[string]any{"sessionID": "S1", "agent": "opencode", "host": "h1"},
 		"sessionID", "write", "", "", true, `{"State":"working"}`, "")
@@ -64,7 +83,7 @@ func TestSessionSheetCreateOnlyWhenMissing(t *testing.T) {
 		t.Fatalf("existing record must not be recreated: %v", res)
 	}
 	n, _ := sh.Find("S1")
-	if n.State != sheet.StateStopped || n.EndAt != 2000 {
+	if n.State != "stopped" || n.EndAt != 2000 {
 		t.Fatalf("existing record touched: state=%q endAt=%d", n.State, n.EndAt)
 	}
 
@@ -78,7 +97,7 @@ func TestSessionSheetCreateOnlyWhenMissing(t *testing.T) {
 	if !ok {
 		t.Fatal("S2 not created")
 	}
-	if n2.State != sheet.StateStopped || n2.EndAt == 0 {
+	if n2.State != "stopped" || n2.EndAt == 0 {
 		t.Fatalf("created write not applied: state=%q endAt=%d", n2.State, n2.EndAt)
 	}
 }
@@ -103,7 +122,12 @@ func TestSessionSheetCreateCarriesIdentityWhenMatchIsSessionIDOnly(t *testing.T)
 // 穿过多级读节点），记录里的非空字段覆盖同名键。
 func TestSessionSheetReadPassesUpstreamPacket(t *testing.T) {
 	sh := newCreateSheet(t)
-	sh.UpsertActive("S1", nil, 1000)
+	seedActive(sh, "S1", nil, 1000)
+	// 行先落在画布的正常在跑写下（Go 创建行不再写任何状态）。
+	base.EditSheet(base.SheetOption{
+		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "S1",
+		WriteField: "State", NewValue: "working", Mode: "writeThenRead",
+	})
 
 	out := SessionSheet(map[string]any{
 		"sessionID": "S1", "agent": "opencode", "host": "h1",
@@ -112,7 +136,7 @@ func TestSessionSheetReadPassesUpstreamPacket(t *testing.T) {
 	if out["eventType"] != "agent_text_output" || out["parentSessionID"] != "P1" {
 		t.Fatalf("upstream fields lost: %v", out)
 	}
-	if out["State"] != sheet.StateWorking {
+	if out["State"] != "working" {
 		t.Fatalf("record field missing: State=%v", out["State"])
 	}
 }
@@ -121,7 +145,7 @@ func TestSessionSheetReadPassesUpstreamPacket(t *testing.T) {
 // 读后写循环里，旧包里的 NotFoundStreak 不能盖住刚读到的值。
 func TestSessionSheetReadOverridesStaleUpstreamFields(t *testing.T) {
 	sh := newCreateSheet(t)
-	sh.UpsertActive("S1", nil, 1000)
+	seedActive(sh, "S1", nil, 1000)
 	for i := 0; i < 5; i++ {
 		sh.IncReminderedCount("S1")
 	}
@@ -177,7 +201,7 @@ func TestSessionSheetCreateFromJSONNodeChain(t *testing.T) {
 // 照旧；JSON 解析失败 = 不写、不回退旧配置。
 func TestSessionSheetWriteFromJSONPort(t *testing.T) {
 	sh := newCreateSheet(t)
-	sh.UpsertActive("W1", nil, 1000)
+	seedActive(sh, "W1", nil, 1000)
 
 	// 命中：按 JSON 写入（含 now 宏）。
 	SessionSheet(map[string]any{"sessionID": "W1"}, "sessionID", "write", "", "",
@@ -230,7 +254,7 @@ func TestSessionSheetWriteFromJSONPort(t *testing.T) {
 // 空串照旧 = 不写。
 func TestSessionSheetWriteNullClearsFields(t *testing.T) {
 	sh := newCreateSheet(t)
-	sh.UpsertActive("N1", nil, 1000)
+	seedActive(sh, "N1", nil, 1000)
 	pct := 50
 	rem := int64(600)
 	sh.UpdateProgress("N1", &pct, &rem)

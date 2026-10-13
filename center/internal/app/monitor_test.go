@@ -85,6 +85,11 @@ func TestMonitorEndpoints_restContract(t *testing.T) {
 // default to it, e.g. Stop(id, 0), stamp the frozen instant); enabling
 // resumes wall-clock ticking. Displayed idle ages are derived client-side
 // from lastWorkingAt, so they are no longer part of the snapshot.
+// TestMonitorDisablePinsSheetClock pins the sheet clock itself: while the
+// global monitor is off the sheet's wall-clock source is frozen, so every
+// timestamp the sheet stamps (here: the birth clock of a fresh row) stops
+// moving and resumes after the switch is turned back on. Go writes no state,
+// so the clock is observed through the one field Go still stamps at creation.
 func TestMonitorDisablePinsSheetClock(t *testing.T) {
 	mon := monitor.New(filepath.Join(t.TempDir(), "monitor.json"))
 	ws := wsserver.New(wsserver.Config{})
@@ -93,7 +98,15 @@ func TestMonitorDisablePinsSheetClock(t *testing.T) {
 	srv := httptest.NewServer(ws.Handler())
 	defer srv.Close()
 
-	sh.UpsertActiveFor("opencode", "s-frozen", nil, time.Now().Unix())
+	// Probe rows: a fresh EnsureNodeForHost stamps the sheet's current clock.
+	probe := func(id string) int64 {
+		sh.EnsureNodeForHost("opencode", "h1", id, nil)
+		n, ok := sh.Find(id)
+		if !ok {
+			t.Fatalf("probe row %s missing", id)
+		}
+		return n.LastValidAt
+	}
 
 	res, err := http.Post(srv.URL+"/api/monitor/disable", "application/json", nil)
 	if err != nil {
@@ -101,18 +114,14 @@ func TestMonitorDisablePinsSheetClock(t *testing.T) {
 	}
 	res.Body.Close()
 
-	sh.Stop("s-frozen", 0)
-	first, _ := sh.Find("s-frozen")
-	pinned := first.EndAt
+	pinned := probe("probe-a")
 	if pinned <= 0 {
 		t.Fatal("stop did not stamp a timestamp")
 	}
 
 	time.Sleep(1100 * time.Millisecond)
-	sh.Stop("s-frozen", 0)
-	second, _ := sh.Find("s-frozen")
-	if second.EndAt != pinned {
-		t.Fatalf("sheet clock moved while monitor off: %d -> %d, want pinned", pinned, second.EndAt)
+	if again := probe("probe-b"); again != pinned {
+		t.Fatalf("sheet clock moved while monitor off: %d -> %d, want pinned", pinned, again)
 	}
 
 	res, err = http.Post(srv.URL+"/api/monitor/enable", "application/json", nil)
@@ -121,9 +130,7 @@ func TestMonitorDisablePinsSheetClock(t *testing.T) {
 	}
 	res.Body.Close()
 	time.Sleep(1100 * time.Millisecond)
-	sh.Stop("s-frozen", 0)
-	third, _ := sh.Find("s-frozen")
-	if third.EndAt <= pinned {
-		t.Fatalf("sheet clock did not resume after enable: %d -> %d", pinned, third.EndAt)
+	if resumed := probe("probe-c"); resumed <= pinned {
+		t.Fatalf("sheet clock did not resume after enable: %d -> %d", pinned, resumed)
 	}
 }

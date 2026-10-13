@@ -145,23 +145,6 @@ func (g *nodeEngineGateway) hasTimer(periodSec string) bool {
 	return eng.HasTimerPeriod(periodSec)
 }
 
-// entry3Active reports whether the drawn topology owns entry-3 (carries a
-// 定时器(周期秒=1) sweep trigger). Used to stand down the hardcoded
-// progress-reminder scan so prompts are never sent twice.
-func (g *nodeEngineGateway) entry3Active() bool {
-	eng, err := g.engine()
-	if err != nil || eng == nil {
-		return false
-	}
-	if !eng.HasTimerPeriod("1") {
-		return false
-	}
-	// A stored legacy canvas still references the retired progress fields and
-	// can no longer send progress reminders; let the hardcoded scan own them
-	// until the canvas is rebuilt from the new default.
-	return !eng.LegacyProgressCanvas()
-}
-
 // exec runs fn against the (lazily rebuilt, generation-checked) engine with the
 // global monitoring gate honored.
 func (g *nodeEngineGateway) exec(fn func(*base.Engine) error) (bool, error) {
@@ -234,6 +217,12 @@ func (g *nodeEngineGateway) engine() (*base.Engine, error) {
 				for _, label := range eng.Deprecated() {
 					g.reportError("节点 %s 已废弃（对应函数已删除），执行时跳过", label)
 				}
+				// 链接完整性告警（暴露参数悬空 / 类型不匹配）：画布照跑
+				// （悬空回落参数声明默认值），与废弃节点走同一上报通道，
+				// 每次画布重建（generation 变化）报一轮。
+				for _, issue := range eng.LinkIssues() {
+					g.reportError("画布链接告警（%s）：%s", issue.Kind, issue.Text)
+				}
 			}
 		}
 		g.gen = gen
@@ -272,12 +261,12 @@ func bossDispatch(eventType, sessionID string, detail map[string]any, sh *sheet.
 		}
 		return true, fmt.Sprintf("调用 boss 工具：boss_quiet（session=%s，静默阈值 %ds）", sessionID, seconds)
 	case "boss_stop":
-		// 只在本侧落状态：绝不向对端 eye 发 send.abort，远端 agent 的
-		// session 由它自己继续/结束，Center 不主动终止。有活跃子会话时置
-		// subsession_working（等子会话跑完），否则 stopped；进度字段清零。
-		sh.StopOrSubsession(sessionID, protocol.Now())
+		// 状态写入归画布：停止/等待写入值是画布节点（入口1 的 boss_stop 链 →
+		// 「停止并清进度」Session Sheet 节点；有活跃子会话时由 1s 扫表链提升为
+		// subsession_working）。Go 侧停止写手已删除，这里只清进度字段，旧画布
+		// 的 BossStop/BossTool 节点不再由 Go 落任何状态。
 		sh.ClearProgress(sessionID)
-		return true, fmt.Sprintf("调用 boss 工具：boss_stop（session=%s，已按子会话判断落状态）", sessionID)
+		return true, fmt.Sprintf("调用 boss 工具：boss_stop（session=%s，状态写入归画布节点）", sessionID)
 	case "boss_progress":
 		if sessionID == "" || !sh.IsRoot(sessionID) {
 			return true, fmt.Sprintf("调用 boss 工具：boss_progress（session=%s，非 root，忽略）", sessionID)
@@ -292,13 +281,9 @@ func bossDispatch(eventType, sessionID string, detail map[string]any, sh *sheet.
 			v := int64(s)
 			remaining = &v
 		}
-		// 预处理兜底：100% 或剩余 0 秒等同 boss stop（正常路径由入口1 的
-		// 条件节点分流，这里是旧画布/未分流时的兜底）。
-		if (percent != nil && *percent >= 100) || (remaining != nil && *remaining <= 0) {
-			sh.StopOrSubsession(sessionID, protocol.Now())
-			sh.ClearProgress(sessionID)
-			return true, fmt.Sprintf("调用 boss 工具：boss_progress（session=%s，按 stop 处理）", sessionID)
-		}
+		// 100% / 剩余 0 秒的停止判定归画布：入口1 的「判断进度是否完成」条件
+		// 在上游就把这类报告分流到停止写入节点，这个回调只负责 100% 以下的
+		// 进度落地（旧画布没有该分流时也不再由 Go 直写状态）。
 		sh.UpdateProgress(sessionID, percent, remaining)
 		return true, fmt.Sprintf("调用 boss 工具：boss_progress（session=%s）", sessionID)
 	default:
@@ -319,35 +304,28 @@ func activeEventType(p protocol.ActivePayload) string {
 	}
 }
 
-// activeEventSuppressed 是「反复活」闸门：当 inbound 事件是 agent_tool_call 且
-// 该会话当前处于 stopped / sick / remind_failed 时返回 true，调用方跳过本次画布
-// 执行。背景：boss stop 与同一秒到达的工具调用事件竞争，入口1 的复活链
-// （Condition activeEvent → Session Sheet 写 State=working）会无条件把刚停的
-// 会话复活成 working，最终状态错成 working。user_text_input 是真实用户消息，
-// 永不被拦——它必须仍能复活。
-func activeEventSuppressed(sh *sheet.Sheet, eventType, sessionID string) bool {
-	if eventType != "agent_tool_call" || sessionID == "" || sh == nil {
-		return false
-	}
-	n, ok := sh.Find(sessionID)
-	if !ok {
-		return false
-	}
-	switch n.State {
-	case sheet.StateStopped, sheet.StateSick, sheet.StateRemindFailed:
-		return true
-	}
-	return false
+// dispatchActiveEvent 是 WS OnActive 与 hook 活动路径共用的画布派发口：事件
+// 原样交给 nodeGW.run。反复活闸门已由画布承担——停止/暂停会话时画布写
+// Freezing 冷冻倒计时，入口 1 的「判断是否冷冻」条件拦下冷冻期间的 agent
+// 活动（用户消息不受影响），Go 侧不再预筛。
+func dispatchActiveEvent(g *nodeEngineGateway, event map[string]any) (bool, error) {
+	return g.run(event)
 }
 
-// dispatchActiveEvent 是 WS OnActive 与 hook 活动路径共用的画布派发口：先过
-// 反复活闸门，再交给 nodeGW.run。被闸门拦下时返回 (true, nil)——表示「已按
-// 策略处理」，调用方不再按「画布未保存 flow」告警。
-func dispatchActiveEvent(g *nodeEngineGateway, sh *sheet.Sheet, event map[string]any) (bool, error) {
+// dispatchStateEvent 是一条会话状态事件进入画布的统一派发口（session_deleted
+// / reminder_sick / remind_failed）：错误经 onError 上报；画布不可用（解析失败
+// 或还没保存过 flow）只记日志——状态写入归画布，Go 侧绝不回退直写。返回值 =
+// 画布已处理（false = 没写入任何状态）。
+func dispatchStateEvent(g *nodeEngineGateway, event map[string]any, logf func(string, ...interface{}), onError func(string)) bool {
 	eventType, _ := event["eventType"].(string)
 	sessionID, _ := event["sessionID"].(string)
-	if activeEventSuppressed(sh, eventType, sessionID) {
-		return true, nil
+	handled, err := g.run(event)
+	if err != nil {
+		if onError != nil {
+			onError(fmt.Sprintf("节点引擎执行 %s 失败: %v", eventType, err))
+		}
+	} else if !handled {
+		logf("nodelogic: %s 未处理（画布未保存 flow）：session=%s", eventType, sessionID)
 	}
-	return g.run(event)
+	return handled
 }

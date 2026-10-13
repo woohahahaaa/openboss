@@ -1,48 +1,10 @@
 package sheet
 
 import (
-	"encoding/json"
+	"os"
 	"sync"
 	"testing"
 )
-
-func TestLifecycleStateAndValidActivity(t *testing.T) {
-	s := New(5, nil)
-	s.SetNowFn(func() int64 { return 2000 })
-	n := s.UpsertActive("a", nil, 1000)
-	if n.State != StateWorking || n.LastValidAt != 1000 {
-		t.Fatalf("initial lifecycle = (%q,%d)", n.State, n.LastValidAt)
-	}
-	s.MarkInactivityError("a")
-	if n.State != StateError || n.LastValidAt != 1000 {
-		t.Fatalf("error lifecycle = (%q,%d)", n.State, n.LastValidAt)
-	}
-	s.Revive("a")
-	s.UpsertActive("a", nil, 1800)
-	if n.State != StateWorking || n.LastValidAt != 1800 {
-		t.Fatalf("revived lifecycle = (%q,%d)", n.State, n.LastValidAt)
-	}
-	s.Stop("a", 1900)
-	s.UpsertActive("a", nil, 2000)
-	if n.State != StateStopped {
-		t.Fatalf("activity cleared stopped state: %q", n.State)
-	}
-	data, err := json.Marshal(n)
-	if err != nil || string(data) == "" {
-		t.Fatalf("marshal node: %v", err)
-	}
-}
-
-func TestStopDoesNotTouchActivityClock(t *testing.T) {
-	s := New(5, nil)
-	s.SetNowFn(func() int64 { return 2000 })
-	s.UpsertActive("a", nil, 1000)
-	s.Stop("a", 1500)
-	n, _ := s.Find("a")
-	if n.LastValidAt != 1000 {
-		t.Fatalf("LastValidAt = %d, want 1000 (stop must not touch the clock)", n.LastValidAt)
-	}
-}
 
 // fakeOverrides is a QuietLookup backed by a map.
 type fakeOverrides map[string]int
@@ -52,76 +14,51 @@ func (f fakeOverrides) Lookup(id string) (int, bool) {
 	return v, ok
 }
 
-func TestUpsertActiveCreatesRootWithDefaultQuiet(t *testing.T) {
+func TestEnsureNodeForHostCreatesRootWithDefaultQuiet(t *testing.T) {
 	s := New(5, nil)
-	n := s.UpsertActive("a", nil, 1000)
+	n := s.EnsureNodeForHost("", "", "a", nil)
 	if n == nil {
-		t.Fatal("UpsertActive returned nil")
+		t.Fatal("EnsureNodeForHost returned nil")
 	}
 	// 新设计：入表不再填默认静默阈值（空），由入口3 画布链用常量节点填写。
 	if n.SessionID != "a" || n.QuietSeconds != 0 {
 		t.Fatalf("unexpected node: %+v", n)
 	}
-	if n.State != StateWorking || n.LastValidAt != 1000 {
-		t.Fatalf("lifecycle = state:%q lastValidAt:%d, want working:1000", n.State, n.LastValidAt)
+	// Go 创建节点不写任何生命周期字段：状态/颜色/类别都归画布（1s 扫表链
+	// 会给状态为空的行补上画布默认值），这里只剩出生时钟。
+	if n.State != "" || n.StateClass != "" || n.StateColor != "" || n.LastValidAt <= 0 {
+		t.Fatalf("lifecycle = state:%q class:%q color:%q lastValidAt:%d, want empty lifecycle fields with a born clock",
+			n.State, n.StateClass, n.StateColor, n.LastValidAt)
 	}
 	if got := s.Len(); got != 1 {
 		t.Fatalf("Len = %d, want 1", got)
 	}
 }
 
-// TestReviveRecoversStoppedErrorAndSickButNotDeleted pins the explicit
-// Revive action: it recovers stopped/error/sick but never deleted, whose
-// revival belongs to the canvas entry-1 chain.
-func TestReviveRecoversStoppedErrorAndSickButNotDeleted(t *testing.T) {
-	s := New(5, nil)
-	for _, id := range []string{"stopped", "error", "sick", "deleted"} {
-		s.UpsertActive(id, nil, 1000)
-	}
-	s.Stop("stopped", 1100)
-	s.MarkInactivityError("error")
-	s.MarkSick("sick", 1100)
-	s.MarkDeleted("deleted")
-
-	for _, id := range []string{"stopped", "error", "sick", "deleted"} {
-		s.Revive(id)
-	}
-
-	for _, id := range []string{"stopped", "error", "sick"} {
-		n, _ := s.Find(id)
-		if n.State != StateWorking {
-			t.Fatalf("%s state=%q, want working", id, n.State)
-		}
-	}
-	if n, _ := s.Find("deleted"); n.State != StateDeleted {
-		t.Fatalf("deleted state=%q, want deleted (not revived)", n.State)
-	}
-}
-
-func TestNonWorkingNodeAgeIsZeroAndDoesNotFreezeParent(t *testing.T) {
+// TestNonWorkingNodeStaysOnSheetAndDoesNotFreezeParent: a terminal-classed
+// child stays on the sheet and carries no liveness — its parent's Frozen flag
+// (owned by the canvas) is not set by any Go-side reconciliation.
+func TestNonWorkingNodeStaysOnSheetAndDoesNotFreezeParent(t *testing.T) {
 	// Given
 	s := New(5, nil)
 	s.SetNowFn(func() int64 { return 2000 })
-	s.UpsertActive("parent", nil, 1000)
-	s.UpsertActive("child", []string{"parent"}, 1000)
-	s.MarkDeleted("child")
-
-	// When
-	s.RecomputeFrozenAttrs()
-	parent, _ := s.Find("parent")
-	if child, ok := s.Find("child"); !ok || child.State != StateDeleted {
-		t.Fatalf("deleted child must stay on the sheet: %+v", child)
-	}
+	seedActive(s, "parent", nil, 1000)
+	seedActive(s, "child", []string{"parent"}, 1000)
+	writeState(s, "child", "deleted", StateClassTerminal, 0, 0)
 
 	// Then
+	parent, _ := s.Find("parent")
+	if child, ok := s.Find("child"); !ok || child.State != "deleted" {
+		t.Fatalf("deleted child must stay on the sheet: %+v", child)
+	}
 	if parent.Frozen {
 		t.Fatal("deleted child must not freeze parent")
 	}
 }
 
-func TestUpsertActiveUsesOverride(t *testing.T) {
+func TestEnsureNodeForHostUsesOverride(t *testing.T) {
 	s := New(5, fakeOverrides{"a": 60})
-	n := s.UpsertActive("a", nil, 1000)
+	n := s.EnsureNodeForHost("", "", "a", nil)
 	if n.QuietSeconds != 60 {
 		t.Fatalf("QuietSeconds = %d, want 60", n.QuietSeconds)
 	}
@@ -133,29 +70,28 @@ func TestUpsertActiveUsesOverride(t *testing.T) {
 	}
 }
 
-func TestUpsertActiveBuildsParentAndPreservesReminderCount(t *testing.T) {
+func TestEnsureNodeForHostBuildsParentAndPreservesReminderCount(t *testing.T) {
 	s := New(5, nil)
-	root := s.UpsertActive("root", nil, 1000)
-	s.MarkPollResult("root", false, 100)
+	root := s.EnsureNodeForHost("", "", "root", nil)
 	root.ReminderedCount = 5
 
-	child := s.UpsertActive("child", []string{"root"}, 2000)
+	child := s.EnsureNodeForHost("", "", "child", []string{"root"})
 	if child.Parent == nil || child.Parent.SessionID != "root" {
 		t.Fatalf("child parent not wired: %+v", child.Parent)
 	}
 	if len(root.Children) != 1 {
 		t.Fatalf("root children = %d, want 1", len(root.Children))
 	}
-	// Activity stamps the chain but does NOT reset the reminder episode;
+	// The state-neutral observer does NOT reset the reminder episode;
 	// ResetReminder is a separate action with its own trigger conditions.
 	if root.ReminderedCount != 5 {
 		t.Fatalf("ancestor ReminderedCount = %d, want preserved 5", root.ReminderedCount)
 	}
 }
 
-func TestUpsertActiveCreatesMissingParentAsRoot(t *testing.T) {
+func TestEnsureNodeForHostCreatesMissingParentAsRoot(t *testing.T) {
 	s := New(5, nil)
-	s.UpsertActive("child", []string{"ghost"}, 1000)
+	s.EnsureNodeForHost("", "", "child", []string{"ghost"})
 	snap := s.Snapshot()
 	// 平铺快照：两行独立节点，父子关系由子节点自己的 parentSessionID
 	// （主机直报的向上关系）表达；父节点不会被反算出 childSessionID。
@@ -185,12 +121,12 @@ func TestUpsertActiveCreatesMissingParentAsRoot(t *testing.T) {
 	}
 }
 
-func TestUpsertActiveBuildsMultiLevelAncestorChain(t *testing.T) {
+func TestEnsureNodeForHostBuildsMultiLevelAncestorChain(t *testing.T) {
 	s := New(5, nil)
 	// No prior knowledge of root or mid: only the grandchild fires first.
-	gc := s.UpsertActive("gc", []string{"root", "mid"}, 1000)
+	gc := s.EnsureNodeForHost("", "", "gc", []string{"root", "mid"})
 	if gc == nil || gc.SessionID != "gc" {
-		t.Fatalf("UpsertActive returned %+v", gc)
+		t.Fatalf("EnsureNodeForHost returned %+v", gc)
 	}
 	if gc.Parent == nil || gc.Parent.SessionID != "mid" {
 		t.Fatalf("grandchild parent not wired to mid: %+v", gc.Parent)
@@ -212,23 +148,23 @@ func TestUpsertActiveBuildsMultiLevelAncestorChain(t *testing.T) {
 	if s.Len() != 3 {
 		t.Fatalf("Len = %d, want 3", s.Len())
 	}
-	// Every node in the chain must be stamped with the same activity time.
+	// Every node created along the chain is born with an activity clock.
 	for _, id := range []string{"root", "mid", "gc"} {
 		n, ok := s.Find(id)
 		if !ok {
 			t.Fatalf("missing node %s", id)
 		}
-		if n.LastValidAt != 1000 {
-			t.Fatalf("%s activity not stamped: %+v", id, n)
+		if n.LastValidAt <= 0 {
+			t.Fatalf("%s born without an activity clock: %+v", id, n)
 		}
 	}
 }
 
-func TestUpsertActiveTruncatesAtSelfReference(t *testing.T) {
+func TestEnsureNodeForHostTruncatesAtSelfReference(t *testing.T) {
 	s := New(5, nil)
 	// A self-reference is a malformed payload: the chain is truncated there,
 	// so "a" becomes a root and nothing after the self-reference is built.
-	n := s.UpsertActive("a", []string{"a", "ghost"}, 1000)
+	n := s.EnsureNodeForHost("", "", "a", []string{"a", "ghost"})
 	if n.Parent != nil {
 		t.Fatalf("self-reference leaked into parent chain: %+v", n.Parent)
 	}
@@ -237,103 +173,9 @@ func TestUpsertActiveTruncatesAtSelfReference(t *testing.T) {
 	}
 }
 
-func TestMarkPollResult(t *testing.T) {
-	// Given
-	s := New(5, nil)
-	s.UpsertActive("a", nil, 1000)
-
-	// When — a failed poll (ok=false) only advances the not_found debounce;
-	// it must NOT change lifecycle (State/LastValidAt).
-	s.MarkPollResult("a", false, 100)
-	s.MarkPollResult("a", false, 100)
-	n, _ := s.Find("a")
-
-	// Then
-	if n.State != StateWorking || n.LastValidAt != 1000 {
-		t.Fatalf("failed polls mutated node: %+v", n)
-	}
-	if n.NotFoundStreak != 2 || n.NotFoundStreakAt != 100 {
-		t.Fatalf("streak not recorded: count=%d at=%d", n.NotFoundStreak, n.NotFoundStreakAt)
-	}
-
-	s.MarkPollResult("a", true, 100)
-	if n.NotFoundStreak != 0 || n.NotFoundStreakAt != 0 {
-		t.Fatalf("success did not reset streak: %+v", n)
-	}
-
-	// Unknown IDs must be a no-op, not a panic.
-	s.MarkPollResult("missing", false, 100)
-}
-
-// parent_archived (canvas 父级归档判定) is a terminal state beside archived:
-// it counts as finished garbage for purge and is revived by a successful poll
-// exactly like archived.
-func TestParentArchivedBehavesLikeArchived(t *testing.T) {
-	s := New(5, nil)
-	n := s.UpsertActive("p", nil, 1000)
-	n.State = StateParentArchived
-	if !isFinishedState(n) {
-		t.Fatalf("parent_archived must count as a finished state")
-	}
-	s.MarkPollResult("p", true, 100)
-	if n.State != StateWorking {
-		t.Fatalf("successful poll revived to %q, want working", n.State)
-	}
-}
-
-func TestMarkPollResultNotFoundDebounce(t *testing.T) {
-	// A single bad query (transient serve blip, malformed response, plugin
-	// restart) must NOT delete a live session: the poller must see
-	// consecutive not_found polls AND the streak must span the configured
-	// window before the session is marked deleted.
-	s := New(5, nil)
-	s.UpsertActive("a", nil, 1000)
-	n, _ := s.Find("a")
-
-	// Single not_found at t=100 — not enough on its own.
-	s.MarkPollResult("a", false, 100)
-	if n.State == StateDeleted {
-		t.Fatalf("one not_found marked deleted: %+v", n)
-	}
-	if n.NotFoundStreak != 1 || n.NotFoundStreakAt != 100 {
-		t.Fatalf("streak not recorded: count=%d at=%d", n.NotFoundStreak, n.NotFoundStreakAt)
-	}
-
-	// Second not_found still inside the 3-second window — still not deleted.
-	s.MarkPollResult("a", false, 101)
-	if n.State == StateDeleted {
-		t.Fatalf("two not_found within window marked deleted: %+v", n)
-	}
-	if n.NotFoundStreak != 2 {
-		t.Fatalf("streak not advanced: %d", n.NotFoundStreak)
-	}
-
-	// Third not_found crosses the 3-second window — now deleted.
-	s.MarkPollResult("a", false, 103)
-	if n.State != StateDeleted {
-		t.Fatalf("three not_found crossing window: want deleted, got %q (%+v)", n.State, n)
-	}
-
-	// Successful poll clears the streak and revives a previously-deleted
-	// node only when it was in an error/sick/deleted/archived state (see
-	// MarkPollResult). Cover the streak-reset path on a fresh node.
-	s2 := New(5, nil)
-	s2.UpsertActive("b", nil, 2000)
-	n2, _ := s2.Find("b")
-	s2.MarkPollResult("b", false, 300)
-	s2.MarkPollResult("b", false, 301)
-	if n2.NotFoundStreak != 2 {
-		t.Fatalf("streak not 2 before ok: %d", n2.NotFoundStreak)
-	}
-	s2.MarkPollResult("b", true, 310)
-	if n2.NotFoundStreak != 0 || n2.NotFoundStreakAt != 0 {
-		t.Fatalf("ok did not reset streak: %+v", n2)
-	}
-}
-
 func TestUpdateSessionNameAndIncRemindered(t *testing.T) {
 	s := New(5, nil)
-	s.UpsertActive("a", nil, 1000)
+	seedActive(s, "a", nil, 1000)
 	s.UpdateSessionName("a", "Build the thing")
 	n, ok := s.Find("a")
 	if !ok || n.SessionName != "Build the thing" {
@@ -352,7 +194,7 @@ func TestUpdateSessionNameAndIncRemindered(t *testing.T) {
 
 func TestUpdateSessionModel(t *testing.T) {
 	s := New(5, nil)
-	s.UpsertActive("a", nil, 1000)
+	seedActive(s, "a", nil, 1000)
 	s.UpdateSessionModel("a", "wooh-openai-c/deepseek-v4-flash")
 	n, ok := s.Find("a")
 	if !ok || n.Model != "wooh-openai-c/deepseek-v4-flash" {
@@ -364,7 +206,7 @@ func TestUpdateSessionModel(t *testing.T) {
 
 func TestUpdateProgress(t *testing.T) {
 	s := New(5, nil)
-	s.UpsertActive("a", nil, 1000)
+	seedActive(s, "a", nil, 1000)
 	s.SetNowFn(func() int64 { return 5000 })
 	s.UpdateProgress("a", intPtr(42), int64Ptr(3600))
 	n, ok := s.Find("a")
@@ -383,7 +225,7 @@ func TestUpdateProgress(t *testing.T) {
 
 func TestUpdateProgressPartialPercentOnly(t *testing.T) {
 	s := New(5, nil)
-	s.UpsertActive("a", nil, 1000)
+	seedActive(s, "a", nil, 1000)
 	s.SetNowFn(func() int64 { return 5000 })
 	s.UpdateProgress("a", intPtr(42), nil)
 	n, ok := s.Find("a")
@@ -403,7 +245,7 @@ func TestUpdateProgressPartialPercentOnly(t *testing.T) {
 
 func TestUpdateProgressPartialRemainingOnly(t *testing.T) {
 	s := New(5, nil)
-	s.UpsertActive("a", nil, 1000)
+	seedActive(s, "a", nil, 1000)
 	s.SetNowFn(func() int64 { return 5000 })
 	s.UpdateProgress("a", nil, int64Ptr(3600))
 	n, ok := s.Find("a")
@@ -423,7 +265,7 @@ func TestUpdateProgressPartialRemainingOnly(t *testing.T) {
 
 func TestUpdateProgressSkip(t *testing.T) {
 	s := New(5, nil)
-	s.UpsertActive("a", nil, 1000)
+	seedActive(s, "a", nil, 1000)
 	s.SetNowFn(func() int64 { return 5000 })
 	s.UpdateProgress("a", nil, nil)
 	n, ok := s.Find("a")
@@ -448,12 +290,12 @@ func TestSaveLoadIntoRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/sheet.json"
 	s := New(5, nil)
-	s.UpsertActive("root", nil, 1000)
-	s.UpsertActive("mid", []string{"root"}, 1000)
-	s.UpsertActive("leaf", []string{"mid"}, 1000)
+	seedActive(s, "root", nil, 1000)
+	seedActive(s, "mid", []string{"root"}, 1000)
+	seedActive(s, "leaf", []string{"mid"}, 1000)
 	s.UpdateSessionName("root", "标题")
 	s.UpdateProgress("root", intPtr(42), int64Ptr(3600))
-	s.Stop("mid", 1100)
+	stopNode(s, "mid", 1100)
 	if err := s.Save(path); err != nil {
 		t.Fatal(err)
 	}
@@ -462,7 +304,6 @@ func TestSaveLoadIntoRoundTrip(t *testing.T) {
 	if err := s2.LoadInto(path); err != nil {
 		t.Fatal(err)
 	}
-	s2.RecomputeFrozenAttrs()
 	if s2.Len() != 3 {
 		t.Fatalf("Len after load = %d, want 3", s2.Len())
 	}
@@ -479,13 +320,14 @@ func TestSaveLoadIntoRoundTrip(t *testing.T) {
 	}
 	// The persisted state is restored verbatim: the built-in promotion was
 	// deleted, the canvas owns state changes after load.
-	if mid.State != StateStopped {
-		t.Fatalf("mid state after load = %q, want the persisted %q", mid.State, StateStopped)
+	if mid.State != "stopped" || mid.StateClass != StateClassTerminal {
+		t.Fatalf("mid after load = state:%q class:%q, want the persisted %q/%q",
+			mid.State, mid.StateClass, "stopped", StateClassTerminal)
 	}
-	// Frozen is derived: mid still has a live (working) child, so it stays
-	// frozen until the child settles.
-	if !mid.Frozen {
-		t.Fatalf("mid with a live child must be frozen after load")
+	// Frozen is restored as persisted (the canvas's 1s sweep recomputes it);
+	// the load path no longer derives it from the tree.
+	if mid.Frozen {
+		t.Fatalf("load must restore Frozen verbatim (false), got true")
 	}
 	if len(root.Children) != 1 || root.Children[0].SessionID != "mid" {
 		t.Fatalf("children tree not restored: %+v", root.Children)
@@ -502,8 +344,8 @@ func TestSaveLoadIntoRoundTrip(t *testing.T) {
 
 func TestRemoveAll(t *testing.T) {
 	s := New(5, nil)
-	s.UpsertActive("a", nil, 1000)
-	s.UpsertActive("b", nil, 1000)
+	seedActive(s, "a", nil, 1000)
+	seedActive(s, "b", nil, 1000)
 	if got := s.RemoveAll(); got != 2 {
 		t.Fatalf("removed = %d, want 2", got)
 	}
@@ -512,60 +354,37 @@ func TestRemoveAll(t *testing.T) {
 	}
 }
 
-func TestRemoveFinishedClearsStoppedAndRemindFailed(t *testing.T) {
+// The single cleanup action is state-agnostic: clear-all removes every node of
+// the agent — running, waiting, stopped or remind-failed alike — because Center
+// no longer classifies which states are "finished". Only the canvas's own
+// terminal-grace eviction evicts rows on its own.
+func TestRemoveAllForIgnoresLifecycleState(t *testing.T) {
 	s := New(5, nil)
-	// Dead agent tree whose working child must survive the purge.
-	s.UpsertActive("root", nil, 1000)
-	s.UpsertActive("workingChild", []string{"root"}, 1000)
-	s.UpsertActive("stoppedChild", []string{"root"}, 1000)
-	s.UpsertActive("failedChild", []string{"root"}, 1000)
-	// Standalone sessions: stopped root, remind-failed root, working root,
-	// and a stopped root hiding a working child.
-	s.UpsertActive("stoppedRoot", nil, 1000)
-	s.UpsertActive("stoppedNested", []string{"stoppedRoot"}, 1000)
-	s.UpsertActive("failedRoot", nil, 1000)
-	s.UpsertActive("workingRoot", nil, 1000)
+	// Running tree: a running root with a stopped child.
+	seedActiveFor(s, "agentA", "runningRoot", nil, 1000)
+	seedActive(s, "stoppedChild", []string{"runningRoot"}, 1000)
+	stopNode(s, "stoppedChild", 2000)
+	// Finished tree: a remind-failed root with a running child.
+	seedActiveFor(s, "agentA", "failedRoot", nil, 1000)
+	seedActive(s, "workingChild", []string{"failedRoot"}, 1000)
+	writeState(s, "failedRoot", "remind_failed", StateClassTerminal, 2000, stopFreezeSec)
 
-	s.MarkPollError("root", 2000)
-	s.Stop("stoppedChild", 2000)
-	s.MarkRemindFailed("failedChild", 2000)
-	s.Stop("stoppedRoot", 2000)
-	s.MarkRemindFailed("failedRoot", 2000)
-
-	removed := s.RemoveFinished("")
-	if removed != 3 { // root, stoppedRoot, failedRoot; tree children are dropped with their parent
-		t.Fatalf("removed = %d, want 3", removed)
+	if got := s.RemoveAllFor("agentA"); got != 4 {
+		t.Fatalf("removed = %d, want 4 (running and finished rows alike)", got)
 	}
-	// Finished sessions are gone; live sessions survive, hoisted to the root level.
-	for _, id := range []string{"root", "stoppedChild", "failedChild", "stoppedRoot", "failedRoot"} {
-		if _, ok := s.Find(id); ok {
-			t.Fatalf("%s survived RemoveFinished", id)
-		}
-	}
-	for _, id := range []string{"workingChild", "stoppedNested", "workingRoot"} {
-		if _, ok := s.Find(id); !ok {
-			t.Fatalf("%s was cleared by RemoveFinished", id)
-		}
-	}
-	// The hoisted children lost their dead parent and stand alone.
-	rc, _ := s.Find("workingChild")
-	if rc.Parent != nil {
-		t.Fatalf("workingChild still attached to removed parent: %+v", rc)
-	}
-	sn, _ := s.Find("stoppedNested")
-	if sn.Parent != nil {
-		t.Fatalf("stoppedNested still attached to removed parent: %+v", sn)
+	if s.Len() != 0 {
+		t.Fatalf("Len = %d, want 0", s.Len())
 	}
 }
 
-func TestRemoveFinishedAgentScopingKeepsOtherAgent(t *testing.T) {
+func TestRemoveAllForAgentScopingKeepsOtherAgent(t *testing.T) {
 	s := New(5, nil)
-	s.UpsertActiveFor("agentA", "aRoot", nil, 1000)
-	s.UpsertActiveFor("agentB", "bRoot", nil, 1000)
-	s.Stop("bRoot", 2000)
-	s.MarkDeleted("aRoot")
+	seedActiveFor(s, "agentA", "aRoot", nil, 1000)
+	seedActiveFor(s, "agentB", "bRoot", nil, 1000)
+	stopNode(s, "bRoot", 2000)
+	writeState(s, "aRoot", "deleted", StateClassTerminal, 0, 0)
 
-	removed := s.RemoveFinished("agentA")
+	removed := s.RemoveAllFor("agentA")
 	if removed != 1 {
 		t.Fatalf("removed = %d, want 1", removed)
 	}
@@ -579,12 +398,12 @@ func TestRemoveFinishedAgentScopingKeepsOtherAgent(t *testing.T) {
 
 func TestRemoveAllForScopedToAgent(t *testing.T) {
 	s := New(5, nil)
-	s.UpsertActiveFor("agentA", "aRoot", nil, 1000)
-	s.UpsertActive("aChild", []string{"aRoot"}, 1000)
-	s.UpsertActiveFor("agentB", "bRoot", nil, 1000)
-	s.UpsertActive("bChild", []string{"bRoot"}, 1000)
+	seedActiveFor(s, "agentA", "aRoot", nil, 1000)
+	seedActive(s, "aChild", []string{"aRoot"}, 1000)
+	seedActiveFor(s, "agentB", "bRoot", nil, 1000)
+	seedActive(s, "bChild", []string{"bRoot"}, 1000)
 	// A stopped session is cleared too: RemoveAllFor drops data only.
-	s.Stop("bChild", 2000)
+	stopNode(s, "bChild", 2000)
 
 	if got := s.RemoveAllFor("agentA"); got != 2 {
 		t.Fatalf("removed = %d, want 2 (aRoot + aChild)", got)
@@ -610,9 +429,9 @@ func TestRemoveAllForScopedToAgent(t *testing.T) {
 
 func TestRemoveDropsSubtree(t *testing.T) {
 	s := New(5, nil)
-	s.UpsertActive("root", nil, 1000)
-	s.UpsertActive("mid", []string{"root"}, 1000)
-	s.UpsertActive("leaf", []string{"mid"}, 1000)
+	seedActive(s, "root", nil, 1000)
+	seedActive(s, "mid", []string{"root"}, 1000)
+	seedActive(s, "leaf", []string{"mid"}, 1000)
 	if s.Len() != 3 {
 		t.Fatalf("Len = %d, want 3", s.Len())
 	}
@@ -638,10 +457,10 @@ func TestRemoveDropsSubtree(t *testing.T) {
 
 func TestAllReturnsDFSOrder(t *testing.T) {
 	s := New(5, nil)
-	s.UpsertActive("r1", nil, 1000)
-	s.UpsertActive("c1", []string{"r1"}, 1000)
-	s.UpsertActive("c2", []string{"r1"}, 1000)
-	s.UpsertActive("r2", nil, 1000)
+	seedActive(s, "r1", nil, 1000)
+	seedActive(s, "c1", []string{"r1"}, 1000)
+	seedActive(s, "c2", []string{"r1"}, 1000)
+	seedActive(s, "r2", nil, 1000)
 
 	var got []string
 	for _, n := range s.All() {
@@ -660,8 +479,8 @@ func TestAllReturnsDFSOrder(t *testing.T) {
 
 func TestSnapshotIsDeepClone(t *testing.T) {
 	s := New(5, nil)
-	s.UpsertActive("root", nil, 1000)
-	s.UpsertActive("child", []string{"root"}, 1000)
+	seedActive(s, "root", nil, 1000)
+	seedActive(s, "child", []string{"root"}, 1000)
 
 	snap := s.Snapshot()
 	// 平铺快照：按 ID 找到两行再改动，任何改动不得泄漏到活节点。
@@ -696,11 +515,11 @@ func TestSnapshotIsDeepClone(t *testing.T) {
 func TestSetDefaultQuietAndSetLookupQuiet(t *testing.T) {
 	// 新设计：入表默认阈值为空；每会话显式覆盖仍生效。
 	s := New(5, nil)
-	if n := s.UpsertActive("a", nil, 1000); n.QuietSeconds != 0 {
+	if n := seedActive(s, "a", nil, 1000); n.QuietSeconds != 0 {
 		t.Fatalf("QuietSeconds = %d, want 0 (空，由画布常量填写)", n.QuietSeconds)
 	}
 	s.SetLookupQuiet(func(id string) (int, bool) { return 7, id == "b" })
-	if n := s.UpsertActive("b", nil, 1000); n.QuietSeconds != 7 {
+	if n := seedActive(s, "b", nil, 1000); n.QuietSeconds != 7 {
 		t.Fatalf("QuietSeconds = %d, want 7", n.QuietSeconds)
 	}
 	s.SetLookupQuiet(nil)
@@ -717,9 +536,9 @@ func TestConcurrentAccessIsRaceFree(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			for j := 0; j < 100; j++ {
-				s.UpsertActive("a", nil, 1000)
-				s.UpsertActive("b", []string{"a"}, 1000)
-				s.MarkPollResult("b", true, 100)
+				seedActive(s, "a", nil, 1000)
+				seedActive(s, "b", []string{"a"}, 1000)
+				stopNode(s, "b", 1000)
 				s.IncReminderedCount("b")
 				_ = s.Snapshot()
 				_ = s.All()
@@ -731,147 +550,37 @@ func TestConcurrentAccessIsRaceFree(t *testing.T) {
 	wg.Wait()
 }
 
-func TestStopMarksNode(t *testing.T) {
-	s := New(5, nil)
-	s.UpsertActive("a", nil, 1000)
-	s.Stop("a", 2000)
-	n, ok := s.Find("a")
-	if !ok {
-		t.Fatal("node missing after Stop")
-	}
-	if n.EndAt != 2000 {
-		t.Fatalf("EndAt = %d, want 2000", n.EndAt)
-	}
-	s.Stop("ghost", 2000) // no-op, must not panic or create
-	if s.Len() != 1 {
-		t.Fatalf("Len = %d, want 1", s.Len())
-	}
-}
-
-func TestUpsertActivePreservesStopByDefault(t *testing.T) {
-	s := New(5, nil)
-	s.UpsertActive("a", nil, 1000)
-	s.Stop("a", 2000)
-	s.UpsertActive("a", nil, 2001)
-	n, ok := s.Find("a")
-	if !ok {
-		t.Fatal("node missing after activity")
-	}
-	if n.EndAt != 2000 {
-		t.Fatalf("EndAt = %d, want 2000", n.EndAt)
-	}
-}
-
-func TestUpsertActivePreservesStopAfterHoldWindow(t *testing.T) {
-	s := New(5, nil)
-	s.UpsertActive("a", nil, 1000)
-	s.Stop("a", 2000)
-	s.UpsertActive("a", nil, 3000)
-	n, ok := s.Find("a")
-	if !ok {
-		t.Fatal("node missing after activity")
-	}
-	if n.EndAt != 2000 {
-		t.Fatalf("EndAt = %d, want 2000", n.EndAt)
-	}
-}
-
-func TestUpsertActiveHoldsStopWithinWindow(t *testing.T) {
-	s := New(5, nil)
-	s.SetStopHoldSec(10)
-	s.UpsertActive("a", nil, 1000)
-	s.Stop("a", 2000)
-	n := s.UpsertActive("a", nil, 2005) // 5s after stop, inside hold
-	if n.EndAt != 2000 {
-		t.Fatalf("EndAt = %d, want 2000 (held inside window)", n.EndAt)
-	}
-	// Activity time still refreshes so idle timing stays correct.
-	if n.LastValidAt != 2005 {
-		t.Fatalf("lastValidAt = %d, want 2005", n.LastValidAt)
-	}
-	n.ReminderedCount = 3
-	s.UpsertActive("a", nil, 2007)
-	got, _ := s.Find("a")
-	if got.ReminderedCount != 3 {
-		t.Fatalf("ReminderedCount = %d, want preserved 3 (activity no longer resets it)", got.ReminderedCount)
-	}
-	if got.EndAt != 2000 {
-		t.Fatalf("EndAt = %d, want 2000 (still held)", got.EndAt)
-	}
-}
-
-func TestUpsertActiveRevivesAfterStopWindow(t *testing.T) {
-	s := New(5, nil)
-	s.SetStopHoldSec(10)
-	s.UpsertActive("a", nil, 1000)
-	s.Stop("a", 2000)
-	s.UpsertActive("a", nil, 2010) // exactly at window expiry
-	n, ok := s.Find("a")
-	if !ok {
-		t.Fatal("node missing after revive")
-	}
-	if n.EndAt != 2000 {
-		t.Fatalf("EndAt = %d, want 2000 (assistant activity must not revive)", n.EndAt)
-	}
-}
-
-func TestStopDoesNotOverwriteSickReason(t *testing.T) {
+// TestSickRowIsClasslessAndKeepsReminderEpisode pins the reader side of the
+// canvas sick 写入值 contract (the write itself lives on the canvas branch and
+// is pinned end-to-end in internal/topologystore): a sick row has EndAt + the
+// freezing countdown and no lifecycle class, so it is neither a live child nor
+// remindable; the reminder episode survives until ResetReminder.
+func TestSickRowIsClasslessAndKeepsReminderEpisode(t *testing.T) {
 	s := New(5, nil)
 	s.SetNowFn(func() int64 { return 3000 })
-	s.UpsertActive("S1", nil, 1000)
-	s.MarkSick("S1", 2000)
-
-	s.Stop("S1", 2100)
-	n, ok := s.Find("S1")
-	if !ok {
-		t.Fatal("sick node missing after stop")
-	}
-	if n.EndAt != 2000 {
-		t.Fatalf("stop after sick must keep the sick reason: endAt=%d, want 2000", n.EndAt)
-	}
-}
-
-func TestStopBeforeSickThenMarkSickUpgradesReason(t *testing.T) {
-	s := New(5, nil)
-	s.SetNowFn(func() int64 { return 3000 })
-	s.UpsertActive("S1", nil, 1000)
-	s.Stop("S1", 1500)
-
-	s.MarkSick("S1", 2000)
-	n, ok := s.Find("S1")
-	if !ok {
-		t.Fatal("node missing after MarkSick")
-	}
-	if n.EndAt != 2000 {
-		t.Fatalf("MarkSick after stop must upgrade the reason: endAt=%d, want 2000", n.EndAt)
-	}
-}
-
-func TestMarkSickRetainsNodeAndReviveClearsState(t *testing.T) {
-	s := New(5, nil)
-	s.SetNowFn(func() int64 { return 3000 })
-	s.UpsertActive("S1", nil, 1000)
+	seedActive(s, "S1", nil, 1000)
 	s.IncReminderedCount("S1")
 
-	s.MarkSick("S1", 2000)
-	n, ok := s.Find("S1")
-	if !ok || n.EndAt != 2000 {
+	writeState(s, "S1", "sick", "", 2000, stopFreezeSec)
+	n, found := s.Find("S1")
+	if !found || n.EndAt != 2000 {
 		t.Fatalf("sick node missing or EndAt=%d, want 2000", n.EndAt)
+	}
+	if n.State != "sick" || n.StateClass != "" {
+		t.Fatalf("sick = state:%q class:%q, want %q with no class", n.State, n.StateClass, "sick")
+	}
+	if n.Freezing != stopFreezeSec {
+		t.Fatalf("Freezing = %d, want %d", n.Freezing, stopFreezeSec)
 	}
 	if n.ReminderedCount != 1 {
 		t.Fatalf("sick node reminderedCount=%d, want preserved 1", n.ReminderedCount)
 	}
-
-	s.Revive("S1")
-	n, _ = s.Find("S1")
-	if n.EndAt != 0 {
-		t.Fatalf("revive must clear the terminal timestamp: endAt=%d, want 0", n.EndAt)
-	}
-	// Revive does NOT reset the reminder count — ResetReminder does.
-	if n.ReminderedCount != 1 {
-		t.Fatalf("revived node reminderedCount=%d, want preserved 1", n.ReminderedCount)
+	if n.IsLiveChild() {
+		t.Fatal("sick must not count as a live child for its parent")
 	}
 
+	// The reminder episode is reset by ResetReminder alone (revival is the
+	// canvas entry-1 chain's decision now).
 	s.ResetReminder("S1")
 	n, _ = s.Find("S1")
 	if n.ReminderedCount != 0 {
@@ -879,139 +588,79 @@ func TestMarkSickRetainsNodeAndReviveClearsState(t *testing.T) {
 	}
 }
 
-func TestMarkRemindFailedIsStoppedSubstate(t *testing.T) {
-	s := New(5, nil)
-	s.SetNowFn(func() int64 { return 3000 })
-	s.UpsertActive("S1", nil, 1000)
-
-	s.MarkRemindFailed("S1", 2000)
-	n, ok := s.Find("S1")
-	if !ok {
-		t.Fatal("remind-failed node missing")
-	}
-	if n.State != StateRemindFailed || n.EndAt != 2000 {
-		t.Fatalf("remind-failed = state:%s endAt:%d, want remind_failed/2000",
-			n.State, n.EndAt)
-	}
-
-	s.Revive("S1")
-	n, _ = s.Find("S1")
-	if n.State != StateWorking || n.EndAt != 0 {
-		t.Fatalf("revive after remind-failed = state:%s endAt:%d, want working/0",
-			n.State, n.EndAt)
-	}
-}
-
 func TestSnapshotExposesEndAt(t *testing.T) {
 	s := New(5, nil)
-	s.UpsertActive("a", nil, 1000)
-	s.Stop("a", 2000)
+	seedActive(s, "a", nil, 1000)
+	stopNode(s, "a", 2000)
 	roots := s.Snapshot()
 	if len(roots) != 1 || roots[0].EndAt != 2000 {
 		t.Fatalf("snapshot does not carry the terminal timestamp: %+v", roots)
 	}
 }
 
-func TestMarkPollResultDeletesOnlyConfirmedNotFound(t *testing.T) {
-	// A single not_found no longer deletes — it takes 3 consecutive
-	// not_found polls spanning at least 3 seconds. The defensive coverage
-	// lives in TestMarkPollResultNotFoundDebounce; this test now verifies
-	// the recovery path (deleted → ok revives, activity revives).
+// TestDeletedRowKeepsNodeAndActivityStampsWithoutReviving pins the deleted
+// row semantics (the write itself is the canvas deleted branch now): the node
+// stays on the sheet and activity only stamps the clock — reviving a deleted
+// session is the canvas entry-1 chain's decision.
+func TestDeletedRowKeepsNodeAndActivityStampsWithoutReviving(t *testing.T) {
 	s := New(5, nil)
 	s.SetNowFn(func() int64 { return 2000 })
-	s.UpsertActive("a", nil, 1000)
+	seedActive(s, "a", nil, 1000)
 
-	// First not_found alone must NOT delete the session.
-	s.MarkPollResult("a", false, 100)
+	writeState(s, "a", "deleted", StateClassTerminal, 0, 0)
 	n, _ := s.Find("a")
-	if n.State == StateDeleted {
-		t.Fatalf("first not_found marked deleted: %+v", n)
-	}
-	if n.LastValidAt != 1000 {
-		t.Fatalf("lastValidAt = %d, want unchanged 1000", n.LastValidAt)
+	if n.State != "deleted" || n.StateClass != StateClassTerminal {
+		t.Fatalf("deleted = state:%q class:%q, want deleted/terminal", n.State, n.StateClass)
 	}
 
-	// Force deletion via the explicit API, then verify the recovery paths.
-	s.MarkDeleted("a")
-	s.MarkPollResult("a", true, 100)
+	// Activity stamps the clock but does not revive by name: state revival
+	// belongs to the canvas entry-1 chain.
+	seedActive(s, "a", nil, 3000)
 	n, _ = s.Find("a")
-	if n.State != StateWorking || n.LastValidAt != 1000 {
-		t.Fatalf("successful poll did not recover deleted session: %+v", n)
-	}
-
-	// Activity stamps the clock but does not revive by name anymore: state
-	// revival belongs to the canvas entry-1 chain.
-	s.MarkDeleted("a")
-	s.UpsertActive("a", nil, 3000)
-	n, _ = s.Find("a")
-	if n.State != StateDeleted || n.LastValidAt != 3000 {
+	if n.State != "deleted" || n.LastValidAt != 3000 {
 		t.Fatalf("activity must stamp the clock without reviving the name: %+v", n)
 	}
 }
 
-func TestMarkPollResultRecoversErrorAndSickButPreservesStopped(t *testing.T) {
+func TestEnsureNodeForHostRecordsAgent(t *testing.T) {
 	s := New(5, nil)
-	for _, id := range []string{"error", "sick", "stopped"} {
-		s.UpsertActive(id, nil, 1000)
-	}
-	s.MarkInactivityError("error")
-	s.MarkSick("sick", 1100)
-	s.Stop("stopped", 1100)
-
-	for _, id := range []string{"error", "sick", "stopped"} {
-		s.MarkPollResult(id, true, 100)
-	}
-
-	for _, id := range []string{"error", "sick"} {
-		n, _ := s.Find(id)
-		if n.State != StateWorking {
-			t.Fatalf("%s state=%q, want working", id, n.State)
-		}
-	}
-	if n, _ := s.Find("stopped"); n.State != StateStopped {
-		t.Fatalf("stopped state=%q, want %q", n.State, StateStopped)
-	}
-}
-
-func TestUpsertActiveForRecordsAgent(t *testing.T) {
-	s := New(5, nil)
-	s.UpsertActiveFor("claude", "s1", nil, 1000)
+	seedActiveFor(s, "claude", "s1", nil, 1000)
 	n, _ := s.Find("s1")
 	if n == nil || n.Agent != "claude" {
 		t.Fatalf("agent not recorded: %+v", n)
 	}
 }
 
-func TestUpsertActiveForHostRecordsHostAndKeepsFirst(t *testing.T) {
+func TestEnsureNodeForHostRecordsHostAndKeepsFirst(t *testing.T) {
 	s := New(5, nil)
-	s.UpsertActiveForHost("opencode", "host-a", "s1", nil, 1000)
+	seedActiveForHost(s, "opencode", "host-a", "s1", nil, 1000)
 	n, _ := s.Find("s1")
 	if n == nil || n.HostID != "host-a" {
 		t.Fatalf("host not recorded: %+v", n)
 	}
 	// A second report from another host must not overwrite the first host.
-	s.UpsertActiveForHost("opencode", "host-b", "s1", nil, 2000)
+	seedActiveForHost(s, "opencode", "host-b", "s1", nil, 2000)
 	n, _ = s.Find("s1")
 	if n.HostID != "host-a" {
 		t.Fatalf("host overwritten: %+v", n)
 	}
 	// Ancestors created along the way also get the host.
-	s.UpsertActiveForHost("opencode", "host-a", "child", []string{"root"}, 3000)
+	seedActiveForHost(s, "opencode", "host-a", "child", []string{"root"}, 3000)
 	r, _ := s.Find("root")
 	if r == nil || r.HostID != "host-a" {
 		t.Fatalf("ancestor host not recorded: %+v", r)
 	}
 	// The plain variant never stamps a host.
-	s.UpsertActiveFor("opencode", "s2", nil, 1000)
+	seedActiveFor(s, "opencode", "s2", nil, 1000)
 	n2, _ := s.Find("s2")
 	if n2.HostID != "" {
-		t.Fatalf("plain upsert stamped host: %+v", n2)
+		t.Fatalf("plain seed stamped host: %+v", n2)
 	}
 }
 
 func TestHostSurvivesSaveLoad(t *testing.T) {
 	s := New(5, nil)
-	s.UpsertActiveForHost("opencode", "host-a", "s1", nil, 1000)
+	seedActiveForHost(s, "opencode", "host-a", "s1", nil, 1000)
 	path := t.TempDir() + "/sheet.json"
 	if err := s.Save(path); err != nil {
 		t.Fatalf("save: %v", err)
@@ -1028,10 +677,10 @@ func TestHostSurvivesSaveLoad(t *testing.T) {
 
 func TestSnapshotForAgentFiltersTrees(t *testing.T) {
 	s := New(5, nil)
-	s.UpsertActiveFor("opencode", "oc-root", nil, 1000)
-	s.UpsertActiveFor("opencode", "oc-child", []string{"oc-root"}, 1001)
-	s.UpsertActiveFor("claude", "cl-root", nil, 1002)
-	s.UpsertActiveFor("claude", "cl-child", []string{"cl-root"}, 1003)
+	seedActiveFor(s, "opencode", "oc-root", nil, 1000)
+	seedActiveFor(s, "opencode", "oc-child", []string{"oc-root"}, 1001)
+	seedActiveFor(s, "claude", "cl-root", nil, 1002)
+	seedActiveFor(s, "claude", "cl-child", []string{"cl-root"}, 1003)
 
 	// 平铺快照：每个 agent 的快照里只有自己的节点，父子关系在 childSessionID。
 	ids := func(nodes []*Node) []string {
@@ -1061,165 +710,15 @@ func TestSnapshotForAgentFiltersTrees(t *testing.T) {
 	}
 }
 
-// TestRecomputeFrozenMarksWorkingParent asserts that a parent with a direct
-// Normal child is marked Frozen, and a root with no children is left
-// unfrozen so its idle clock keeps ticking.
-func TestRecomputeFrozenMarksWorkingParent(t *testing.T) {
-	s := New(5, nil)
-	s.UpsertActive("parent", nil, 1000)
-	s.UpsertActive("child", []string{"parent"}, 1100)
-
-	s.RecomputeFrozenAttrs()
-
-	parent, _ := s.Find("parent")
-	child, _ := s.Find("child")
-	if !parent.Frozen {
-		t.Fatalf("parent with working child must be frozen, got Frozen=%v", parent.Frozen)
-	}
-	if child.Frozen {
-		t.Fatalf("child has no children and must not be frozen, got Frozen=%v", child.Frozen)
-	}
-}
-
-// TestRecomputeFrozenUnfreezesWhenChildrenLeave asserts the parent becomes
-// unfrozen once every direct child has been removed from the activity
-// stream, so the poller resumes ticking its idle clock.
-func TestRecomputeFrozenUnfreezesWhenChildrenLeave(t *testing.T) {
-	s := New(5, nil)
-	s.UpsertActive("parent", nil, 1000)
-	s.UpsertActive("child", []string{"parent"}, 1100)
-
-	s.RecomputeFrozenAttrs()
-	parent, _ := s.Find("parent")
-	if !parent.Frozen {
-		t.Fatal("parent should be frozen while child is alive")
-	}
-
-	s.Remove("child")
-	s.RecomputeFrozenAttrs()
-	parent, _ = s.Find("parent")
-	if parent.Frozen {
-		t.Fatalf("parent should unfreeze after child removed, got Frozen=%v", parent.Frozen)
-	}
-}
-
-// TestRecomputeFrozenIgnoresDeadChildren asserts a stopped child does not
-// keep its parent frozen: the parent has to wait on a child that is still
-// active, not one that has already been stopped.
-func TestRecomputeFrozenIgnoresDeadChildren(t *testing.T) {
-	s := New(5, nil)
-	s.UpsertActive("parent", nil, 1000)
-	s.UpsertActive("child", []string{"parent"}, 1000)
-
-	s.Stop("child", 1200)
-
-	s.RecomputeFrozenAttrs()
-	parent, _ := s.Find("parent")
-	if parent.Frozen {
-		t.Fatalf("stopped child must not freeze parent, got Frozen=%v", parent.Frozen)
-	}
-}
-
-// TestRecomputeFrozenIgnoresSickChildren asserts a child marked sick (the
-// abnormal counterpart of stopped) no longer counts as live, so the parent
-// unfreezes and resumes its normal lifecycle instead of waiting forever on a
-// child whose reminder sends can never be delivered.
-func TestRecomputeFrozenIgnoresSickChildren(t *testing.T) {
-	s := New(5, nil)
-	s.UpsertActive("parent", nil, 1000)
-	s.UpsertActive("child", []string{"parent"}, 1100)
-
-	s.RecomputeFrozenAttrs()
-	parent, _ := s.Find("parent")
-	if !parent.Frozen {
-		t.Fatal("precondition: parent must be frozen while child is alive")
-	}
-
-	s.MarkSick("child", 1200)
-	s.RecomputeFrozenAttrs()
-
-	parent, _ = s.Find("parent")
-	if parent.Frozen {
-		t.Fatalf("sick child must not freeze parent, got Frozen=%v", parent.Frozen)
-	}
-	if parent.State == StateSubsessionWorking {
-		t.Fatalf("parent state = %s, want back to %s after child went sick", parent.State, StateWorking)
-	}
-}
-
-// TestUpsertActiveLeavesFrozenParentUntouched asserts a child event stops
-// at the first frozen ancestor instead of walking all the way up to the
-// root, so a parent that is already waiting on its children does not get
-// its idle clock reset by their activity.
-func TestUpsertActiveLeavesFrozenParentUntouched(t *testing.T) {
-	s := New(5, nil)
-	s.UpsertActive("parent", nil, 1000)
-	s.UpsertActive("child", []string{"parent"}, 1100)
-
-	s.RecomputeFrozenAttrs()
-	parent, _ := s.Find("parent")
-	if !parent.Frozen {
-		t.Fatal("precondition: parent must be frozen")
-	}
-	// Rewind the parent so we can detect that the active event would
-	// otherwise have reset its clock.
-	parent.LastValidAt = 500
-	parent.ReminderedCount = 7
-
-	s.UpsertActive("grandchild", []string{"child"}, 2000)
-
-	if parent.LastValidAt != 500 {
-		t.Fatalf("frozen parent LastValidAt = %d, want 500 (untouched)", parent.LastValidAt)
-	}
-	if parent.ReminderedCount != 7 {
-		t.Fatalf("frozen parent reminderedCount = %d, want preserved 7", parent.ReminderedCount)
-	}
-}
-
-// TestRecomputeFrozenAttrsLeavesStateToCanvas asserts the canvas-takeover
-// contract: Frozen is recomputed, but State is never promoted nor demoted —
-// the canvas node flow owns that decision.
-func TestRecomputeFrozenAttrsLeavesStateToCanvas(t *testing.T) {
-	s := New(5, nil)
-	s.UpsertActive("parent", nil, 1000)
-	s.UpsertActive("child", []string{"parent"}, 1001)
-
-	// Promotion must not happen: a working parent with a live child keeps its
-	// canvas-decided state while still being marked Frozen.
-	s.RecomputeFrozenAttrs()
-	parent, _ := s.Find("parent")
-	if parent.State != StateWorking {
-		t.Fatalf("attrs-only promoted parent state to %q, want %q",
-			parent.State, StateWorking)
-	}
-	if !parent.Frozen {
-		t.Fatal("attrs-only must still mark a parent with a live child Frozen")
-	}
-
-	// Demotion must not happen either: a subsession_working parent whose child
-	// stopped keeps the canvas-decided state.
-	s.Stop("child", 1100)
-	parent.State = StateSubsessionWorking
-	s.RecomputeFrozenAttrs()
-	parent, _ = s.Find("parent")
-	if parent.State != StateSubsessionWorking {
-		t.Fatalf("attrs-only demoted parent state to %q, want %q",
-			parent.State, StateSubsessionWorking)
-	}
-	if parent.Frozen {
-		t.Fatal("attrs-only must clear Frozen once no live child remains")
-	}
-}
-
 // TestSetHierarchyAttachesParentAndArbitratesByUpdatedAt covers the upward
 // hierarchy input: it attaches the child, records UpdatedAt, ignores a stale
 // claim and lets a newer one win.
 func TestSetHierarchyAttachesParentAndArbitratesByUpdatedAt(t *testing.T) {
 	s := New(5, nil)
 	s.SetNowFn(func() int64 { return 9000 })
-	s.UpsertActive("child", nil, 1000)
-	s.UpsertActive("p1", nil, 1000)
-	s.UpsertActive("p2", nil, 1000)
+	seedActive(s, "child", nil, 1000)
+	seedActive(s, "p1", nil, 1000)
+	seedActive(s, "p2", nil, 1000)
 
 	s.SetHierarchy("child", "p1", 2000)
 	child, _ := s.Find("child")
@@ -1242,16 +741,35 @@ func TestSetHierarchyAttachesParentAndArbitratesByUpdatedAt(t *testing.T) {
 	if child.UpdatedAt != 3000 {
 		t.Fatalf("UpdatedAt = %d, want 3000", child.UpdatedAt)
 	}
-	// Parent materialized on demand when the parent has not reported yet.
-	s.UpsertActive("orphan", nil, 1000)
+	// An unknown parent is never materialized: the child's upward link is
+	// recorded but the child stays a root, so it counts as a main session
+	// until the parent really reports.
+	seedActive(s, "orphan", nil, 1000)
 	s.SetHierarchy("orphan", "ghost", 100)
-	ghost, ok := s.Find("ghost")
-	if !ok {
-		t.Fatal("ghost parent not materialized")
+	if _, ok := s.Find("ghost"); ok {
+		t.Fatal("unknown parent must not be materialized as a placeholder")
 	}
 	orphan, _ := s.Find("orphan")
+	if orphan.Parent != nil || orphan.ParentSessionID != "ghost" {
+		t.Fatalf("orphan should stay a root with the link recorded: parent=%v parentSessionID=%q",
+			orphan.Parent, orphan.ParentSessionID)
+	}
+	if !s.IsRoot("orphan") {
+		t.Fatal("orphan must count as a root while its parent is unknown")
+	}
+	// Once the parent really reports and the child's parent field is written
+	// again, the child attaches under it.
+	seedActive(s, "ghost", nil, 1000)
+	s.SetHierarchy("orphan", "ghost", 200)
+	ghost, ok := s.Find("ghost")
+	if !ok {
+		t.Fatal("ghost missing after it reported")
+	}
 	if orphan.Parent != ghost {
-		t.Fatalf("orphan not attached to materialized parent")
+		t.Fatalf("orphan not attached after its parent reported: %v", orphan.Parent)
+	}
+	if s.IsRoot("orphan") {
+		t.Fatal("attached orphan still counts as a root")
 	}
 }
 
@@ -1259,8 +777,8 @@ func TestSetHierarchyAttachesParentAndArbitratesByUpdatedAt(t *testing.T) {
 // form a cycle is refused.
 func TestSetHierarchyGuardsCycles(t *testing.T) {
 	s := New(5, nil)
-	s.UpsertActive("a", nil, 1000)
-	s.UpsertActive("b", nil, 1000)
+	seedActive(s, "a", nil, 1000)
+	seedActive(s, "b", nil, 1000)
 	s.SetHierarchy("b", "a", 2000)
 	s.SetHierarchy("a", "b", 3000) // would close a cycle
 	a, _ := s.Find("a")
@@ -1280,8 +798,8 @@ func TestSaveLoadPersistsParentSessionID(t *testing.T) {
 	path := dir + "/sheet.json"
 	s := New(5, nil)
 	s.SetNowFn(func() int64 { return 9000 })
-	s.UpsertActive("parent", nil, 1000)
-	s.UpsertActive("child", nil, 1000)
+	seedActive(s, "parent", nil, 1000)
+	seedActive(s, "child", nil, 1000)
 	s.SetHierarchy("child", "parent", 7777)
 	if err := s.Save(path); err != nil {
 		t.Fatal(err)
@@ -1314,7 +832,7 @@ func TestSaveLoadPersistsParentSessionID(t *testing.T) {
 func TestUpdateEyeIDRecordsLatestReporter(t *testing.T) {
 	// Given — one live session with its first recorded owner eye.
 	s := New(5, nil)
-	s.UpsertActive("S1", nil, 1000)
+	seedActive(s, "S1", nil, 1000)
 	s.UpdateEyeID("S1", "h1_100_500")
 
 	// Then — the value is stored and readable.
@@ -1346,24 +864,47 @@ func TestUpdateEyeIDRecordsLatestReporter(t *testing.T) {
 	}
 }
 
-// RewriteState：启动迁移把退役的 error 状态折成 system_error，幂等。
-func TestRewriteStateFoldsLegacyErrorToken(t *testing.T) {
+// TestLoadIntoRestoresRowsVerbatim pins the load path after the migration
+// shims were deleted: whatever a stored sheet carries is restored exactly as
+// written — no state-name remapping (running / subsession_running / a wiped
+// state are left alone), no class inference. Every `state` value belongs to
+// the canvas, which rewrites the row with its own write values.
+func TestLoadIntoRestoresRowsVerbatim(t *testing.T) {
+	path := t.TempDir() + "/sheet.json"
+	raw := `[
+		{"sessionID":"running","state":"running"},
+		{"sessionID":"sub_running","state":"subsession_running"},
+		{"sessionID":"wiped","state":"","endAt":50},
+		{"sessionID":"untouched","state":"working","stateClass":"terminal"}
+	]`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	s := New(5, nil)
-	s.UpsertActive("a", nil, 1000)
-	s.UpsertActive("b", nil, 1000)
-	a, _ := s.Find("a")
-	a.State = "error"
-	if got := s.RewriteState("error", StateError); got != 1 {
-		t.Fatalf("rewrote %d rows, want 1", got)
+	if err := s.LoadInto(path); err != nil {
+		t.Fatal(err)
 	}
-	if a.State != StateError {
-		t.Fatalf("state = %q, want %q", a.State, StateError)
+	if err := s.Save(path); err != nil {
+		t.Fatal(err)
 	}
-	b, _ := s.Find("b")
-	if b.State == "error" {
-		t.Fatalf("row b mutated unexpectedly")
+	s3 := New(5, nil)
+	if err := s3.LoadInto(path); err != nil {
+		t.Fatal(err)
 	}
-	if got := s.RewriteState("error", StateError); got != 0 {
-		t.Fatalf("second pass rewrote %d rows, want 0", got)
+	s = s3
+	cases := map[string]struct{ state, class string }{
+		"running":     {"running", ""},
+		"sub_running": {"subsession_running", ""},
+		"wiped":       {"", ""},
+		"untouched":   {"working", StateClassTerminal},
+	}
+	for id, want := range cases {
+		n, ok := s.Find(id)
+		if !ok {
+			t.Fatalf("%s missing after load", id)
+		}
+		if n.State != want.state || n.StateClass != want.class {
+			t.Fatalf("%s = state:%q class:%q, want the persisted %q/%q", id, n.State, n.StateClass, want.state, want.class)
+		}
 	}
 }

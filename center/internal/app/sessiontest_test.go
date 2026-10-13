@@ -28,7 +28,9 @@ func TestSessionLogEntries_filters_orders_and_translates(t *testing.T) {
 	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeFrameHeartbeat, Event: "heartbeat"})
 
 	sh := sheet.New(1, nil)
-	sh.UpsertActive("S1", nil, 1000)
+	seedActive(sh, "S1", nil, 1000)
+	// 状态列来自画布写入：fixture 显式盖一份画布元组（Go 不再给新行写默认状态）。
+	stampCanvasState(sh, "S1", "working", sheet.StateClassActive, "#4cc157")
 
 	// When
 	entries := sessionLogEntries(dl, sh, "S1", 5)
@@ -121,11 +123,10 @@ func TestSessionTestLogHandler_get_returns_entries(t *testing.T) {
 	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeUserTextInput, Event: "user_text_input", SessionID: "S1"})
 	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeUserTextInput, Event: "user_text_input", SessionID: "S2"})
 	sh := sheet.New(1, nil)
-	sh.UpsertActive("S1", nil, 1000)
-	// stateColor 是画布写入的独立字段：fixture 显式写入，验证日志投影原样带出。
-	if n, ok := sh.Find("S1"); ok {
-		n.StateColor = "#4cc157"
-	}
+	seedActive(sh, "S1", nil, 1000)
+	// state/stateColor 都是画布写入的独立字段：fixture 显式写入画布元组，
+	// 验证日志投影原样带出。
+	stampCanvasState(sh, "S1", "working", sheet.StateClassActive, "#4cc157")
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/api/session/test/log?sessionID=S1", nil)
 
@@ -168,7 +169,10 @@ func TestSessionTestLogHandler_get_formats_reminding_state(t *testing.T) {
 	dl.AppendDecision("opencode", "S1", "remind_sent", "ok")
 	dl.AppendDecision("opencode", "S1", "remind_sent", "ok")
 	sh := sheet.New(1, nil)
-	sh.UpsertActive("S1", nil, 1000)
+	seedActive(sh, "S1", nil, 1000)
+	if n, ok := sh.Find("S1"); ok {
+		n.StateClass = sheet.StateClassActive // 画布写入的类别（提醒态投影读它）
+	}
 	sh.IncReminderedCount("S1")
 	sh.IncReminderedCount("S1")
 	recorder := httptest.NewRecorder()
@@ -193,6 +197,36 @@ func TestSessionTestLogHandler_get_formats_reminding_state(t *testing.T) {
 		if e["origin"] != "Center" || e["action"] != "Center 向 Session 发送提醒请求" {
 			t.Fatalf("entry = %#v; want translated remind row", e)
 		}
+	}
+}
+
+// TestSessionLogMissingNodeHasNoInventedState pins the missing-node contract:
+// a session no longer on the sheet reports an empty state column (the view
+// renders its neutral placeholder) instead of a fabricated state name such as
+// "deleted" — a name the canvas may have renamed away.
+func TestSessionLogMissingNodeHasNoInventedState(t *testing.T) {
+	dl := newTestDebugLog()
+	dl.Append(debuglog.DebugEvent{Kind: debuglog.KindFrame, Type: debuglog.TypeUserTextInput, Event: "user_text_input", SessionID: "S1"})
+	sh := sheet.New(1, nil) // S1 never lands on the sheet.
+
+	entries := sessionLogEntries(dl, sh, "S1", 5)
+	if len(entries) != 1 {
+		t.Fatalf("entries = %#v; want one S1 row", entries)
+	}
+	if entries[0].State != "" {
+		t.Fatalf("state = %q; want empty (no invented state name)", entries[0].State)
+	}
+}
+
+// TestSessionLogUnmappedWatchdogKindSurfacesRaw pins the rename-resilience of
+// the action column: a decision kind the translate table does not know shows
+// its raw kind instead of being mislabelled as a generic "错误".
+func TestSessionLogUnmappedWatchdogKindSurfacesRaw(t *testing.T) {
+	origin, action, ok := sessionLogAction(debuglog.DebugEvent{
+		Kind: debuglog.KindWatchdog, Type: debuglog.TypeWatchdogError, Event: "node_sheet_create",
+	})
+	if !ok || origin != "Center" || action != "node_sheet_create" {
+		t.Fatalf("got (%q, %q, %v); want (Center, node_sheet_create, true)", origin, action, ok)
 	}
 }
 
@@ -270,7 +304,7 @@ func TestSessionLogStateReflectsEventSnapshot(t *testing.T) {
 	sh := sheet.New(1, nil)
 	// Live sheet: the session is gone (evicted) → live state would be "deleted"
 	// for every row under the old behaviour.
-	sh.UpsertActive("S1", nil, 1000)
+	seedActive(sh, "S1", nil, 1000)
 	sh.Remove("S1")
 
 	entries := sessionLogEntries(dl, sh, "S1", 5)
