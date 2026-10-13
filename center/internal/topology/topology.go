@@ -49,6 +49,16 @@ type Out struct {
 	Help string `json:"help,omitempty"`
 }
 
+// UIPart is one special card section declared by "@ui" parts: the card mounts
+// the matching controller by kind instead of special-casing node names. Params
+// are the function parameters the section takes over — they stay out of the
+// generic input/config rows (the section renders its own controls for them).
+type UIPart struct {
+	Kind   string   `json:"kind"`             // section kind (frontend UIPartKind)
+	Title  string   `json:"title"`            // section title shown on the card
+	Params []string `json:"params,omitempty"` // function parameters the section owns
+}
+
 // Node is one scanned function rendered as a node card.
 type Node struct {
 	ID          string  `json:"id"`
@@ -57,8 +67,13 @@ type Node struct {
 	FilePath    string  `json:"filePath"` // relative to the scan root
 	Description string  `json:"description"`
 	Params      []Param `json:"params"`
-	Outs        []Out   `json:"outs,omitempty"`
-	ReturnType  string  `json:"returnType"`
+	// Widgets 参数控件形态覆盖（@ui widgets：参数名 → 控件形态），前端按它渲染
+	// 控件、缺省回落类型推导；Parts 特殊区块声明（@ui parts），前端按 kind 挂
+	// 对应控制器，不再按节点名特判。
+	Widgets    map[string]string `json:"widgets,omitempty"`
+	Parts      []UIPart          `json:"parts,omitempty"`
+	Outs       []Out             `json:"outs,omitempty"`
+	ReturnType string            `json:"returnType"`
 	// ReportsDebug marks nodes that report into the unified debug console:
 	// the scanner detects the reporting calls (base.reportToDebugConsole,
 	// reportEyeEvent, debuglog Append/AppendDecision) in the node's source
@@ -443,6 +458,8 @@ func parseGoSource(repoFile string, raw []byte) ([]Node, error) {
 			}
 			n.Description = ui.Description
 			n.Params = ui.Params
+			n.Widgets = ui.Widgets
+			n.Parts = ui.Parts
 			n.Outs = ui.Outs
 			n.Hidden = ui.Hidden
 		} else {
@@ -711,10 +728,10 @@ func annotateParam(p Param, a paramAnnot) Param {
 // ---------------------------------------------------------------------------
 
 // uiDoc 是函数文档里 @ui 块声明的 UI 数据。@ui 存在时，节点扫描输出的
-// 界面字段（name/description/params/outs/hidden）完全取自它，不再从
-// @name/@in/@config/@options/@out/@hidden 注解推导；函数签名类型、returnType、
-// reportsDebug、文件路径与角色元数据（@role/@triggerkind/@periodparam）仍
-// 来自代码与角色注解——它们是执行/身份信息，不属于界面数据。
+// 界面字段（name/description/params/widgets/parts/outs/hidden）完全取自它，
+// 不再从 @name/@in/@config/@options/@out/@hidden 注解推导；函数签名类型、
+// returnType、reportsDebug、文件路径与角色元数据（@role/@triggerkind/
+// @periodparam）仍来自代码与角色注解——它们是执行/身份信息，不属于界面数据。
 //
 // 形状与扫描输出的界面字段一致（可直接把扫描 JSON 的对应字段搬进来）：
 //
@@ -723,19 +740,27 @@ func annotateParam(p Param, a paramAnnot) Param {
 //	//   "description": "……",
 //	//   "params": [
 //	//     {"name":"periodSeconds","type":"int","hasDefault":true,"defaultText":"30","role":"config","help":"点火周期（秒）"}
+//	//   ],
+//	//   "widgets": {"periodSeconds": "digits"},
+//	//   "parts": [
+//	//     {"kind":"condition-rules","title":"规则","params":["rules"]}
 //	//   ]
 //	// }
 //
 // 规则：@ui 是严格契约，坏块让扫描整体报错（不静默吞）——JSON 必须是标准
 // JSON 对象（数组/标量顶层、未知键、类型不符都报错）；params 的名字必须
-// 出现在函数签名里（防拼写漂移导致配置值送不到函数）。name 缺省回落到
-// 函数名；description/params/outs/hidden 缺省即空。
+// 出现在函数签名里（防拼写漂移导致配置值送不到函数）；widgets 的键同样必须
+// 是签名参数、值在允许的控件形态集合内；parts 的 kind/title 必填、params
+// 必须是签名参数且一个参数最多被一个区块接管。name 缺省回落到函数名；
+// description/params/widgets/parts/outs/hidden 缺省即空。
 type uiDoc struct {
-	Name        string  `json:"name"`
-	Description string  `json:"description"`
-	Params      []Param `json:"params"`
-	Outs        []Out   `json:"outs"`
-	Hidden      bool    `json:"hidden"`
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	Params      []Param           `json:"params"`
+	Widgets     map[string]string `json:"widgets"`
+	Parts       []UIPart          `json:"parts"`
+	Outs        []Out             `json:"outs"`
+	Hidden      bool              `json:"hidden"`
 }
 
 // uiMarkerRe 匹配 @ui 标记行（行首允许 "- " / "* " 列表前缀），捕获标记后
@@ -815,6 +840,8 @@ func jsonObjectText(s string) (string, error) {
 
 // validateUI 校验 @ui 数据自身的内部一致性：params 名非空、不重复、必须
 // 出现在函数签名里（扫描输出按名绑定画布配置值），role 只认 in/config；
+// widgets 的键必须是签名参数、值在允许的控件形态集合内；parts 的 kind/title
+// 必填、kind 不重复、params 必须是签名参数且一个参数最多被一个区块接管；
 // outs 名非空。错误信息带上出问题的键，便于定位。
 func validateUI(ui uiDoc, sigParams map[string]bool) error {
 	seen := map[string]bool{}
@@ -833,6 +860,48 @@ func validateUI(ui uiDoc, sigParams map[string]bool) error {
 			return fmt.Errorf("params 里 %q 的 role=%q 不合法（in|config）", p.Name, p.Role)
 		}
 	}
+	for name, widget := range ui.Widgets {
+		if !sigParams[name] {
+			return fmt.Errorf("widgets 里的 %q 不在函数签名里", name)
+		}
+		if !uiWidgetKinds[widget] {
+			return fmt.Errorf("widgets 里 %q 的形态 %q 不合法（%s）", name, widget, uiWidgetKindList)
+		}
+	}
+	seenKinds := map[string]bool{}
+	seenPartParam := map[string]string{}
+	for i, part := range ui.Parts {
+		if part.Kind == "" {
+			return fmt.Errorf("parts[%d] 缺少 kind", i)
+		}
+		if !uiPartKinds[part.Kind] {
+			return fmt.Errorf("parts[%d] 的 kind=%q 不合法（%s）", i, part.Kind, uiPartKindList)
+		}
+		if seenKinds[part.Kind] {
+			return fmt.Errorf("parts 里的 %q 重复", part.Kind)
+		}
+		seenKinds[part.Kind] = true
+		if strings.TrimSpace(part.Title) == "" {
+			return fmt.Errorf("parts 里 %q 缺少 title", part.Kind)
+		}
+		seenParam := map[string]bool{}
+		for _, name := range part.Params {
+			if name == "" {
+				return fmt.Errorf("parts 里 %q 的参数名不能为空", part.Kind)
+			}
+			if seenParam[name] {
+				return fmt.Errorf("parts 里 %q 的参数 %q 重复", part.Kind, name)
+			}
+			seenParam[name] = true
+			if !sigParams[name] {
+				return fmt.Errorf("parts 里 %q 的参数 %q 不在函数签名里", part.Kind, name)
+			}
+			if owner, taken := seenPartParam[name]; taken {
+				return fmt.Errorf("parts 里的参数 %q 被 %q 与 %q 两个区块接管", name, owner, part.Kind)
+			}
+			seenPartParam[name] = part.Kind
+		}
+	}
 	for i, o := range ui.Outs {
 		if o.Name == "" {
 			return fmt.Errorf("outs[%d] 缺少 name", i)
@@ -840,6 +909,26 @@ func validateUI(ui uiDoc, sigParams map[string]bool) error {
 	}
 	return nil
 }
+
+// uiWidgetKinds 是 @ui widgets 允许的控件形态集合：与前端 node-ui.ts 的
+// widgetOf 返回值同一份清单（前端按它选控件，缺省回落类型推导）。
+var uiWidgetKinds = map[string]bool{
+	"enum": true, "bool": true, "union": true, "json": true,
+	"digits": true, "number": true, "text": true,
+}
+
+const uiWidgetKindList = "enum|bool|union|json|digits|number|text"
+
+// uiPartKinds 是 @ui parts 允许的区块种类：与前端 UIPartKind 同一份清单
+// （容器区块 foreach-array-port / loop-* 由前端适配层声明，函数节点不出现）。
+var uiPartKinds = map[string]bool{
+	"condition-rules": true,
+	"sheet-filter":    true, "sheet-mode": true, "sheet-read-fields": true,
+	"sheet-write": true, "sheet-create": true,
+	"remind-source": true,
+}
+
+const uiPartKindList = "condition-rules|sheet-filter|sheet-mode|sheet-read-fields|sheet-write|sheet-create|remind-source"
 
 // signatureParams 收集函数签名的参数名集合（@ui params 一致性校验用）。
 func signatureParams(params *ast.FieldList) map[string]bool {

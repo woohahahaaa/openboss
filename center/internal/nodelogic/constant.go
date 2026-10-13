@@ -13,7 +13,7 @@ import (
 //
 //	@ui {
 //	  "name": "Constant",
-//	  "description": "Constant：直接填值，作为数据源连到下游节点的外接输入口（每次执行前先求值， 不挂在主链上）。",
+//	  "description": "Constant：直接填值，作为数据源连到下游节点的外接输入口（每次执行前先求值，不挂在主链上）。",
 //	  "params": [
 //	    {"name":"valueType","type":"string","hasDefault":true,"defaultText":"auto","role":"config","help":"值类型：auto 自动识别 / string 文本 / number 数值 / bool 布尔 / json JSON 对象","enum":["auto","string","number","bool","json"]},
 //	    {"name":"value","type":"string","hasDefault":false,"defaultText":"","role":"config","help":"值文本"}

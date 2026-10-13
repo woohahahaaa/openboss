@@ -105,6 +105,9 @@ func pktHost(data map[string]any) string {
 //	    {"name":"data","type":"map[string]any","hasDefault":false,"defaultText":"","role":"in","help":"上游整包 JSON（取其中的 sessionID 定位会话）"},
 //	    {"name":"remindSource","type":"string","hasDefault":true,"defaultText":"manual","role":"config","help":"提醒正文来源：supervisor = 设置页的监工提示语文案（发送时按会话渲染变量）/ progress = 设置页的进度汇报提示语文案 / manual = 使用下方提醒文案","enum":["supervisor","progress","manual"]},
 //	    {"name":"remindText","type":"string","hasDefault":true,"defaultText":"请汇报当前进度","role":"config","help":"提醒正文（remindSource=manual 时使用）"}
+//	  ],
+//	  "parts": [
+//	    {"kind":"remind-source","title":"提醒来源","params":["remindSource","remindText"]}
 //	  ]
 //	}
 func SendReminder(data map[string]any, remindSource string, remindText string) map[string]any {

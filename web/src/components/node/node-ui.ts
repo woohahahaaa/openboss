@@ -8,9 +8,11 @@
 // 这里不引入 JS 动态 import，也不改执行模型：扫描器照旧从 Go 源码注释产出
 // 函数定义，NodeUI 只做展示层适配。
 //
-// 特殊区块（规则编辑器 / Session Sheet 字段区 / 提醒来源）以 parts 声明，
-// function-node.tsx 据此挂上对应控制器；这些区块接管的参数在这里声明为
-// hiddenConfigs / hiddenInputs（不再出现在通用输入/配置区）。
+// 特殊区块（规则编辑器 / Session Sheet 字段区 / 提醒来源）与参数控件形态
+// （@ui widgets）以扫描数据为准：@ui parts 声明区块（kind/title/接管参数），
+// @ui widgets 声明控件形态；没有这两块的旧画布快照回落本文件的历史按名表
+// 与类型推导。function-node.tsx 据 parts 挂对应控制器；区块接管的参数在这里
+// 从通用输入/配置区剔除（hiddenInputs / hiddenConfigs）。
 //
 // 另外两处结构判定也集中在这里（都只读画布结构，不写数据）：
 //   · isContainerNode / isTriggerContainer：容器与触发器容器识别；
@@ -20,15 +22,44 @@ import type { Node } from '@xyflow/react';
 import type { FunctionNode, ParamInfo } from '@/lib/topologyTypes';
 import { nodeParentId, paramValues, valueText } from '@/components/node/link-check';
 
-/** 节点卡片上的特殊区块：由 function-node.tsx 挂对应控制器渲染。 */
-export type UIPartKind =
-    | 'condition-rules'
-    | 'sheet-filter'
-    | 'sheet-mode'
-    | 'sheet-read-fields'
-    | 'sheet-write'
-    | 'sheet-create'
-    | 'remind-source';
+/** 特殊区块种类：扫描 @ui parts 的允许集合 + 容器区块（容器没有扫描定义，
+ *  由本适配层的 CONTAINER_PARTS 声明）。function-node.tsx 按 kind 挂控制器。 */
+export const UI_PART_KINDS = [
+    'condition-rules',
+    'sheet-filter',
+    'sheet-mode',
+    'sheet-read-fields',
+    'sheet-write',
+    'sheet-create',
+    'remind-source',
+    'foreach-array-port',
+    'loop-array-port',
+    'loop-break-port',
+    'loop-config',
+] as const;
+
+export type UIPartKind = (typeof UI_PART_KINDS)[number];
+
+/** 参数控件形态（@ui widgets 的允许集合，与扫描器 uiWidgetKinds 同一份清单）。 */
+export const UI_WIDGET_KINDS = ['enum', 'bool', 'union', 'json', 'digits', 'number', 'text'] as const;
+
+export type UIWidgetKind = (typeof UI_WIDGET_KINDS)[number];
+
+/** 一个特殊区块的声明（@ui parts 的一条）：kind 决定挂哪个控制器，title 是
+ *  区块名，params 是区块接管的参数（不再出现在通用输入/配置区）。 */
+export interface UIPartDecl {
+    kind: UIPartKind;
+    title: string;
+    params: string[];
+}
+
+function isWidgetKind(v: string | undefined): v is UIWidgetKind {
+    return !!v && (UI_WIDGET_KINDS as readonly string[]).includes(v);
+}
+
+function isPartKind(v: string | undefined): v is UIPartKind {
+    return !!v && (UI_PART_KINDS as readonly string[]).includes(v);
+}
 
 /** 输出行：handle 是画布句柄 id（out / out:xxx），label/type 是显示名。 */
 export interface NodeUIOutput {
@@ -71,8 +102,10 @@ export interface NodeUI {
     outputs: NodeUIOutput[];
     /** 输出区标题：输出 / 分流。 */
     outputSectionLabel: string;
-    /** 特殊区块清单。 */
+    /** 特殊区块清单（partDecls 的 kind 列表；function-node.tsx 按它挂控制器）。 */
     parts: UIPartKind[];
+    /** 特殊区块声明（@ui parts / 容器声明表：kind/title/接管参数）。 */
+    partDecls: UIPartDecl[];
     /** 通用节点（扫描定义 role=generic）：允许用户加一行自定义输入。 */
     generic: boolean;
     /** 用户追加的输入行（data.extraParams，随实例定义快照落盘）。 */
@@ -137,32 +170,39 @@ const ACCENT_NODES: Record<string, 'emerald'> = {
     'Subsession Check': 'emerald',
 };
 
-/** 特殊区块声明（键 = 扫描定义名）。 */
-const NODE_PARTS: Record<string, UIPartKind[]> = {
-    Condition: ['condition-rules'],
-    'Session Sheet': ['sheet-filter', 'sheet-mode', 'sheet-read-fields', 'sheet-write', 'sheet-create'],
-    'Send Reminder': ['remind-source'],
-    SendReminder: ['remind-source'],
+/** 历史画布快照兜底：@ui parts 之前的按名区块表。新扫描数据一律自带 parts
+ *  （扫描器校验），这里只服务没有 parts 的旧快照，保持迁移前的渲染。 */
+const FALLBACK_NODE_PARTS: Record<string, UIPartDecl[]> = {
+    Condition: [{ kind: 'condition-rules', title: '规则', params: ['rules'] }],
+    'Session Sheet': [
+        { kind: 'sheet-filter', title: '筛选字段', params: ['matchFields'] },
+        { kind: 'sheet-mode', title: '操作模式', params: ['op'] },
+        { kind: 'sheet-read-fields', title: '读取字段', params: [] },
+        { kind: 'sheet-write', title: '写入值', params: ['writeValues', 'writeFields', 'newValues'] },
+        { kind: 'sheet-create', title: '无记录则新建', params: ['createIfMissing', 'createValues'] },
+    ],
+    'Send Reminder': [{ kind: 'remind-source', title: '提醒来源', params: ['remindSource', 'remindText'] }],
+    SendReminder: [{ kind: 'remind-source', title: '提醒来源', params: ['remindSource', 'remindText'] }],
 };
 
-/** parts 接管的配置参数（不在卡片通用配置区渲染，由区块控制器渲染）。 */
-const PART_CONFIG_HIDE: Record<string, string[]> = {
-    Condition: ['rules'],
-    'Send Reminder': ['remindSource', 'remindText'],
-    SendReminder: ['remindSource', 'remindText'],
+/** 容器类节点的区块声明：容器没有扫描函数定义，契约在适配层声明——foreach
+ *  的数组口 / 循环容器的数据口、跳出条件与循环配置（区块顺序 = 卡片渲染顺序）。 */
+const CONTAINER_PARTS: { foreach: UIPartDecl[]; loop: UIPartDecl[] } = {
+    foreach: [{ kind: 'foreach-array-port', title: '数组口', params: [] }],
+    loop: [
+        { kind: 'loop-array-port', title: '数据口', params: [] },
+        { kind: 'loop-break-port', title: '跳出', params: [] },
+        { kind: 'loop-config', title: '循环配置', params: ['maxLoops', 'breakCondition'] },
+    ],
 };
 
-/** parts 接管的输入口（Sheet 的写入值/新建补充在写入区单独渲染）。 */
-const PART_INPUT_HIDE: Record<string, string[]> = {
-    'Session Sheet': ['createValues', 'writeValues'],
-};
-
-/** 卡片上不展示的历史配置参数（引擎仍读已存的配置值）。 */
+/** 卡片上不展示的历史配置参数（引擎仍读已存的配置值；旧画布兜底）。 */
 const CARD_HIDDEN_CONFIGS: Record<string, string[]> = {
     Foreach: ['arrayField'],
 };
 
-/** 只许纯数字输入的参数：周期秒带空格/字母会让「入口仲裁」与「实际触发」各说各话。 */
+/** 只许纯数字输入的历史参数兜底（新扫描数据由 @ui widgets 声明；周期秒带
+ *  空格/字母会让「入口仲裁」与「实际触发」各说各话）。 */
 const DIGITS_ONLY_PARAMS = new Set(['periodSeconds']);
 
 /** 循环容器自身参数的声明替身：容器没有扫描函数定义，但这两个参数有固定的
@@ -182,8 +222,10 @@ export function isConfigParamOf(p: ParamInfo): boolean {
     return p.role === 'config' || (p.role !== 'in' && p.hasDefault);
 }
 
-/** widgetOf 参数在卡片上应使用的控件形态（从参数声明推导，不按节点名分支）。 */
-export function widgetOf(param: ParamInfo): 'enum' | 'bool' | 'union' | 'json' | 'digits' | 'number' | 'text' {
+/** widgetOf 参数在卡片上应使用的控件形态：@ui widgets 的声明优先（扫描数据
+ *  驱动，缺省回落类型推导与历史按名兜底）——不按节点名分支。 */
+export function widgetOf(param: ParamInfo): UIWidgetKind {
+    if (isWidgetKind(param.widget)) return param.widget;
     if (param.enum && param.enum.length > 0) return 'enum';
     const t = param.type.toLowerCase();
     if (t.includes('bool')) return 'bool';
@@ -197,6 +239,32 @@ export function widgetOf(param: ParamInfo): 'enum' | 'bool' | 'union' | 'json' |
         return DIGITS_ONLY_PARAMS.has(param.name) ? 'digits' : 'number';
     }
     return 'text';
+}
+
+/** applyWidgets 把扫描定义的 widgets 覆盖贴到参数上：控件形态随参数走
+ *  （ConfigControl 只拿得到 ParamInfo），无声明/非法值原样返回。 */
+function applyWidgets(params: ParamInfo[], widgets: FunctionNode['widgets']): ParamInfo[] {
+    if (!widgets) return params;
+    return params.map((p) => {
+        const w = widgets[p.name];
+        return isWidgetKind(w) ? { ...p, widget: w } : p;
+    });
+}
+
+/** partDeclsOf 区块声明：扫描数据（@ui parts）优先；没有 parts 的旧快照回落
+ *  按名表（历史画布与迁移前渲染一致）。 */
+function partDeclsOf(name: string | undefined, declared: FunctionNode['parts']): UIPartDecl[] {
+    const fromData: UIPartDecl[] = [];
+    for (const p of declared ?? []) {
+        if (!p || !isPartKind(p.kind)) continue;
+        fromData.push({
+            kind: p.kind,
+            title: p.title ?? '',
+            params: (p.params ?? []).filter((x) => typeof x === 'string'),
+        });
+    }
+    if (fromData.length > 0) return fromData;
+    return (name && FALLBACK_NODE_PARTS[name]) || [];
 }
 
 /** typeLabelOf 输入/输出类型 → 中文显示（map[string]any=JSON / string=文本 / …）。 */
@@ -280,17 +348,21 @@ function extraParamsOf(n: NodeLike): ParamInfo[] {
 /** scanUIOf 从扫描定义推导渲染契约（无实例数据；添加菜单/新建节点用）。 */
 export function scanUIOf(def: FunctionNode | undefined): NodeUI {
     const name = def?.name;
-    const params = def?.params ?? [];
-    const parts = name ? (NODE_PARTS[name] ?? []) : [];
+    // 参数控件形态：@ui widgets 覆盖优先（贴到参数上，见 widgetOf）。
+    const params = applyWidgets(def?.params ?? [], def?.widgets);
+    // 特殊区块：@ui parts 声明优先，旧快照回落按名表；区块接管的参数从通用
+    // 输入/配置区剔除（由区块控制器渲染）。
+    const partDecls = partDeclsOf(name, def?.parts);
+    const parts = partDecls.map((p) => p.kind);
+    const partParams = new Set(partDecls.flatMap((p) => p.params));
+    const inputs = params.filter(isInputParamOf);
     const configs = params.filter(isConfigParamOf);
     const hiddenConfigs = [
-        ...(name ? (PART_CONFIG_HIDE[name] ?? []) : []),
+        ...configs.filter((p) => partParams.has(p.name)).map((p) => p.name),
         ...(name ? (CARD_HIDDEN_CONFIGS[name] ?? []) : []),
     ].filter((x, i, arr) => arr.indexOf(x) === i);
-    // Session Sheet：配置全部由 parts 区块接管（卡片不出通用配置区）。
-    const inlineConfigs = parts.some((p) => p.startsWith('sheet-'))
-        ? []
-        : configs.filter((p) => !hiddenConfigs.includes(p.name));
+    const inlineConfigs = configs.filter((p) => !hiddenConfigs.includes(p.name));
+    const hiddenInputs = inputs.filter((p) => partParams.has(p.name)).map((p) => p.name);
     const outputs: NodeUIOutput[] = [];
     const outType = typeLabelOf(def?.returnType);
     if (def?.outs && def.outs.length > 0) {
@@ -316,13 +388,14 @@ export function scanUIOf(def: FunctionNode | undefined): NodeUI {
         periodParam: def?.periodParam,
         accent: name ? ACCENT_NODES[name] : undefined,
         openable: false,
-        inputs: params.filter(isInputParamOf),
+        inputs,
         configs,
         inlineConfigs,
-        hiddenInputs: name ? (PART_INPUT_HIDE[name] ?? []) : [],
+        hiddenInputs,
         outputs,
         outputSectionLabel: name && FLOW_OUTPUT_NODES.has(name) ? '输出' : def?.outs && def.outs.length > 0 ? '分流' : '输出',
         parts,
+        partDecls,
         generic: def?.role === 'generic',
         extraParams: [],
     };
@@ -337,10 +410,15 @@ function containerUIOf(n: NodeLike): NodeUI {
     const node = d.node as FunctionNode | undefined;
     const triggerKind = triggerKindOf(n) as 'timer' | 'event' | '';
     const name = node?.name ?? (kind === 'trigger' ? (triggerKind === 'timer' ? 'Trigger: Timer' : 'Trigger: Eye Event') : undefined);
+    // 容器区块声明（数据表）：foreach 数组口 / 循环容器数据口、跳出与循环配置。
+    const partDecls = kind === 'foreach' ? (loop ? CONTAINER_PARTS.loop : CONTAINER_PARTS.foreach) : [];
+    const partParams = new Set(partDecls.flatMap((p) => p.params));
+    // 触发器容器的周期参数声明来自扫描定义（@ui widgets 一并生效）；循环容器
+    // 的 maxLoops/breakCondition 来自容器参数声明表。
     const configs = kind === 'trigger'
-        ? (node?.params ?? []).filter(isConfigParamOf)
+        ? applyWidgets((node?.params ?? []).filter(isConfigParamOf), node?.widgets)
         : loop
-          ? [CONTAINER_PARAM_DECLS.maxLoops, CONTAINER_PARAM_DECLS.breakCondition]
+          ? [CONTAINER_PARAM_DECLS.maxLoops, CONTAINER_PARAM_DECLS.breakCondition].filter((p) => partParams.has(p.name))
           : [];
     const defaultTitle =
         kind === 'group'
@@ -369,7 +447,8 @@ function containerUIOf(n: NodeLike): NodeUI {
         hiddenInputs: [],
         outputs,
         outputSectionLabel: '输出',
-        parts: [],
+        parts: partDecls.map((p) => p.kind),
+        partDecls,
         generic: false,
         extraParams: [],
     };

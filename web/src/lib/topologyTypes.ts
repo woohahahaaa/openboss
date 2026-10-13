@@ -12,6 +12,8 @@ export interface ParamInfo {
     role?: 'in' | 'config';
     help?: string;
     enum?: string[];
+    /** 控件形态覆盖（@ui widgets 声明，由 node-ui.ts 贴到参数上；缺省按类型推导）。 */
+    widget?: string;
 }
 
 export interface FunctionNode {
@@ -21,6 +23,10 @@ export interface FunctionNode {
     filePath: string;
     description: string;
     params: ParamInfo[];
+    /** 参数控件形态覆盖（@ui widgets：参数名 → 控件形态）。 */
+    widgets?: Record<string, string>;
+    /** 特殊区块声明（@ui parts：kind/title/接管参数；卡片按 kind 挂控制器）。 */
+    parts?: Array<{ kind: string; title: string; params?: string[] }>;
     outs?: Array<{ name: string; help?: string }>;
     returnType: string;
     /** 后端扫描器检测到节点源文件里有 debug console 上报调用（AST 级，

@@ -24,7 +24,7 @@ import (
 //
 //	@ui {
 //	  "name": "Query Eye",
-//	  "description": "QueryEye：向 EYE 查询待查会话的存在状态，作为入口2 轮询结果状态机的数据源。 输入是一个「会话对象数组」（读取「命中所有」直接输出数组，整包就是数组； 也可从整包 map 的 arrayField 字段取）。数组里每个对象用身份三键描述一条 会话，有哪些就查哪些；显式空数组 = 零查询（筛选没命中就是查零个）；只有 数组字段缺失时才兜底枚举活动表全部会话（画布单独拖本节点时的便利默认）。 查询逐条并发发出（单条超时由 runtime 钩子控制），结果按原顺序汇总。 result ∈ ok | archived | not_found | error title/model/project 是查询顺带拿到的会话事实（供画布写回活动表）； 字段缺失 = 空值，画布上的写节点按「空值不写」跳过。",
+//	  "description": "QueryEye：向 EYE 查询待查会话的存在状态，作为入口2 轮询结果状态机的数据源。输入是一个「会话对象数组」（读取「命中所有」直接输出数组，整包就是数组；也可从整包 map 的 arrayField 字段取）。数组里每个对象用身份三键描述一条会话，有哪些就查哪些；显式空数组 = 零查询（筛选没命中就是查零个）；只有数组字段缺失时才兜底枚举活动表全部会话（画布单独拖本节点时的便利默认）。查询逐条并发发出（单条超时由 runtime 钩子控制），结果按原顺序汇总。",
 //	  "params": [
 //	    {"name":"data","type":"any","hasDefault":false,"defaultText":"","role":"in","help":"上游整包 JSON 或数组（数组直传；map 时读 arrayField 字段）"},
 //	    {"name":"arrayField","type":"string","hasDefault":true,"defaultText":"sessions","role":"config","help":"包内「待查会话对象数组」字段名（支持点路径）；单个对象/单个 ID 字符串 = 只查那一条，显式空数组 = 零查询，字段缺失 = 查活动表里所有会话"},

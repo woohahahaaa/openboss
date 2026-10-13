@@ -20,7 +20,7 @@ package nodelogic
 //
 //	@ui {
 //	  "name": "Trigger: Eye Event",
-//	  "description": "TriggerEyeEvent 是「Trigger: Eye Event」触发器容器类型：EYE 事件到达时 点火运行容器内部的工作流（根成员）。事件数据包作为该次运行的上下文包， 交给容器内的 Eye Event Info 节点输出。"
+//	  "description": "TriggerEyeEvent 是「Trigger: Eye Event」触发器容器类型：EYE 事件到达时点火运行容器内部的工作流（根成员）。事件数据包作为该次运行的上下文包，交给容器内的 Eye Event Info 节点输出。"
 //	}
 func TriggerEyeEvent() {}
 
@@ -33,10 +33,13 @@ func TriggerEyeEvent() {}
 //
 //	@ui {
 //	  "name": "Trigger: Timer",
-//	  "description": "TriggerTimer 是「Trigger: Timer」触发器容器类型：按容器自己的周期点火， 运行容器内部的工作流（根成员）。周期是容器卡片上的配置（periodSeconds）， 不是节点参数；点火不给下游任何业务字段（投递即执行信号）。",
+//	  "description": "TriggerTimer 是「Trigger: Timer」触发器容器类型：按容器自己的周期点火，运行容器内部的工作流（根成员）。周期是容器卡片上的配置（periodSeconds），不是节点参数；点火不给下游任何业务字段（投递即执行信号）。",
 //	  "params": [
 //	    {"name":"periodSeconds","type":"int","hasDefault":true,"defaultText":"30","role":"config","help":"点火周期（秒）"}
-//	  ]
+//	  ],
+//	  "widgets": {
+//	    "periodSeconds": "digits"
+//	  }
 //	}
 func TriggerTimer(periodSeconds int) {}
 
@@ -47,7 +50,7 @@ func TriggerTimer(periodSeconds int) {}
 //
 //	@ui {
 //	  "name": "Eye Event Info",
-//	  "description": "EyeEventInfo：输出本次事件触发运行的上下文包（事件数据包：eventType / sessionID / agent / host / detail 等）。只有 Eye Event 触发器容器内部的 这个节点能读到事件包——引擎在容器点火时把事件包作为运行上下文交给它， 不塞给其它成员（它们拿到的是空包，按各自语义处理）。"
+//	  "description": "EyeEventInfo：输出本次事件触发运行的上下文包（事件数据包：eventType / sessionID / agent / host / detail 等）。只有 Eye Event 触发器容器内部的这个节点能读到事件包——引擎在容器点火时把事件包作为运行上下文交给它，不塞给其它成员（它们拿到的是空包，按各自语义处理）。"
 //	}
 func EyeEventInfo() map[string]any {
 	return nil

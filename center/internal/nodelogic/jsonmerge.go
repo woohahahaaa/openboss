@@ -9,7 +9,7 @@ import "strings"
 //
 //	@ui {
 //	  "name": "Json Merge",
-//	  "description": "JsonMerge：把外接值并进数据包的一个字段——典型用法：常量卡给的状态串 并成 State，供下游 Session Sheet 的筛选字段行（值取自数据包）使用。",
+//	  "description": "JsonMerge：把外接值并进数据包的一个字段——典型用法：常量卡给的状态串并成 State，供下游 Session Sheet 的筛选字段行（值取自数据包）使用。",
 //	  "params": [
 //	    {"name":"data","type":"map[string]any","hasDefault":false,"defaultText":"","role":"in","help":"上游整包 JSON（触发执行）"},
 //	    {"name":"field","type":"string","hasDefault":true,"defaultText":"State","role":"config","help":"并入的字段名（留空 = value）"},

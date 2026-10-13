@@ -28,7 +28,7 @@ import (
 //
 //	@ui {
 //	  "name": "Child Check",
-//	  "description": "ChildCheck：统计这条会话的直接 child 里，有多少个「状态命中给定清单」。 节点只负责数数、不做是非判断——下游接一个条件判断（如 数量 > 0）去分流， 判断口径随时可调。 直接 child 的发现口径：按包内 sessionID 在活动表里找 parentSessionID 命中的 行（agent/host 已给定时按身份三键过滤，缺省从该会话自己的记录补全）；表里 找不到孩子（或没有表）时退回包内 childSessionIDs（Session Sheet 读取输出 的字段，也是旧 ChildCheck 画布的给法）。旧的 SubsessionCheck / Subsession Check 节点与这里同义——两个节点类型已合并成这一个。 状态清单与比对字段都是节点配置（也可「暴露到父级」到所在编组面板上，整组 共用一份口径）：清单留空 = 零命中——节点不再自带硬编码回落清单，判断口径 完全由画布决定；比对字段默认走状态字段 State。 count = 状态命中清单的 child 个数；childCount = 直接 child 总数；matched = 命中的 child ID 列表； hasActive = count > 0；sessionID / agent / host = 身份三键原样带出（供下游写表定位）",
+//	  "description": "ChildCheck：统计这条会话的直接 child 里，有多少个「状态命中给定清单」。节点只负责数数、不做是非判断——下游接一个条件判断（如 数量 > 0）去分流，判断口径随时可调。直接 child 的发现口径：按包内 sessionID 在活动表里找 parentSessionID 命中的行（agent/host 已给定时按身份三键过滤，缺省从该会话自己的记录补全）；表里找不到孩子（或没有表）时退回包内 childSessionIDs（Session Sheet 读取输出的字段，也是旧 ChildCheck 画布的给法）。旧的 SubsessionCheck / Subsession Check 节点与这里同义——两个节点类型已合并成这一个。状态清单与比对字段都是节点配置（也可「暴露到父级」到所在编组面板上，整组共用一份口径）：清单留空 = 零命中——节点不再自带硬编码回落清单，判断口径完全由画布决定；比对字段默认走状态字段 State。",
 //	  "params": [
 //	    {"name":"data","type":"map[string]any","hasDefault":false,"defaultText":"","role":"in","help":"上游整包 JSON（含 sessionID；身份三键 agent/host 可省）"},
 //	    {"name":"states","type":"string","hasDefault":true,"defaultText":"active;waiting","role":"config","help":"要比对的状态清单（分号分隔多候选，任一命中即算）；留空 = 零命中"},

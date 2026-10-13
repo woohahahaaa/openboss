@@ -58,6 +58,17 @@ describe('widgetOf', () => {
         expect(widgetOf(param('title', 'string'))).toBe('text');
         expect(widgetOf(param('anything', 'any'))).toBe('text');
     });
+
+    it('@ui widgets 声明优先于类型推导', () => {
+        expect(widgetOf(param('seconds', 'int', { widget: 'digits' }))).toBe('digits');
+        expect(widgetOf(param('ratio', 'float64', { widget: 'text' }))).toBe('text');
+        expect(widgetOf(param('mode', 'string', { widget: 'enum', enum: ['a', 'b'] }))).toBe('enum');
+    });
+
+    it('widget 声明非法/缺失时回落推导与历史兜底', () => {
+        expect(widgetOf(param('seconds', 'int', { widget: 'multiselect' }))).toBe('number');
+        expect(widgetOf(param('periodSeconds', 'int'))).toBe('digits');
+    });
 });
 
 describe('triggerKindOf', () => {
@@ -176,10 +187,59 @@ describe('nodeUIOf', () => {
         expect(ui.outputSectionLabel).toBe('分流');
     });
 
+    it('@ui parts 优先：区块/标题/接管参数按扫描数据，接管项退出通用配置区', () => {
+        const def = fnDef({
+            name: 'Condition',
+            params: [
+                param('data', 'map[string]any', { role: 'in' }),
+                param('rules', 'string', { role: 'config' }),
+            ],
+            parts: [{ kind: 'condition-rules', title: '规则', params: ['rules'] }],
+        });
+        const ui = nodeUIOf(node('function', 'cond-2', { node: def }));
+
+        expect(ui.parts).toEqual(['condition-rules']);
+        expect(ui.partDecls).toEqual([{ kind: 'condition-rules', title: '规则', params: ['rules'] }]);
+        expect(ui.inlineConfigs).toEqual([]);
+        expect(ui.hiddenInputs).toEqual([]);
+    });
+
+    it('@ui widgets 贴到参数上：控件形态由扫描数据决定', () => {
+        const def = fnDef({
+            name: 'Trigger: Timer',
+            params: [param('periodSeconds', 'int', { hasDefault: true, defaultText: '30', role: 'config' })],
+            widgets: { periodSeconds: 'digits' },
+        });
+        const ui = nodeUIOf(node('function', 'timer-1', { node: def }));
+
+        expect(widgetOf(ui.configs[0])).toBe('digits');
+    });
+
+    it('无 @ui parts/widgets 的旧快照回落按名表与类型推导', () => {
+        const cond = fnDef({
+            name: 'Condition',
+            params: [param('rules', 'string', { role: 'config' })],
+        });
+        const condUI = nodeUIOf(node('function', 'cond-3', { node: cond }));
+        expect(condUI.parts).toEqual(['condition-rules']);
+        expect(condUI.inlineConfigs).toEqual([]);
+
+        // 周期秒的历史按名兜底（旧快照没有 widgets 声明）。
+        const timer = fnDef({
+            name: 'Trigger: Timer',
+            params: [param('periodSeconds', 'int', { hasDefault: true, defaultText: '30', role: 'config' })],
+        });
+        expect(widgetOf(nodeUIOf(node('function', 'timer-2', { node: timer })).configs[0])).toBe('digits');
+    });
+
     it('Session Sheet：字段区接管全部配置与写入/新建输入口', () => {
         const def = fnDef({
             name: 'Session Sheet',
-            params: [param('op', 'string', { hasDefault: true, defaultText: 'read', role: 'config' })],
+            params: [
+                param('op', 'string', { hasDefault: true, defaultText: 'read', role: 'config' }),
+                param('createValues', 'string', { role: 'in' }),
+                param('writeValues', 'string', { role: 'in' }),
+            ],
         });
         const ui = nodeUIOf(node('function', 'sheet-1', { node: def }));
 
@@ -214,11 +274,13 @@ describe('nodeUIOf', () => {
         expect(loopUI.kind).toBe('foreach');
         expect(loopUI.defaultTitle).toBe('Loop');
         expect(loopUI.configs.map((p) => p.name)).toEqual(['maxLoops', 'breakCondition']);
+        expect(loopUI.parts).toEqual(['loop-array-port', 'loop-break-port', 'loop-config']);
 
         const foreachUI = nodeUIOf(node('foreach', 'foreach-1'));
         expect(foreachUI.kind).toBe('foreach');
         expect(foreachUI.defaultTitle).toBe('Foreach');
         expect(foreachUI.configs).toEqual([]);
+        expect(foreachUI.parts).toEqual(['foreach-array-port']);
     });
 
     it('分组容器支持标题与锁定，端口节点单独成类', () => {

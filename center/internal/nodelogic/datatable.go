@@ -23,7 +23,7 @@ import (
 //
 //	@ui {
 //	  "name": "Session Sheet",
-//	  "description": "SessionSheet：读取 / 写入 / 删除 记录，操作由 op 配置显式选择；旧画布 未配置「操作」（空串）时沿用「写入字段是否留空」判断读写。 写入值统一从「写入值」输入口来（连常量、值类型 json）：命中与新建用同一份； 新建时再合并「新建补充」口（仅新建写入）与定位字段的身份值。 读取有 outputMode 两选：first = 按 readFields 逐列输出单条字段值（旧行为）； all = 按 filterField+filterValues 筛出全部命中记录，输出固定为数组（每元素 = 记录字段快照 JSON，形状不可自定义）。 读取（outputMode=all）= items（每元素 = 命中记录的字段快照 JSON）/ count（形状固定，不可自定义）",
+//	  "description": "SessionSheet：读取 / 写入 / 删除 记录，操作由 op 配置显式选择；旧画布未配置「操作」（空串）时沿用「写入字段是否留空」判断读写。写入值统一从「写入值」输入口来（连常量、值类型 json）：命中与新建用同一份；新建时再合并「新建补充」口（仅新建写入）与定位字段的身份值。读取有 outputMode 两选：first = 按 readFields 逐列输出单条字段值（旧行为）；all = 按 filterField+filterValues 筛出全部命中记录，输出固定为数组（每元素 = 记录字段快照 JSON，形状不可自定义）。",
 //	  "params": [
 //	    {"name":"data","type":"map[string]any","hasDefault":false,"defaultText":"","role":"in","help":"上游整包 JSON（含 matchFields 对应的键）"},
 //	    {"name":"matchFields","type":"string","hasDefault":true,"defaultText":"sessionID;agent;host","role":"config","help":"定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法；其他字段按「记录 sessionID == 包内该字段值」定位，支持点路径，如 item.sessionID），空 = 通配"},
@@ -33,6 +33,13 @@ import (
 //	    {"name":"createIfMissing","type":"bool","hasDefault":true,"defaultText":"false","role":"config","help":"定位不到记录时按 sessionID/agentType/hostID 新建一条；写入值照常生效，留空 = 只建不改"},
 //	    {"name":"createValues","type":"string","hasDefault":false,"defaultText":"","role":"in","help":"仅新建时额外写入的字段（JSON 对象：字段名 → 值；now/+1/-1 照旧）；与写入值重复时写入值优先"},
 //	    {"name":"writeValues","type":"string","hasDefault":false,"defaultText":"","role":"in","help":"写入值（JSON 对象：字段名 → 值；null = 清空该字段；now = 当前时间；+1 = 自增；-1 = 自减；{字段} = 取上游数据包的值，支持点路径）。命中与新建共用"}
+//	  ],
+//	  "parts": [
+//	    {"kind":"sheet-filter","title":"筛选字段","params":["matchFields"]},
+//	    {"kind":"sheet-mode","title":"操作模式","params":["op"]},
+//	    {"kind":"sheet-read-fields","title":"读取字段"},
+//	    {"kind":"sheet-write","title":"写入值","params":["writeValues","writeFields","newValues"]},
+//	    {"kind":"sheet-create","title":"无记录则新建","params":["createIfMissing","createValues"]}
 //	  ]
 //	}
 func SessionSheet(data map[string]any, matchFields string, op string, writeFields string, newValues string, createIfMissing bool, createValues string, writeValues string) map[string]any {
