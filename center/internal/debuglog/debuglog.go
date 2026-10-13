@@ -207,10 +207,11 @@ const (
 	// A map-reading node received an array packet (mis-wired canvas): it would
 	// silently no-op, so the engine surfaces the mismatch instead.
 	TypeNodeTypeMismatch = "node.type_mismatch"
-	// A promoted parameter's {"$expose":…} link no longer resolves (the owner
-	// container dropped or renumbered the entry): the node falls back to the
-	// declared default and keeps running — a canvas-wiring warning, not an
-	// error.
+	// Legacy kind: a promoted parameter's {"$expose":…} link whose owner
+	// container dropped or renumbered the entry. The promote mechanism is
+	// removed (this build has no emitter; dangling links surface as canvas
+	// link warnings instead), but the type stays known so pre-removal log
+	// history remains readable.
 	TypeNodeExposeDangling = "node.expose_dangling"
 )
 

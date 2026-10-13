@@ -423,9 +423,9 @@ func TestMissingCanvasFeatures(t *testing.T) {
 	if missing := missingCanvasFeatures(`{"features":` + requiredFeaturesJSON(t) + `}`); missing != nil {
 		t.Fatalf("全量标记不应有缺失: %v", missing)
 	}
-	missing := missingCanvasFeatures(`{"features":["frozen"]}`)
+	missing := missingCanvasFeatures(`{"features":["freeze-countdown"]}`)
 	if len(missing) != len(requiredCanvasFeatures)-1 {
-		t.Fatalf("只声明 frozen 时应缺其余全部: %v", missing)
+		t.Fatalf("只声明 freeze-countdown 时应缺其余全部: %v", missing)
 	}
 	if missing := missingCanvasFeatures("{not json"); len(missing) != len(requiredCanvasFeatures) {
 		t.Fatalf("坏 JSON 视为全缺: %v", missing)

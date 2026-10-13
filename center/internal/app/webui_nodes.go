@@ -217,9 +217,9 @@ func (g *nodeEngineGateway) engine() (*base.Engine, error) {
 				for _, label := range eng.Deprecated() {
 					g.reportError("节点 %s 已废弃（对应函数已删除），执行时跳过", label)
 				}
-				// 链接完整性告警（暴露参数悬空 / 类型不匹配）：画布照跑
-				// （悬空回落参数声明默认值），与废弃节点走同一上报通道，
-				// 每次画布重建（generation 变化）报一轮。
+				// 链接完整性告警（存量旧画布的悬空 / 类型不匹配链接）：画布
+				// 照跑（链接不再解析，取值一律按字面量），与废弃节点走同一
+				// 上报通道，每次画布重建（generation 变化）报一轮。
 				for _, issue := range eng.LinkIssues() {
 					g.reportError("画布链接告警（%s）：%s", issue.Kind, issue.Text)
 				}

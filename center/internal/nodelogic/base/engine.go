@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -16,7 +15,7 @@ import (
 // ---------------------------------------------------------------------------
 
 // flowParam 是节点函数声明的参数（画布落盘时随节点实例一起存进
-// data.node.params[]）：引擎只用它做「悬空链接回落默认值」与链接类型校验。
+// data.node.params[]）：引擎只用它做链接类型校验（历史提升链接的兜底检查）。
 type flowParam struct {
 	Name        string   `json:"name"`
 	Type        string   `json:"type"`
@@ -54,8 +53,8 @@ type flowNodeData struct {
 	// 逐元素执行）与「常规输入口」（改写成直达成员，当变量/常量用）。
 	BuiltinArray bool   `json:"builtinArray"`
 	PortOf       string `json:"portOf"`
-	// Values：画布配置值。值有两种形态——字面量字符串，或指向某个祖先容器
-	// 暴露参数的链接对象（{"$expose":"e1"}，见 expose.go）。
+	// Values：画布配置值——执行期一律按字面量取值；历史遗留的链接对象
+	// （{"$expose":"e1"}）只在校验里被识别，不再解析（见 expose.go）。
 	Values map[string]paramValue `json:"values"`
 	// Exposed：容器面板上暴露出来的参数（只有带子节点的容器会用）。
 	Exposed []exposedParam `json:"exposed"`
@@ -187,12 +186,9 @@ type Engine struct {
 	nodes  map[string]flowNode
 	outs   map[string][]flowEdge // source -> edges
 	runner NodeRunner
-	// all：全量节点表（含编组、端口节点、已废弃节点）——暴露参数解析与链接
-	// 完整性校验要沿 data.parent 找到承载暴露 id 的容器。
+	// all：全量节点表（含编组、端口节点、已废弃节点）——链接完整性校验要
+	// 沿 data.parent 找到承载暴露 id 的容器。
 	all map[string]flowNode
-	// danglingReported：悬空暴露链接的上报去重（扫表链每秒执行，同一条
-	// 问题只报一次）。
-	danglingReported *sync.Map
 	// linkIssues：构建时发现的链接完整性告警（悬空 / 类型不匹配）。硬错误
 	// （循环提升）直接让构建失败，不会留在这里。
 	linkIssues []LinkIssue
@@ -215,8 +211,9 @@ type Engine struct {
 // Deprecated 列出构建时被跳过的已废弃节点（人类可读标签）。
 func (e *Engine) Deprecated() []string { return e.skipped }
 
-// LinkIssues 列出构建时发现的链接完整性告警（暴露参数悬空 / 类型不匹配）。
-// 悬空链接执行期回落到参数声明默认值，这里只是把问题暴露给宿主上报。
+// LinkIssues 列出构建时发现的链接完整性告警（存量旧画布的悬空 / 类型不匹配
+// 链接）。执行期不再解析这些链接（取值一律按字面量），这里只是把问题暴露给
+// 宿主上报。
 func (e *Engine) LinkIssues() []LinkIssue { return e.linkIssues }
 
 // ErrCycle：画布存在非法自循环链路（环上的边前端已标红），引擎拒绝构建。
@@ -245,18 +242,18 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 		all[n.ID] = n
 	}
 	e := &Engine{
-		nodes:            map[string]flowNode{},
-		outs:             map[string][]flowEdge{},
-		all:              all,
-		danglingReported: &sync.Map{},
-		collectEdges:     map[string][]flowEdge{},
-		collectAt:        map[string]string{},
-		loopBreakEdges:   map[string][]flowEdge{},
-		groupChildren:    map[string][]string{},
-		runner:           runner,
+		nodes:          map[string]flowNode{},
+		outs:           map[string][]flowEdge{},
+		all:            all,
+		collectEdges:   map[string][]flowEdge{},
+		collectAt:      map[string]string{},
+		loopBreakEdges: map[string][]flowEdge{},
+		groupChildren:  map[string][]string{},
+		runner:         runner,
 	}
-	// 链接完整性校验（暴露参数）：硬错误（循环提升）拒绝构建——与自循环
-	// 链路同一个口径；悬空/类型不匹配只记告警，执行期按声明默认值回落。
+	// 链接完整性校验（存量旧画布的提升链接）：硬错误（循环提升）拒绝构建——
+	// 与自循环链路同一个口径；悬空/类型不匹配只记告警（执行期不解析链接，
+	// 取值一律按字面量）。
 	issues := validateExpose(doc, all)
 	for _, is := range issues {
 		if is.Hard() {
@@ -1020,9 +1017,8 @@ func popDelay(out any) (time.Duration, bool) {
 	}
 }
 
-// ctxOf 组装一次节点执行上下文。参数值在这里做一次「暴露链接解析」：被提升
-// 到父容器的参数取容器上的当前值，悬空链接回落到声明默认值——只为本次执行
-// 构造副本，画布数据（data.values）永不被改写。
+// ctxOf 组装一次节点执行上下文。参数值一律按字面量取（历史提升链接不再解析），
+// 只为本次执行构造副本，画布数据（data.values）永不被改写。
 func (e *Engine) ctxOf(n flowNode, packet any, aux map[string]map[string]any) NodeContext {
 	return NodeContext{
 		ID:     n.ID,

@@ -5,37 +5,32 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
 )
 
 // ---------------------------------------------------------------------------
-// 编组参数提升（Promote / Expose to Parent）
+// 编组参数提升（Promote / Expose to Parent）——执行期解析已整体移除
 // ---------------------------------------------------------------------------
 //
-// 任何带子节点的容器（group / foreach / loop）都能把自己内部节点的一个参数
-// 「提升」到容器面板上：
+// 历史形态：
 //
 //	容器 data.exposed[]        → 面板上的一条暴露参数（id/label/type/value/…）
 //	内部节点 data.values[参数] → {"$expose":"<id>"}（链接对象）
 //
-// 执行期由引擎沿着 data.parent 往上找到承载该 id 的容器，取其当前值代入
-// Values[参数]——节点函数永远只看到字面量，runner.go 的取值代码一行都不用改。
-// 解析只读：绝不写回画布（悬空链接回落到参数声明的默认值 + 一条 debug 决策）。
+// 引擎执行期不再沿 data.parent 解析链接对象：画布参数值一律按字面量执行
+// （见 resolveValues / paramText）。可能还带链接的旧画布缺功能标记，会在
+// 加载时被备份重建，不会带着链接进入执行。
 //
-// 旧画布没有 exposed / 链接 → 天然兼容，零迁移。
+// 本文件只保留链接对象形态的识别与链接完整性校验：画布保存 / 引擎构建时的
+// 悬空、类型不匹配与循环提升检查（topologystore 的保存门 + NewEngine 的
+// 构建门），用来兜住存量旧画布。
 
-// paramValue 是一个参数值的两种形态：字面量字符串，或链接到某个祖先容器
-// 的暴露项（{"$expose":"e1"}）。
+// paramValue 是一个参数值：字面量字符串，或链接对象（{"$expose":"e1"}）。
+// 链接对象只为画布校验（悬空 / 类型 / 循环提升）识别，执行期不再解析——
+// 取值一律用字面量（链接形态为空串）。
 type paramValue struct {
 	literal string
 	expose  string
 }
-
-// Text 返回字面量（链接形态返回空串）——给不需要解析的读取点（如周期秒数）用。
-func (v paramValue) Text() string { return v.literal }
-
-// ExposeID 返回链接目标；字面量形态返回空串。
-func (v paramValue) ExposeID() string { return v.expose }
 
 // UnmarshalJSON 接受两种形态：JSON 字符串（字面量），或 {"$expose":"id"} 的
 // 链接对象。其他形态（数字/布尔/对象）原样收成文本，绝不因为一个值形态怪
@@ -64,14 +59,6 @@ func (v *paramValue) UnmarshalJSON(b []byte) error {
 	}
 	v.literal = s
 	return nil
-}
-
-// MarshalJSON 原样还原：链接形态回到 {"$expose":"id"}，字面量回到字符串。
-func (v paramValue) MarshalJSON() ([]byte, error) {
-	if v.expose != "" {
-		return json.Marshal(map[string]string{"$expose": v.expose})
-	}
-	return json.Marshal(v.literal)
 }
 
 // textValue 是「永远是文本」的 JSON 值：字符串原样，数字/布尔收成文本（与
@@ -126,63 +113,20 @@ func (p exposedParam) LabelText(param string) string {
 	return param
 }
 
-// resolveValues 组装一次节点执行的参数表：把 {"$expose":id} 链接解析为承载
-// 该 id 的祖先容器上的当前值；悬空链接回落到参数声明的默认值（并上报一条
-// expose_dangling 决策，每个链接每套引擎只报一次）。返回的表是执行期一次性
-// 副本，画布数据（data.values）永不被改写。
+// resolveValues 组装一次节点执行的参数表：一律取字面量（链接对象形态的旧值
+// 为空串——执行期不解析提升链接）。返回的表是执行期一次性副本。
 func (e *Engine) resolveValues(n flowNode) map[string]string {
 	vals := make(map[string]string, len(n.Data.Values))
 	for name, v := range n.Data.Values {
-		if v.expose == "" {
-			vals[name] = v.literal
-			continue
-		}
-		if val, ok := e.resolveExpose(n, v.expose); ok {
-			vals[name] = val
-			continue
-		}
-		def := declaredDefault(n, name)
-		vals[name] = def
-		e.reportDangling(n, name, v.expose, def)
+		vals[name] = v.literal
 	}
 	return vals
 }
 
-// resolveExpose 沿 data.parent 往上找承载该暴露 id 的容器：从直属父容器开始，
-// 逐级向上，第一个命中的赢——嵌套容器天然支持。找不到 = 悬空（返回 false）。
-func (e *Engine) resolveExpose(n flowNode, id string) (string, bool) {
-	seen := map[string]bool{}
-	for pid := n.Data.Parent; pid != "" && !seen[pid]; {
-		seen[pid] = true
-		p, ok := e.all[pid]
-		if !ok {
-			return "", false
-		}
-		for i := range p.Data.Exposed {
-			if p.Data.Exposed[i].ID == id {
-				return string(p.Data.Exposed[i].Value), true
-			}
-		}
-		pid = p.Data.Parent
-	}
-	return "", false
-}
-
-// paramText 解析单个参数的当前值（Timers / timerTriggers / 历史画布探测这类
+// paramText 取单个参数的字面量值（Timers / timerTriggers / 历史画布探测这类
 // 没有执行上下文的读取点用）。
 func (e *Engine) paramText(n flowNode, name string) string {
-	v, ok := n.Data.Values[name]
-	if !ok {
-		return ""
-	}
-	if v.expose == "" {
-		return v.literal
-	}
-	if val, ok := e.resolveExpose(n, v.expose); ok {
-		return val
-	}
-	e.reportDangling(n, name, v.expose, declaredDefault(n, name))
-	return declaredDefault(n, name)
+	return n.Data.Values[name].literal
 }
 
 // nodeLabel 是暴露参数报错/告警里对端点的人类可读名（编组/容器卡片优先用
@@ -200,37 +144,8 @@ func nodeLabel(n flowNode) string {
 	return n.label()
 }
 
-// declaredDefault 取参数在节点函数里的声明默认值（画布落盘时把扫描到的
-// params[] 一起存进 data.node.params，所以引擎读得到）。
-func declaredDefault(n flowNode, name string) string {
-	for _, p := range n.Data.Node.Params {
-		if p.Name == name {
-			if p.HasDefault {
-				return p.DefaultText
-			}
-			return ""
-		}
-	}
-	return ""
-}
-
-// reportDangling 上报一条「暴露链接悬空」决策（父级把暴露项删了/改号了）。
-// 每个（节点,参数,id）每套引擎只报一次——扫表链每秒执行，不能刷屏。
-func (e *Engine) reportDangling(n flowNode, param, id, def string) {
-	key := n.ID + "\x00" + param + "\x00" + id
-	if e == nil || e.danglingReported == nil {
-		return
-	}
-	if _, loaded := e.danglingReported.LoadOrStore(key, true); loaded {
-		return
-	}
-	text := fmt.Sprintf("节点「%s」的参数 %s 链接到已失效的父级暴露参数 %s，本次按默认值「%s」执行",
-		nodeLabel(n), param, id, def)
-	ReportToDebugConsole("", "", "expose_dangling", text)
-}
-
 // ---------------------------------------------------------------------------
-// 链接完整性校验（与前端 link-check.ts 同一套规则）
+// 链接完整性校验
 // ---------------------------------------------------------------------------
 
 // LinkIssue 是一条链接完整性问题。
@@ -243,8 +158,8 @@ type LinkIssue struct {
 }
 
 // Hard 报告该问题是否为硬错误：硬错误（循环提升）让引擎拒绝构建；悬空 id
-// 与类型不匹配只是告警——悬空按声明默认值回落，类型不匹配只影响控件形态，
-// 取值照样是文本，不该让整张画布的自动化停摆。
+// 与类型不匹配只是告警——存量旧画布的残留链接不会再被解析，类型不匹配只
+// 影响历史上的控件形态，不该让整张画布的自动化停摆。
 func (i LinkIssue) Hard() bool { return i.Kind == "cycle" }
 
 // ValidateExposeLinks 校验一份画布文档里的暴露参数链接，返回问题清单
@@ -264,7 +179,7 @@ func ValidateExposeLinks(flowJSON []byte) ([]LinkIssue, error) {
 // validateExpose 是校验规则本体：遍历画布顺序（结果稳定、可测试）。
 func validateExpose(doc flowDoc, all map[string]flowNode) []LinkIssue {
 	issues := []LinkIssue{}
-	e := &Engine{all: all, danglingReported: &sync.Map{}}
+	e := &Engine{all: all}
 	for _, n := range doc.Nodes {
 		// ① 悬空 id / ② 类型不匹配：内部节点上的链接。
 		names := make([]string, 0, len(n.Data.Values))
@@ -281,7 +196,7 @@ func validateExpose(doc flowDoc, all map[string]flowNode) []LinkIssue {
 			if !ok {
 				issues = append(issues, LinkIssue{
 					NodeID: n.ID, Node: nodeLabel(n), Param: name, Kind: "dangling",
-					Text: fmt.Sprintf("节点「%s」的参数 %s 链接到 %s，但没有任何祖先容器暴露这个 id（悬空链接按声明默认值执行）",
+					Text: fmt.Sprintf("节点「%s」的参数 %s 链接到 %s，但没有任何祖先容器暴露这个 id（旧提升链接已失效，执行期不解析、按空值处理）",
 						nodeLabel(n), name, v.expose),
 				})
 				continue
@@ -316,7 +231,7 @@ func validateExpose(doc flowDoc, all map[string]flowNode) []LinkIssue {
 	return issues
 }
 
-// findExposed 找承载该 id 的祖先容器上的暴露项（与运行期解析同一套走法）。
+// findExposed 找承载该 id 的祖先容器上的暴露项（沿 data.parent 逐级上溯）。
 func (e *Engine) findExposed(n flowNode, id string) (exposedParam, flowNode, bool) {
 	seen := map[string]bool{}
 	for pid := n.Data.Parent; pid != "" && !seen[pid]; {
@@ -366,9 +281,9 @@ func declaredParam(n flowNode, name string) (flowParam, bool) {
 }
 
 // typeCompatible 报告「面板暴露项控件类型」能否承载「声明的参数类型」的取值域
-// （与前端 link-check.ts 同一条表）。画布上的值一律是文本，所以 text 面
-// （string）永远能承载；反过来「声明是枚举/布尔/数字/JSON」时，面板控件必须
-// 是同一族（或退化成文本框），否则值是收不住的——例如把枚举参数按数字框暴露。
+// （历史提升机制同一条表）。画布上的值一律是文本，所以 text 面（string）永远
+// 能承载；反过来「声明是枚举/布尔/数字/JSON」时，面板控件必须是同一族（或退化
+// 成文本框），否则值是收不住的——例如把枚举参数按数字框暴露。
 func typeCompatible(declared, exposed string) bool {
 	if declared == exposed {
 		return true
@@ -388,7 +303,7 @@ func typeCompatible(declared, exposed string) bool {
 	return true
 }
 
-// widgetType 把声明的参数类型归成面板控件类型（与前端 link-check.ts 同口径）。
+// widgetType 把声明的参数类型归成面板控件类型（历史提升机制同一口径）。
 func widgetType(p flowParam) string {
 	if len(p.Enum) > 0 {
 		return "enum"

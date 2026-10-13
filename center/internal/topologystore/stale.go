@@ -32,7 +32,7 @@ import (
 // Kept in sync with FLOW_FEATURES in web/src/components/node/layout.ts.
 var requiredCanvasFeatures = []string{
 	"deleted-branch",
-	"frozen",
+	"freeze-countdown",
 	"deadline-trigger",
 	"trigger-scopes",
 }

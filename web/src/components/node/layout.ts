@@ -33,13 +33,13 @@ export function isCompatibleLayoutV(v: unknown): boolean {
  *  分不开「同一 layoutV、一个有新分支一个没有」的两份存档，功能清单可以；
  *  以后再加分支能力只需往这里追加，不必为「缺省即兼容」的改动churn版本号。
  *
- *  deleted-branch    会话删除分流（session_deleted → deleted 状态分支）
- *  frozen            Frozen 冻结计算（静默截止前的冻结期）
- *  deadline-trigger  静默截止到点触发提醒
- *  trigger-scopes    触发器容器（Trigger: Timer / Trigger: Eye Event）：
- *                    工作流的根；旧画布没有触发器容器 = 不会执行 → 必须重建。
+ *  deleted-branch     会话删除分流（session_deleted → deleted 状态分支）
+ *  freeze-countdown   冷冻倒计时（静默截止前的冻结期：每拍递减 Freezing）
+ *  deadline-trigger   静默截止到点触发提醒
+ *  trigger-scopes     触发器容器（Trigger: Timer / Trigger: Eye Event）：
+ *                     工作流的根；旧画布没有触发器容器 = 不会执行 → 必须重建。
  */
-export const FLOW_FEATURES = ['deleted-branch', 'frozen', 'deadline-trigger', 'trigger-scopes'] as const;
+export const FLOW_FEATURES = ['deleted-branch', 'freeze-countdown', 'deadline-trigger', 'trigger-scopes'] as const;
 
 /** hasRequiredCanvasFeatures 存档是否声明了当前画布的全部必需功能分支。 */
 export function hasRequiredCanvasFeatures(v: unknown): boolean {

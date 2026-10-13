@@ -1,6 +1,6 @@
 // 画布保存路径的功能标记门（见 stale.go）：旧标签页 / 任何客户端若 PUT 一份
 // 缺功能标记的画布，必须被 422 拒绝且不改写存档——否则那台机器会一直跑一份
-// 没有 deleted/frozen/deadline 分支的画布，直到下次重启。
+// 没有 deleted/freeze-countdown/deadline 分支的画布，直到下次重启。
 // 这里钉住门本身：拒绝 + 原因可读 + 存档字节不变 + 不备份；带标记的画布照
 // 存；空 body（清空）照旧；default-flow 槽位同一套。
 package topologystore
@@ -54,7 +54,7 @@ func TestSaveRejectsCanvasMissingFeatures(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("缺功能标记的保存应被拒绝（422），got %d (%s)", rec.Code, rec.Body.String())
 	}
-	want := "画布缺少必需模块：deleted-branch、frozen、deadline-trigger、trigger-scopes（请刷新页面以载入新版画布）"
+	want := "画布缺少必需模块：deleted-branch、freeze-countdown、deadline-trigger、trigger-scopes（请刷新页面以载入新版画布）"
 	if got := strings.TrimSpace(rec.Body.String()); got != want {
 		t.Fatalf("422 body = %q, want %q", got, want)
 	}
@@ -85,7 +85,7 @@ func TestSaveRejectNamesOnlyMissingFeatures(t *testing.T) {
 	}
 	h := Handler(s)
 
-	partial := `{"layoutV":82,"features":["frozen"],"nodes":[],"edges":[]}`
+	partial := `{"layoutV":82,"features":["freeze-countdown"],"nodes":[],"edges":[]}`
 	rec := putCanvas(t, h, "/api/ui/topology/flow", partial)
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("缺功能标记的保存应被拒绝（422），got %d (%s)", rec.Code, rec.Body.String())

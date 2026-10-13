@@ -1,11 +1,16 @@
-// 编组参数提升（Promote / Expose to Parent）端到端：出厂画布上「1s 扫表链」
-// 把一个常量（终态宽限秒数）提升到容器面板上——
+// 链接完整性校验端到端（存量旧画布兜底）+ 出厂画布「值内联」不变量：
 //
-//	容器 data.exposed[]        面板上的暴露项（值的唯一归属地）
-//	内部常量 data.values.value {"$expose":"e1"}（链接对象，执行期才解析）
+//	容器 data.exposed[]        历史面板暴露项（提升机制已整体移除）
+//	内部 data.values[参数]     历史 {"$expose":"e1"} 链接对象（执行期不再解析）
 //
-// 改面板上的值 → 内部节点拿到新值 → 行为随面板改变。证明提升链路（数据模型 +
-// 引擎解析 + 出厂画布接线）在生产画布上真的通了，而不只是单测里的玩具画布。
+// 提升机制移除后（见 base/expose.go），画布保存（topologystore.ValidateFlow）
+// 与引擎构建（base.NewEngine）仍跑同一套链接形态校验：
+//
+//	悬空 id / 类型不匹配 → 告警级（画布照跑，取值一律按字面量，链接形态为空）；
+//	循环提升           → 硬错误（拒绝保存 / 拒绝构建）。
+//
+// 出厂画布已把全部值内联为字面量（TestBuiltinFlowInlinesSweepTunables 钉住），
+// 这里的校验只为手改或跨版本残留的旧画布兜底。
 package topologystore
 
 import (
@@ -23,33 +28,21 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
 )
 
-// exposeSweepFlow 出厂画布上的提升点：1s 扫表容器 foreach-1 面板上的暴露
-// 参数（终态宽限秒数）。子会话活跃状态清单曾也是其中一条，现已改为卡片自己
-// 的画布值（见 TestBuiltinFlowChildCheckStatesDrivePromotion）；冷冻递减写入值
-// 随「冷冻·解冻」卡删除，改由入口 4 的常量直接携带。
-const (
-	exposeSweepContainer = "foreach-1"
-	exposeGraceID        = "e1"
-)
+// sweepGraceConstant 出厂扫表链的「终态宽限秒数」常量：值已内联为字面量
+// （曾经是提升到 foreach-1 容器面板的 {"$expose":"e1"} 链接）。
+const sweepGraceConstant = "center/internal/nodelogic/constant.go#Constant#29"
 
-// TestBuiltinFlowExposesSweepTunables 出厂画布确实把扫表常量提升到了容器
-// 面板上，且链接完整性校验干净（悬空/类型/循环提升全无）。
-func TestBuiltinFlowExposesSweepTunables(t *testing.T) {
+// TestBuiltinFlowInlinesSweepTunables 出厂画布不携带任何提升痕迹：没有
+// data.exposed[] 段，也没有 {"$expose":…} 链接对象——终态宽限秒数是常量节点
+// 上的字面量 300；链接校验（保存路径与引擎构建）全绿。
+func TestBuiltinFlowInlinesSweepTunables(t *testing.T) {
 	var doc struct {
 		Nodes []struct {
 			ID   string `json:"id"`
 			Data struct {
-				Exposed []struct {
-					ID    string `json:"id"`
-					Label string `json:"label"`
-					Type  string `json:"type"`
-					Value string `json:"value"`
-					Src   struct {
-						Node  string `json:"node"`
-						Param string `json:"param"`
-					} `json:"src"`
-				} `json:"exposed"`
-				Values map[string]json.RawMessage `json:"values"`
+				CustomTitle string                     `json:"customTitle"`
+				Exposed     []json.RawMessage          `json:"exposed"`
+				Values      map[string]json.RawMessage `json:"values"`
 			} `json:"data"`
 		} `json:"nodes"`
 	}
@@ -57,40 +50,32 @@ func TestBuiltinFlowExposesSweepTunables(t *testing.T) {
 	if err := json.Unmarshal(flow, &doc); err != nil {
 		t.Fatalf("flow unmarshal: %v", err)
 	}
+	if bytes.Contains(flow, []byte("$expose")) {
+		t.Fatal("出厂画布不应再含 $expose 链接对象（值已内联为字面量）")
+	}
 	byID := map[string]int{}
 	for i, n := range doc.Nodes {
 		byID[n.ID] = i
 	}
-	// 面板：暴露参数，值与出厂值一致。
-	ci, ok := byID[exposeSweepContainer]
+	for _, n := range doc.Nodes {
+		if len(n.Data.Exposed) > 0 {
+			t.Fatalf("节点 %s 不应再带 exposed 段", n.ID)
+		}
+	}
+	// 终态宽限秒数：常量节点直接携带字面量 300（不再经容器面板解析）。
+	ni, ok := byID[sweepGraceConstant]
 	if !ok {
-		t.Fatalf("出厂画布缺少容器 %s", exposeSweepContainer)
+		t.Fatalf("出厂画布缺少节点 %s", sweepGraceConstant)
 	}
-	exposed := map[string]string{}
-	for _, e := range doc.Nodes[ci].Data.Exposed {
-		exposed[e.ID] = e.Value + "|" + e.Label + "|" + e.Type
+	var value string
+	if err := json.Unmarshal(doc.Nodes[ni].Data.Values["value"], &value); err != nil {
+		t.Fatalf("%s 的 value 不是字面量: %v", sweepGraceConstant, err)
 	}
-	if got := exposed[exposeGraceID]; got != "300|终态宽限秒数|number" {
-		t.Fatalf("终态宽限秒数暴露项 = %q", got)
+	if value != "300" {
+		t.Fatalf("%s 的 value = %q, want 300", sweepGraceConstant, value)
 	}
-	// 内部常量：值确实换成了链接对象（不是字面量副本）。
-	for _, tc := range []struct{ node, id string }{
-		{"center/internal/nodelogic/constant.go#Constant#29", exposeGraceID},
-	} {
-		ni, ok := byID[tc.node]
-		if !ok {
-			t.Fatalf("出厂画布缺少节点 %s", tc.node)
-		}
-		want := tc.id
-		var link struct {
-			Expose string `json:"$expose"`
-		}
-		if err := json.Unmarshal(doc.Nodes[ni].Data.Values["value"], &link); err != nil {
-			t.Fatalf("%s 的 value 不是链接对象: %v", tc.node, err)
-		}
-		if link.Expose != want {
-			t.Fatalf("%s 的 value 链接 = %q, want %q", tc.node, link.Expose, want)
-		}
+	if got := doc.Nodes[ni].Data.CustomTitle; got != "终态宽限秒数" {
+		t.Fatalf("常量标题 = %q, want 终态宽限秒数", got)
 	}
 	// 校验路径（topologystore）与引擎构建都干净。
 	if err := ValidateFlow(flow); err != nil {
@@ -108,10 +93,10 @@ func TestBuiltinFlowExposesSweepTunables(t *testing.T) {
 	}
 }
 
-// TestBuiltinFlowExposedGraceDrivesEviction 终态宽限秒数由容器面板提供：
-// 面板 300 → 静默 400s 的行被剔除；面板改成 60 → 静默 100s 的行也被剔除；
-// 面板改成 1000 → 静默 400s 的行保留。改的是面板值，不是内部常量。
-func TestBuiltinFlowExposedGraceDrivesEviction(t *testing.T) {
+// TestBuiltinFlowGraceLiteralDrivesEviction 终态宽限秒数由常量节点的字面量
+// 提供：出厂 300 → 静默 400s 的行被剔除；改成 60 → 静默 100s 的行也被剔除；
+// 改成 1000 → 静默 400s 的行保留。改的是常量字面量，不是任何提升面板。
+func TestBuiltinFlowGraceLiteralDrivesEviction(t *testing.T) {
 	sh := newGraceSheet(t)
 	now := time.Now().Unix()
 	mk := func(id string, ago int64) {
@@ -125,32 +110,32 @@ func TestBuiltinFlowExposedGraceDrivesEviction(t *testing.T) {
 	mk("A", 100)
 	mk("B", 400)
 
-	// 出厂面板值 300：100s 的行留着，400s 的行被剔。
+	// 出厂字面量 300：100s 的行留着，400s 的行被剔。
 	runSweepOnce(t, BuiltinDefaultFlow())
 	if _, ok := sh.Find("A"); !ok {
-		t.Fatal("静默 100s 的行在宽限 300s 下被误删（面板值没被内部条件读到？）")
+		t.Fatal("静默 100s 的行在宽限 300s 下被误删（常量字面量没被内部条件读到？）")
 	}
 	if _, ok := sh.Find("B"); ok {
 		t.Fatal("静默 400s 的行没被剔除")
 	}
 
-	// 面板改成 60：A（静默 100s）应被剔除——改的是容器面板上的值。
-	runSweepOnce(t, withExposedValue(t, BuiltinDefaultFlow(), exposeSweepContainer, exposeGraceID, "60"))
+	// 常量改成 60：A（静默 100s）应被剔除——改的是常量节点的字面量。
+	runSweepOnce(t, withNodeValue(t, BuiltinDefaultFlow(), sweepGraceConstant, "value", "60"))
 	if _, ok := sh.Find("A"); ok {
-		t.Fatal("面板宽限改成 60 后，静默 100s 的行没被剔除")
+		t.Fatal("宽限常量改成 60 后，静默 100s 的行没被剔除")
 	}
 
-	// 面板改成 1000：新的静默 400s 行保留（同一份画布只差面板值）。
+	// 常量改成 1000：新的静默 400s 行保留（同一份画布只差字面量）。
 	mk("C", 400)
-	runSweepOnce(t, withExposedValue(t, BuiltinDefaultFlow(), exposeSweepContainer, exposeGraceID, "1000"))
+	runSweepOnce(t, withNodeValue(t, BuiltinDefaultFlow(), sweepGraceConstant, "value", "1000"))
 	if _, ok := sh.Find("C"); !ok {
-		t.Fatal("面板宽限改成 1000 后，静默 400s 的行被误删")
+		t.Fatal("宽限常量改成 1000 后，静默 400s 的行被误删")
 	}
 }
 
 // TestValidateFlowRejectsLinkProblems 后端画布校验路径（topologystore）：
 // 循环提升是硬错误——ValidateFlow 拒绝并给出原因；悬空链接是告警级——
-// 画布照跑（引擎按声明默认值回落），只通过 LinkIssues 列出来。
+// 画布照跑（链接不再解析，取值一律按字面量处理），只通过 LinkIssues 列出来。
 func TestValidateFlowRejectsLinkProblems(t *testing.T) {
 	// 循环提升：mid 在 outer 内部，却承载「来源是 outer」的暴露项。
 	cycle := []byte(`{"layoutV":82,"nodes":[
@@ -237,7 +222,7 @@ func TestCanvasHandlerLinkPolicy(t *testing.T) {
 		t.Fatal("悬空问题应随 X-Canvas-Link-Warnings 头返回")
 	}
 	decoded, uerr := url.QueryUnescape(hdr)
-	if uerr != nil || !strings.Contains(decoded, "悬空") {
+	if uerr != nil || !strings.Contains(decoded, "没有任何祖先容器暴露") {
 		t.Fatalf("响应头应能解出悬空问题: %q / %v", decoded, uerr)
 	}
 
@@ -250,40 +235,4 @@ func TestCanvasHandlerLinkPolicy(t *testing.T) {
 	if rec.Header().Get(canvasLinkWarningHeader) == "" {
 		t.Fatal("GET 应带存量画布的链接告警")
 	}
-}
-
-// withExposedValue 复制出厂画布，把容器面板上某条暴露参数的值改成新值
-// （模拟用户在编组面板上改值后画布落盘）。
-func withExposedValue(t *testing.T, flow []byte, containerID, exposeID, value string) []byte {
-	t.Helper()
-	var doc map[string]any
-	if err := json.Unmarshal(flow, &doc); err != nil {
-		t.Fatalf("flow unmarshal: %v", err)
-	}
-	nodes, _ := doc["nodes"].([]any)
-	patched := false
-	for _, raw := range nodes {
-		n, _ := raw.(map[string]any)
-		if n["id"] != containerID {
-			continue
-		}
-		data, _ := n["data"].(map[string]any)
-		list, _ := data["exposed"].([]any)
-		for _, rawEntry := range list {
-			entry, _ := rawEntry.(map[string]any)
-			if entry["id"] != exposeID {
-				continue
-			}
-			entry["value"] = value
-			patched = true
-		}
-	}
-	if !patched {
-		t.Fatalf("画布 %s 面板上没有暴露参数 %s", containerID, exposeID)
-	}
-	out, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatalf("flow marshal: %v", err)
-	}
-	return out
 }

@@ -98,8 +98,9 @@ func TestNodeGatewayMonitoringGate(t *testing.T) {
 	}
 }
 
-// TestNodeGatewayReportsLinkIssues 悬空暴露链接：引擎重建时把链接完整性告警
-// 经 onError 通道上报（与废弃节点同一上报路径），画布本身照跑。
+// TestNodeGatewayReportsLinkIssues 存量旧画布的悬空（dangling）链接：引擎重建
+// 时把链接完整性告警经 onError 通道上报（与废弃节点同一上报路径），画布本身
+// 照跑（链接不再解析，取值一律按字面量）。
 func TestNodeGatewayReportsLinkIssues(t *testing.T) {
 	sh := sheet.New(5, nil)
 	base.SetSheet(sh)
@@ -130,7 +131,7 @@ func TestNodeGatewayReportsLinkIssues(t *testing.T) {
 	}
 	found := false
 	for _, m := range msgs {
-		if strings.Contains(m, "画布链接告警") && strings.Contains(m, "悬空") {
+		if strings.Contains(m, "画布链接告警") && strings.Contains(m, "dangling") {
 			found = true
 		}
 	}

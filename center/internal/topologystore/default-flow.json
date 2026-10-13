@@ -2,7 +2,7 @@
   "layoutV": 82,
   "features": [
     "deleted-branch",
-    "frozen",
+    "freeze-countdown",
     "deadline-trigger",
     "trigger-scopes"
   ],
@@ -7328,20 +7328,6 @@
           "center/internal/nodelogic/constant.go#Constant#28",
           "center/internal/nodelogic/constant.go#Constant#29"
         ],
-        "exposed": [
-          {
-            "id": "e1",
-            "label": "终态宽限秒数",
-            "type": "number",
-            "value": "300",
-            "help": "终态会话在冻结前允许的静默宽限秒数；内部条件「判断终态宽限」的阈值由这里提供（分号/空值语义见节点注释）",
-            "default": "",
-            "src": {
-              "node": "center/internal/nodelogic/constant.go#Constant#29",
-              "param": "value"
-            }
-          }
-        ],
         "arrayField": "",
         "parent": "trigger-timer-1"
       }
@@ -8745,9 +8731,7 @@
         },
         "values": {
           "valueType": "number",
-          "value": {
-            "$expose": "e1"
-          }
+          "value": "300"
         },
         "customTitle": "终态宽限秒数",
         "parent": "foreach-1"

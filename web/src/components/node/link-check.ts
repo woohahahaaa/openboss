@@ -6,7 +6,9 @@
 //
 // 过渡期容错：画布里若还残留 {"$expose":…} 对象（画布迁移尚未把值内联），
 // 前端只做只读展示（灰色「由父级提供」），绝不解析、绝不改写、也绝不崩。
-// 引擎侧仍保留解析（旧存档兜底），规则见 center/internal/nodelogic/base/expose.go。
+// 引擎侧也不再解析（取值一律按字面量，链接形态 = 空串），只在构建时校验链接
+// 完整性（悬空 / 类型 / 循环提升，兜住存量旧画布），规则见
+// center/internal/nodelogic/base/expose.go。
 //
 // 纯逻辑（无 React 依赖），UI 侧只在 function-node / group / foreach-node /
 // trigger-node / flow-canvas 里读取。

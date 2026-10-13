@@ -248,8 +248,8 @@ func defaultFlowOrBuiltin(s *Store) []byte {
 const canvasLinkWarningHeader = "X-Canvas-Link-Warnings"
 
 // handleCanvasDoc is handleDoc for the canvas slots: before storing, the
-// document runs through ValidateFlow (same rules as the frontend's
-// link-check.ts) and the feature-marker check (stale.go) —
+// document runs through ValidateFlow (the link rules in base/expose.go) and
+// the feature-marker check (stale.go) —
 //   - hard errors (circular promotion) reject the save with 422 and the
 //     readable reason; the previously stored canvas stays untouched;
 //   - a document missing any required feature marker is rejected with 422 as
@@ -258,8 +258,8 @@ const canvasLinkWarningHeader = "X-Canvas-Link-Warnings"
 //     branches), and the prior canvas stays untouched — the old tab keeps its
 //     in-memory graph, but no save installs a canvas the engine cannot run;
 //   - warning-level issues (dangling / type mismatch) never block the save:
-//     the canvas keeps running (dangling links fall back to the declared
-//     default) and the issues ride canvasLinkWarningHeader on the response;
+//     the canvas keeps running (links are no longer resolved; values are
+//     literals) and the issues ride canvasLinkWarningHeader on the response;
 //   - GET attaches the same warning header so a caller can surface problems
 //     of an already-stored canvas.
 //
