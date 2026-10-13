@@ -40,6 +40,17 @@ import (
 //	    {"kind":"sheet-read-fields","title":"读取字段"},
 //	    {"kind":"sheet-write","title":"写入值","params":["writeValues","writeFields","newValues"]},
 //	    {"kind":"sheet-create","title":"无记录则新建","params":["createIfMissing","createValues"]}
+//	  ],
+//	  "layout": [
+//	    [{"key":"data","component":"port","label":"上游数据","dir":"in"}],
+//	    [{"key":"op","component":"dropdown","label":"操作","options":["read","write","delete"],"default":"read"}],
+//	    [{"key":"matchFields","component":"text","label":"定位字段","placeholder":"sessionID;agent;host","default":"sessionID;agent;host"}],
+//	    [{"key":"writeValues","component":"port","label":"写入值","dir":"in"}],
+//	    [{"key":"writeFields","component":"text","label":"写入字段（旧画布）","placeholder":"分号分隔多列；留空 = 只读"}],
+//	    [{"key":"newValues","component":"text","label":"写入值（旧画布）","placeholder":"与写入字段按位置成对"}],
+//	    [{"key":"createIfMissing","component":"switch","label":"定位不到就新建","default":false}],
+//	    [{"key":"createValues","component":"port","label":"新建补充","dir":"in","showIf":{"key":"createIfMissing","equals":"true"}}],
+//	    [{"key":"out","component":"output","label":"结果","type":"JSON"}]
 //	  ]
 //	}
 func SessionSheet(data map[string]any, matchFields string, op string, writeFields string, newValues string, createIfMissing bool, createValues string, writeValues string) map[string]any {

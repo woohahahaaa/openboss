@@ -19,6 +19,11 @@ import (
 //	  "params": [
 //	    {"name":"data","type":"map[string]any","hasDefault":false,"defaultText":"","role":"in","help":"上游整包 JSON（原样透传）"},
 //	    {"name":"delaySeconds","type":"string","hasDefault":true,"defaultText":"3","role":"config","help":"等待秒数（可填小数如 0.5；留空/非法 = 3）"}
+//	  ],
+//	  "layout": [
+//	    [{"key":"data","component":"port","label":"上游数据","dir":"in"}],
+//	    [{"key":"delaySeconds","component":"number","label":"等待秒数","placeholder":"可填小数如 0.5；留空/非法 = 3","min":0,"default":3}],
+//	    [{"key":"out","component":"output","label":"延迟放行","type":"JSON"}]
 //	  ]
 //	}
 func Delay(data map[string]any, delaySeconds string) map[string]any {

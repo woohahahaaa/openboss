@@ -1,0 +1,268 @@
+# 节点 UI 规范（@ui 新 UI 模型）
+
+节点 = **Go 函数 + 注释里的 `@ui {…严格 JSON…}`**。扫描器只抽注释文本并
+`JSON.parse`（永不执行函数），校验通过后把 `@ui` 原样下发成扫描 JSON；渲染器
+按扫描数据渲染卡片，**没有任何兜底**（不按类型猜控件、不按节点名特判）。
+
+- `@role` / `@triggerkind` / `@periodparam` 是**执行/身份元数据**（函数注释里的
+  独立注解），不进 `@ui`。
+- 引擎只认 `params` 的名字（配置值按名绑定、按名取值）。`layout` / `groups` /
+  `showIf` 是**纯视图数据**：改它们不改引擎语义。
+
+## 1. 模型图
+
+```
+                    ┌───────────────────────────────────────────────┐
+  Go 函数签名 ──────►│ params（数据/绑定层）                          │──► 引擎按参数名取值执行
+                    │   name / type / role / help / enum / promote  │
+                    └───────────────────────────────────────────────┘
+  @ui {…} ──扫描器──►│ layout + groups + showIf（视图层，纯数据）      │──► 渲染器按数据渲染（无兜底）
+   (注释文本)         │   元素 = {key, component, props…, showIf}      │
+                    │   组   = {row, addLabel, addStart, removable}  │
+                    └───────────────────────────────────────────────┘
+  旧字段 widgets / parts：兼容期保留（旧渲染器用）；带 layout 的节点，
+  新渲染器只读 layout，widgets / parts 一律不读。
+```
+
+数据流：画布把控件值按元素 `key` 收进节点实例的 `values`（键 = 参数名），
+调用节点时按 `params` 名绑定给函数——**元素 key 就是参数名的拼写检查**。
+
+## 2. 顶层字段总表
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `name` | string | 否 | 卡片显示名；缺省回落函数名 |
+| `description` | string | 否 | 卡片简介 |
+| `params` | `Param[]` | 否 | 数据/绑定层。`{name,type,hasDefault,defaultText,role,help,enum,promote}`；`role` 只认 `in`/`config` |
+| `outs` | `{name,help}[]` | 否 | 出口声明（引擎路由锚点名）；有 `outs` 时出口锚点是 `out:<name>`，没有时是 `out` |
+| `hidden` | bool | 否 | 面板隐藏（扫描保留、添加菜单不展示） |
+| `promote` | string[] | 否 | 参数上浮到父级容器面板（只上浮一层） |
+| `widgets` | `{参数: 形态}` | 否 | 旧控件形态覆盖（兼容期字段） |
+| `parts` | `{kind,title,params}[]` | 否 | 旧特殊区块（兼容期字段） |
+| `layout` | 行数组 | 否 | **新 UI 模型**：卡片内容与顺序，见 §3 |
+| `groups` | `{组名: 组}` | 否 | **新 UI 模型**：可增删行的组声明，见 §5 |
+
+`@ui` 是严格契约：JSON 必须是标准 JSON 对象（未知键、类型不符都报错）；
+`params` 名必须出现在函数签名里。**错一条整个扫描失败、节点不上架**，错误带
+`文件#函数` 与原因（`scripts/check.sh` 的裁判步骤直接跑扫描）。
+
+## 3. 元素字段
+
+`layout` 是**行数组**：一行 = 并排元素数组 `[元素, …]`，或 repeat 行
+`{"key": 目标参数, "repeat": 组名}`（见 §5）。行不许为空。**layout 完整**：
+每个 `params` 参数恰好出现一次（控件、输入口或 repeat 目标）；声明了 `outs`
+的节点每个出口也要出现一次——渲染器没有兜底，漏掉 = 卡片上不存在该控件/锚点。
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `key` | string | 是 | 元素 key。顶层：控件/输入口 = `params` 里的参数名，出口 = `outs` 名（无 `outs` 时自由，如 `out`/`other`）；组行：数组元素字段名。**同一作用域内恰好出现一次** |
+| `component` | string | 是 | 组件目录（§4）里的组件名；目录之外一律报错 |
+| `showIf` | 条件对象 | 否 | 纯视图条件（见下） |
+| `props…` | 见 §4 | 组件声明 | **只许目录声明的 prop，多写一个报错**；必填 prop 缺失/类型不符也报错 |
+
+`showIf` 恰好一个运算符，且只许引用**同一作用域**（顶层 layout，或所在组的
+row 模板）里的另一个元素 `key`：
+
+```json
+{"key": "createIfMissing", "equals": "true"}
+{"key": "mode", "in": ["快速", "完整"]}
+```
+
+纯视图语义：**只控制显示/隐藏**——不改变值、不清空值、不删线、不触发任何
+逻辑；已存值与已连的线保持原样（只是元素不渲染）。比较值一律按字符串比
+（布尔参数的值文本是 `"true"`/`"false"`）。
+
+## 4. 组件目录（总表）
+
+所有元素都还有公共字段 `key` / `component` / `showIf`。下表「props」列即该
+组件允许的全部 prop：**必填的加粗**，其余可省；写表外的 prop 报错。
+
+| component | props | 绑定 | 说明 |
+|---|---|---|---|
+| `h1` | **text** | — | 一级标题 |
+| `h2` | **text** | — | 二级标题 |
+| `divider` | — | — | 分隔线 |
+| `text` | **label**、placeholder、default | 配置参数 | 单行文本输入 |
+| `textarea` | **label**、placeholder、default、rows | 配置参数 | 多行文本输入（`rows` 数字） |
+| `number` | **label**、placeholder、default、min、max | 配置参数 | 数字输入（`default`/`min`/`max` 是 JSON 数字） |
+| `switch` | **label**、default | 配置参数 | 开关（`default` 布尔） |
+| `dropdown` | **label**、**options**、default | 配置参数 | 下拉（`options` 非空字符串数组；`default` 必须在 options 里） |
+| `json` | **label**、placeholder、default | 配置参数 | JSON 编辑 |
+| `file` | **label**、accept | 配置参数 | 文件选择（`accept` 如 `.json`） |
+| `port` | **label**、**dir** | 输入口 / 出口 | 连线锚点；`dir` = `in`（输入口，key 必须是输入参数）或 `out`（出口，同 output 但无 type） |
+| `output` | **label**、**type** | 出口 | 出口行；`type` 是显示类型（`JSON`/`数组`/`文本`/`整数`…） |
+
+prop 值类型：字符串 = label/placeholder/default(text·textarea·json)/text/
+type/accept/dir；数字 = rows/min/max/default(number)；布尔 = default(switch)；
+字符串数组 = options。
+
+绑定硬规则（顶层作用域）：
+
+- 控件组件（text/textarea/number/switch/dropdown/json/file）的 key 必须是
+  `params` 里的**配置参数**（role=config，或按旧口径「无 role 且有默认值」）；
+  输入参数只能当输入口，不能当文本框。
+- `port`（dir=in）的 key 必须是**输入参数**（role=in，或按旧口径「无 role 且
+  无默认值」）。
+- `output` / `port`（dir=out）的 key：声明了 `outs` 的节点只许用声明名，且每个
+  out 必须出现一次；没有 `outs` 的节点自由（动态出口，如 Condition 的
+  `other`/分支）。
+- 组行里的控件/输入口绑的是**数组元素字段**（自由 key）；组行里不允许
+  `output`（分支出口由画布按行渲染，见 §8）。
+
+## 5. 组字段总表与 repeat 行
+
+`groups` 是「可增删行的组」声明：组名 → 组对象。
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `row` | 元素数组 | 是 | 行模板（非空）。**每个行实例 = 数组的一个元素** |
+| `addLabel` | string | 是 | 新增行按钮文案 |
+| `addStart` | bool | 否 | 默认 false；true 时组首另有新增按钮（unshift） |
+| `removable` | bool | 否 | 默认 false；true 时行可删（✕） |
+
+layout 里的 **repeat 行**把组接到参数上：
+
+```json
+{"key": "rules", "repeat": "branches"}
+```
+
+- `key` = **序列化目标参数名**，必须是配置参数；`repeat` = `groups` 里的组名。
+- 每组**恰好被引用一次**：引用了未声明的组、同一组 repeat 两次、声明了却没被
+  引用，都报错。repeat 行可带 `showIf`（引用顶层元素）。
+- 整组就是数组：画布把行序列化成该参数的值——参数是数组类型时直接传数组；
+  参数是字符串 JSON 类型时序列化成 JSON 文本（见 §8 案例①的桥接）。
+
+## 6. 增删规则（整组就是数组）
+
+- **行 key 编号只增不改**：行实例 key 形如 `<repeat key>[<n>]`（如 `rules[0]`），
+  `n` 由画布维护的单调计数器分配；删除行不回收编号，既有行的编号永不改写
+  （连线锚点稳定）。行序 = 数组序，按视觉顺序序列化。
+- **行内 `+` = insert(index+1)**：在当前行后插入一条新行。
+- **组尾 `+`（文案 = `addLabel`）= push**：追加到末尾。
+- **`addStart: true` 时组首另有 `+` = unshift**：插到最前。
+- **`✕`（`removable: true` 时出现）= splice**：删除该行，并**连带删除**挂在它
+  元素上的所有连线（上游边一起消失，不悬空）。
+
+## 7. 抽象例子
+
+一个演示「输入口 + showIf 行 + 可增删组（含组内 showIf）+ 输出口」的节点
+（扫描器测试里的同一份，见 `center/internal/topology/nodeui_test.go`）：
+
+```go
+// Demo 演示：输入口 + showIf 行 + 可增删组 + 输出口。
+// @ui {
+//   "name": "Demo",
+//   "description": "演示。",
+//   "params": [
+//     {"name":"data","type":"map[string]any","hasDefault":false,"defaultText":"","role":"in","help":"上游"},
+//     {"name":"mode","type":"string","hasDefault":true,"defaultText":"快速","role":"config","help":"模式","enum":["快速","完整"]},
+//     {"name":"limit","type":"int","hasDefault":true,"defaultText":"10","role":"config","help":"上限"},
+//     {"name":"rows","type":"string","hasDefault":false,"defaultText":"","role":"config","help":"行序列（画布序列化写入）"}
+//   ],
+//   "layout": [
+//     [{"key":"data","component":"port","label":"上游数据","dir":"in"}],
+//     [{"key":"mode","component":"dropdown","label":"模式","options":["快速","完整"],"default":"快速"}],
+//     [{"key":"limit","component":"number","label":"上限","min":0,"max":100,"default":10,"showIf":{"key":"mode","equals":"完整"}}],
+//     {"key":"rows","repeat":"branches"},
+//     [{"key":"out","component":"output","label":"结果","type":"JSON"}]
+//   ],
+//   "groups": {
+//     "branches": {
+//       "row": [
+//         {"key":"name","component":"text","label":"分支名"},
+//         {"key":"op","component":"dropdown","label":"操作符","options":["=","!="],"default":"="},
+//         {"key":"value","component":"port","label":"外接值","dir":"in","showIf":{"key":"op","in":["=","!="]}}
+//       ],
+//       "addLabel": "加一条规则",
+//       "addStart": true,
+//       "removable": true
+//     }
+//   }
+// }
+func Demo(data map[string]any, mode string, limit int, rows string) map[string]any { return nil }
+```
+
+读法：`limit` 只在模式 = 完整时出现；`rows` 是组的序列化目标（行序列 → 参数
+值）；组的每行是 `{name, op, value}` 三个字段，`value` 是行内的外接输入口；
+行可加（行内 `+`/组尾 `+`/组首 `+`）、可删（✕，连带删线）；出口 `out`。
+
+## 8. 具体案例
+
+### ① 条件节点的 `groups.branches`（桥接到现有 `rules`）
+
+目标：把旧 `condition-rules` 区块换成组，**Go 节点零改动**——画布在调用前把
+行序列化成节点现在认的 `rules` JSON 字符串：
+
+```json
+"layout": [
+  [{"key":"data","component":"port","label":"上游数据","dir":"in"}],
+  {"key":"rules","repeat":"branches"},
+  [{"key":"other","component":"output","label":"其他","type":"JSON"}]
+],
+"groups": {
+  "branches": {
+    "row": [
+      {"key":"name","component":"text","label":"分支名","placeholder":"quietReached"},
+      {"key":"match","component":"dropdown","label":"组合","options":["all","any"],"default":"all"},
+      {"key":"field","component":"text","label":"字段","placeholder":"LastActivityAgo"},
+      {"key":"op","component":"dropdown","label":"操作符","options":["=","!=",">",">=","<","<=","contains","notContains","empty","notEmpty"],"default":"="},
+      {"key":"value","component":"text","label":"比较值","placeholder":"留空 = 取外接口"}
+    ],
+    "addLabel": "加一条规则",
+    "removable": true
+  }
+}
+```
+
+桥接：行序列（每行 = 一条规则 `{name, match, conds:[{field,op,value}]}`）由画布
+序列化成 `rules` 参数值（JSON 文本），`Condition(data, rules)` 一行不改。行的
+`value` 留空时画布在该行显示外接输入口（既有行为）；分支出口由画布按行渲染
+（`out:<name>`）+ 固定 `other`——所以没有 `outs` 的节点，出口 key 自由。
+
+### ② Session Sheet 的 `showIf`：`createValues` 只在开关打开时出现
+
+`datatable.go#SessionSheet` 的 layout（本批已落地）：
+
+```json
+"layout": [
+  [{"key":"data","component":"port","label":"上游数据","dir":"in"}],
+  [{"key":"op","component":"dropdown","label":"操作","options":["read","write","delete"],"default":"read"}],
+  [{"key":"matchFields","component":"text","label":"定位字段","placeholder":"sessionID;agent;host","default":"sessionID;agent;host"}],
+  [{"key":"writeValues","component":"port","label":"写入值","dir":"in"}],
+  [{"key":"writeFields","component":"text","label":"写入字段（旧画布）","placeholder":"分号分隔多列；留空 = 只读"}],
+  [{"key":"newValues","component":"text","label":"写入值（旧画布）","placeholder":"与写入字段按位置成对"}],
+  [{"key":"createIfMissing","component":"switch","label":"定位不到就新建","default":false}],
+  [{"key":"createValues","component":"port","label":"新建补充","dir":"in","showIf":{"key":"createIfMissing","equals":"true"}}],
+  [{"key":"out","component":"output","label":"结果","type":"JSON"}]
+]
+```
+
+`createValues`（输入口）只在 `createIfMissing` 打开（值文本 = `"true"`）时渲染；
+关掉开关只是不显示，已存值/已连的线不动，引擎照旧按名取值。另一个示范节点是
+`delay.go#Delay`（`port` + `number` + `output` 三行）。
+
+## 9. 禁止清单（硬规则）
+
+1. **不许自造 component**：目录（§4）之外一律报错。
+2. **不许自造 prop**：组件目录之外多写一个键就报错（写错拼写不会被静默忽略）。
+3. **layout 不许未声明**：repeat 引用未声明的组、控件 key 不在 `params`、输入口
+   key 不是输入参数、出口 key 不在 `outs`（声明了 `outs` 时）——都报错。
+4. **layout 不许重复/空行**：同一作用域 key 恰好出现一次；每组恰好被引用一次；
+   行数组不许为空；**layout 完整**——每个参数恰好出现一次，声明出口每个出现一次。
+5. **groups 声明了就必须被引用**；组字段只许 `row`/`addLabel`/`addStart`/`removable`；
+   `addLabel` 必填，`row` 非空。
+6. **showIf 只许 key + 恰好一个 `equals`/`in`**，且只许引用同一作用域里的 key。
+7. **渲染器无兜底**：layout 没声明的参数/出口就是不渲染；不存在「按类型猜
+   控件」「按节点名特判」「缺 layout 时旧字段回落」的第二条路径。
+8. **改 @ui 不改引擎**：值绑定只认 `params` 名；`layout`/`groups`/`showIf` 只
+   影响渲染。
+
+## 10. 校验与裁判
+
+- 扫描器（`center/internal/topology`）按本规范全量校验：组件目录是 Go 侧唯一
+  一份（`nodeui.go` 的 `uiComponentCatalog`），扫描与校验共用；错一条整个扫描
+  失败，错误带 `文件#函数` 与原因，节点不上架。
+- `scripts/check.sh` 的「Node UI schema」步骤直接跑扫描（
+  `TestScanAllNodesValid`）：任何校验错误 → `exit 1`。这是唯一裁判。
+- 整目录扫描输出被 golden 测试逐字节钉死（`ui_test.go`），新增/修改 layout 会
+  显式更新 golden，防止漂移。

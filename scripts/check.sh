@@ -19,6 +19,12 @@ hdr "Build"
 EYE_OPENCODE="EYE/opencode/OpenCode 2.x"
 (cd "$EYE_OPENCODE" && bun run typecheck) && ok "opencode EYE typechecks" || fail "opencode EYE typecheck failed"
 
+hdr "Node UI schema (@ui layout/groups)"
+# 唯一裁判：扫全部节点，任何 @ui/组件目录/layout/showIf 校验错误 → exit 1。
+# 扫描器（center/internal/topology）是规范的执行者，见 shared/node-ui-spec.md。
+(cd center && go test ./internal/topology/ -run TestScanAllNodesValid -count=1) \
+  && ok "all nodes pass @ui validation" || fail "node @ui validation failed"
+
 hdr "Repository layout"
 for d in center EYE shared; do
   [[ -d "$d" ]] && ok "$d/" || fail "$d missing"

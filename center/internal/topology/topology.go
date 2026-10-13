@@ -74,10 +74,15 @@ type Node struct {
 	// Widgets 参数控件形态覆盖（@ui widgets：参数名 → 控件形态），前端按它渲染
 	// 控件、缺省回落类型推导；Parts 特殊区块声明（@ui parts），前端按 kind 挂
 	// 对应控制器，不再按节点名特判。
-	Widgets    map[string]string `json:"widgets,omitempty"`
-	Parts      []UIPart          `json:"parts,omitempty"`
-	Outs       []Out             `json:"outs,omitempty"`
-	ReturnType string            `json:"returnType"`
+	Widgets map[string]string `json:"widgets,omitempty"`
+	Parts   []UIPart          `json:"parts,omitempty"`
+	// Layout / Groups：@ui 新 UI 模型（layout 行数组 + groups 组声明）。纯视图
+	// 数据，原样下发（严格校验在扫描期完成）；新渲染器只读 layout 渲染、没有
+	// 兜底，见 shared/node-ui-spec.md。
+	Layout     []any          `json:"layout,omitempty"`
+	Groups     map[string]any `json:"groups,omitempty"`
+	Outs       []Out          `json:"outs,omitempty"`
+	ReturnType string         `json:"returnType"`
 	// ReportsDebug marks nodes that report into the unified debug console:
 	// the scanner detects the reporting calls (base.reportToDebugConsole,
 	// reportEyeEvent, debuglog Append/AppendDecision) in the node's source
@@ -119,10 +124,10 @@ type Result struct {
 // scan exactly that directory, error when it is not a directory.
 //
 // A function doc may carry an "@ui {…}" block that becomes the node's UI
-// authority (name/description/params/outs/hidden); nodes without it keep
-// the legacy annotation derivation. A malformed @ui block fails the whole
-// scan with a message naming the file and function — never silently falls
-// back (see uiDoc).
+// authority (name/description/params/outs/hidden plus the new UI model's
+// layout/groups/showIf); nodes without it keep the legacy annotation
+// derivation. A malformed @ui block fails the whole scan with a message
+// naming the file and function — never silently falls back (see uiDoc).
 func Scan(dir, fallbackRoot string) (*Result, error) {
 	if dir == "" {
 		// Auto mode: only the node-logic directory, never the whole repo.
@@ -465,6 +470,8 @@ func parseGoSource(repoFile string, raw []byte) ([]Node, error) {
 			markPromotedParams(n.Params, ui.Promote)
 			n.Widgets = ui.Widgets
 			n.Parts = ui.Parts
+			n.Layout = ui.Layout
+			n.Groups = ui.Groups
 			n.Outs = ui.Outs
 			n.Hidden = ui.Hidden
 		} else {
@@ -762,6 +769,14 @@ func annotateParam(p Param, a paramAnnot) Param {
 // "promote": true 下发——容器面板只列 promoted 参数（见前端 derivedParamsOf）。
 // name 缺省回落到函数名；description/params/widgets/parts/promote/outs/hidden
 // 缺省即空。
+//
+// 新 UI 模型（layout/groups）与上面这些「老界面字段」并存：layout 是行数组
+// （元素行 = 元素数组，repeat 行 = {"key": 序列化目标参数, "repeat": 组名}），
+// groups 是组的增删声明（row/addLabel/addStart/removable），元素级 showIf 是
+// 纯视图条件。硬规则：组件必须在白名单里、props 只许目录声明的、layout 不许
+// 未声明/重复/空行且必须完整（参数与声明出口全覆盖）——错一条整个扫描失败
+// （节点不上架）。渲染器只读 layout，没有兜底；契约总表见
+// shared/node-ui-spec.md。
 type uiDoc struct {
 	Name        string            `json:"name"`
 	Description string            `json:"description"`
@@ -771,6 +786,8 @@ type uiDoc struct {
 	Promote     []string          `json:"promote"`
 	Outs        []Out             `json:"outs"`
 	Hidden      bool              `json:"hidden"`
+	Layout      []any             `json:"layout"`
+	Groups      map[string]any    `json:"groups"`
 }
 
 // uiMarkerRe 匹配 @ui 标记行（行首允许 "- " / "* " 列表前缀），捕获标记后
@@ -853,7 +870,8 @@ func jsonObjectText(s string) (string, error) {
 // widgets 的键必须是签名参数、值在允许的控件形态集合内；parts 的 kind/title
 // 必填、kind 不重复、params 必须是签名参数且一个参数最多被一个区块接管；
 // promote 的名字必须是签名参数、出现在 params 里（标记要有落点）、不重复；
-// outs 名非空。错误信息带上出问题的键，便于定位。
+// outs 名非空；layout/groups 按新 UI 模型的硬规则校验（见 validateUILayout）。
+// 错误信息带上出问题的键，便于定位。
 func validateUI(ui uiDoc, sigParams map[string]bool) error {
 	seen := map[string]bool{}
 	for i, p := range ui.Params {
@@ -933,6 +951,9 @@ func validateUI(ui uiDoc, sigParams map[string]bool) error {
 		if o.Name == "" {
 			return fmt.Errorf("outs[%d] 缺少 name", i)
 		}
+	}
+	if err := validateUILayout(ui); err != nil {
+		return err
 	}
 	return nil
 }

@@ -1,0 +1,419 @@
+package topology
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// demoUI 是抽象示范节点的 @ui（与 shared/node-ui-spec.md 的例子同一份）：
+// 输入口 + showIf 行 + 可增删组（含组内 showIf）+ 输出口。
+const demoUI = `package nodedemo
+
+// Demo 演示：输入口 + showIf 行 + 可增删组 + 输出口。
+// @ui {
+//   "name": "Demo",
+//   "description": "演示。",
+//   "params": [
+//     {"name":"data","type":"map[string]any","hasDefault":false,"defaultText":"","role":"in","help":"上游"},
+//     {"name":"mode","type":"string","hasDefault":true,"defaultText":"快速","role":"config","help":"模式","enum":["快速","完整"]},
+//     {"name":"limit","type":"int","hasDefault":true,"defaultText":"10","role":"config","help":"上限"},
+//     {"name":"rows","type":"string","hasDefault":false,"defaultText":"","role":"config","help":"行序列（画布序列化写入）"}
+//   ],
+//   "layout": [
+//     [{"key":"data","component":"port","label":"上游数据","dir":"in"}],
+//     [{"key":"mode","component":"dropdown","label":"模式","options":["快速","完整"],"default":"快速"}],
+//     [{"key":"limit","component":"number","label":"上限","min":0,"max":100,"default":10,"showIf":{"key":"mode","equals":"完整"}}],
+//     {"key":"rows","repeat":"branches"},
+//     [{"key":"out","component":"output","label":"结果","type":"JSON"}]
+//   ],
+//   "groups": {
+//     "branches": {
+//       "row": [
+//         {"key":"name","component":"text","label":"分支名"},
+//         {"key":"op","component":"dropdown","label":"操作符","options":["=","!="],"default":"="},
+//         {"key":"value","component":"port","label":"外接值","dir":"in","showIf":{"key":"op","in":["=","!="]}}
+//       ],
+//       "addLabel": "加一条规则",
+//       "addStart": true,
+//       "removable": true
+//     }
+//   }
+// }
+func Demo(data map[string]any, mode string, limit int, rows string) map[string]any { return nil }
+`
+
+// TestScanUILayoutDemo 钉住新 UI 模型的落地：合法 layout/groups/showIf 通过
+// 校验，并随扫描输出原样下发（渲染器只读这份数据）。
+func TestScanUILayoutDemo(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "demo.go", demoUI)
+	res, err := Scan(dir, "")
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if res.NodeCount != 1 {
+		t.Fatalf("want 1 node, got %d", res.NodeCount)
+	}
+	n := res.Nodes[0]
+	if len(n.Layout) != 5 {
+		t.Fatalf("layout = %+v", n.Layout)
+	}
+	// repeat 行：{"key": 目标参数, "repeat": 组名}。
+	repeat, ok := n.Layout[3].(map[string]any)
+	if !ok || repeat["key"] != "rows" || repeat["repeat"] != "branches" {
+		t.Fatalf("layout[3] = %+v", n.Layout[3])
+	}
+	// 组声明：row 模板 + addLabel + addStart + removable。
+	group, ok := n.Groups["branches"].(map[string]any)
+	if !ok || group["addLabel"] != "加一条规则" || group["addStart"] != true || group["removable"] != true {
+		t.Fatalf("groups.branches = %+v", n.Groups["branches"])
+	}
+	row, ok := group["row"].([]any)
+	if !ok || len(row) != 3 {
+		t.Fatalf("groups.branches.row = %+v", group["row"])
+	}
+	// showIf：元素级条件随元素原样下发（limit ← mode=完整）。
+	limit, ok := n.Layout[2].([]any)[0].(map[string]any)
+	if !ok {
+		t.Fatalf("layout[2] = %+v", n.Layout[2])
+	}
+	show, ok := limit["showIf"].(map[string]any)
+	if !ok || show["key"] != "mode" || show["equals"] != "完整" {
+		t.Fatalf("limit.showIf = %+v", limit["showIf"])
+	}
+	// 扫描 JSON 里 layout/groups 键存在（omitempty 不吞已声明的字段）。
+	b, err := json.Marshal(n)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	for _, key := range []string{`"layout":`, `"groups":`} {
+		if !strings.Contains(string(b), key) {
+			t.Fatalf("扫描 JSON 缺少 %s: %s", key, b)
+		}
+	}
+}
+
+// TestScanUILayoutInvalidErrors 钉住新 UI 模型的硬规则：组件白名单、props
+// 白名单与类型、layout 完整性（无未声明/重复/空行）、showIf 引用与运算符、
+// 组模板——错一条整个扫描报错，错误带 文件#函数 与原因。
+func TestScanUILayoutInvalidErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		ui   string
+		want string
+	}{
+		{
+			"component 不在目录",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"widget","label":"x"}]]}`,
+			"不在组件目录",
+		},
+		{
+			"多写 prop",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"text","label":"x","widget":"y"}]]}`,
+			"不接受 prop",
+		},
+		{
+			"缺必填 prop",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"text"}]]}`,
+			"缺少必填 prop",
+		},
+		{
+			"必填 prop 为空串",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"text","label":"  "}]]}`,
+			"不能为空",
+		},
+		{
+			"prop 类型不符",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"text","label":5}]]}`,
+			"必须是字符串",
+		},
+		{
+			"number prop 类型不符",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"number","label":"x","min":"0"}]]}`,
+			"必须是数字",
+		},
+		{
+			"options 空数组",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"dropdown","label":"x","options":[]}]]}`,
+			"必须是字符串数组",
+		},
+		{
+			"dropdown default 不在 options",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"dropdown","label":"x","options":["p","q"],"default":"z"}]]}`,
+			"不在 options 里",
+		},
+		{
+			"number min 大于 max",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"number","label":"x","min":9,"max":1}]]}`,
+			"大于 max",
+		},
+		{
+			"layout 空行",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[]]}`,
+			"是空行",
+		},
+		{
+			"元素缺 key",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"component":"text","label":"x"}]]}`,
+			"缺少 key",
+		},
+		{
+			"key 重复",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"},{"name":"b","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"text","label":"x"}],[{"key":"a","component":"text","label":"y"}]]}`,
+			"重复",
+		},
+		{
+			"元素不是对象",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[5]]}`,
+			"不是元素对象",
+		},
+		{
+			"控件 key 不在 params",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"ghost","component":"text","label":"x"}]]}`,
+			"不在 params 里",
+		},
+		{
+			"控件 key 是输入参数",
+			`{"params":[{"name":"a","role":"in"}],"layout":[[{"key":"a","component":"text","label":"x"}]]}`,
+			"不是配置参数",
+		},
+		{
+			"输入口 key 不是输入参数",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"port","label":"x","dir":"in"}]]}`,
+			"不是输入参数",
+		},
+		{
+			"port dir 非法",
+			`{"params":[{"name":"a","role":"in"}],"layout":[[{"key":"a","component":"port","label":"x","dir":"up"}]]}`,
+			"不合法",
+		},
+		{
+			"装饰元素与参数重名",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"h1","text":"标题"}]]}`,
+			"与参数重名",
+		},
+		{
+			"repeat 缺 key",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"groups":{"g":{"row":[{"key":"x","component":"text","label":"x"}],"addLabel":"加"}},"layout":[{"repeat":"g"}]}`,
+			"缺少 key（组序列化的目标参数名）",
+		},
+		{
+			"repeat 缺组名",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"groups":{"g":{"row":[{"key":"x","component":"text","label":"x"}],"addLabel":"加"}},"layout":[{"key":"a","repeat":""}]}`,
+			"缺少 repeat",
+		},
+		{
+			"repeat 目标不在 params",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"groups":{"g":{"row":[{"key":"x","component":"text","label":"x"}],"addLabel":"加"}},"layout":[{"key":"ghost","repeat":"g"}]}`,
+			"不在 params 里",
+		},
+		{
+			"repeat 目标不是配置参数",
+			`{"params":[{"name":"a","role":"in"}],"groups":{"g":{"row":[{"key":"x","component":"text","label":"x"}],"addLabel":"加"}},"layout":[{"key":"a","repeat":"g"}]}`,
+			"不是配置参数",
+		},
+		{
+			"repeat 组未声明",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"groups":{"g":{"row":[{"key":"x","component":"text","label":"x"}],"addLabel":"加"}},"layout":[{"key":"a","repeat":"ghost"}]}`,
+			"未声明的组",
+		},
+		{
+			"repeat 行字段非法",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"groups":{"g":{"row":[{"key":"x","component":"text","label":"x"}],"addLabel":"加"}},"layout":[{"key":"a","repeat":"g","row":[]}]}`,
+			"repeat 行不接受字段",
+		},
+		{
+			"组未被引用",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"groups":{"g":{"row":[{"key":"x","component":"text","label":"x"}],"addLabel":"加"}},"layout":[[{"key":"a","component":"text","label":"x"}]]}`,
+			"没有被 layout",
+		},
+		{
+			"组重复引用",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"},{"name":"b","hasDefault":true,"defaultText":"1","role":"config"}],"groups":{"g":{"row":[{"key":"x","component":"text","label":"x"}],"addLabel":"加"}},"layout":[{"key":"a","repeat":"g"},{"key":"b","repeat":"g"}]}`,
+			"被 repeat 2 次",
+		},
+		{
+			"组字段非法",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"groups":{"g":{"row":[{"key":"x","component":"text","label":"x"}],"addLabel":"加","min":1}},"layout":[{"key":"a","repeat":"g"}]}`,
+			"不接受字段",
+		},
+		{
+			"组 row 空",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"groups":{"g":{"row":[],"addLabel":"加"}},"layout":[{"key":"a","repeat":"g"}]}`,
+			"必须是非空元素数组",
+		},
+		{
+			"组缺 addLabel",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"groups":{"g":{"row":[{"key":"x","component":"text","label":"x"}]}},"layout":[{"key":"a","repeat":"g"}]}`,
+			"缺少 addLabel",
+		},
+		{
+			"addStart 类型不符",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"groups":{"g":{"row":[{"key":"x","component":"text","label":"x"}],"addLabel":"加","addStart":"是"}},"layout":[{"key":"a","repeat":"g"}]}`,
+			"必须是布尔",
+		},
+		{
+			"组不是对象",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"groups":{"g":5},"layout":[{"key":"a","repeat":"g"}]}`,
+			"不是对象",
+		},
+		{
+			"组行内不允许 output",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"groups":{"g":{"row":[{"key":"x","component":"output","label":"x","type":"JSON"}],"addLabel":"加"}},"layout":[{"key":"a","repeat":"g"}]}`,
+			"组行内不允许 output",
+		},
+		{
+			"组行内不允许出口",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"groups":{"g":{"row":[{"key":"x","component":"port","label":"x","dir":"out"}],"addLabel":"加"}},"layout":[{"key":"a","repeat":"g"}]}`,
+			"组行内不允许出口",
+		},
+		{
+			"组行 showIf 引用不存在",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"groups":{"g":{"row":[{"key":"x","component":"text","label":"x","showIf":{"key":"ghost","equals":"1"}}],"addLabel":"加"}},"layout":[{"key":"a","repeat":"g"}]}`,
+			"引用的 key",
+		},
+		{
+			"showIf 引用不存在",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"},{"name":"b","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"text","label":"x","showIf":{"key":"ghost","equals":"1"}}],[{"key":"b","component":"text","label":"y"}]]}`,
+			"引用的 key",
+		},
+		{
+			"showIf 缺 key",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"text","label":"x","showIf":{"equals":"1"}}]]}`,
+			"缺少 key（被引用的元素）",
+		},
+		{
+			"showIf 两个运算符",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"},{"name":"b","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"text","label":"x"}],[{"key":"b","component":"text","label":"y","showIf":{"key":"a","equals":"1","in":["1"]}}]]}`,
+			"必须恰好一个运算符",
+		},
+		{
+			"showIf 无运算符",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"},{"name":"b","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"text","label":"x"}],[{"key":"b","component":"text","label":"y","showIf":{"key":"a"}}]]}`,
+			"必须恰好一个运算符",
+		},
+		{
+			"showIf 字段非法",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"},{"name":"b","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"text","label":"x"}],[{"key":"b","component":"text","label":"y","showIf":{"key":"a","eq":"1"}}]]}`,
+			"不接受字段",
+		},
+		{
+			"showIf in 空数组",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"},{"name":"b","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"text","label":"x"}],[{"key":"b","component":"text","label":"y","showIf":{"key":"a","in":[]}}]]}`,
+			"必须是非空字符串数组",
+		},
+		{
+			"showIf equals 类型不符",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"},{"name":"b","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"text","label":"x"}],[{"key":"b","component":"text","label":"y","showIf":{"key":"a","equals":1}}]]}`,
+			"必须是字符串",
+		},
+		{
+			"output key 不在 outs 里",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"outs":[{"name":"hit"}],"layout":[[{"key":"a","component":"text","label":"x"}],[{"key":"miss","component":"output","label":"x","type":"JSON"}]]}`,
+			"不在 @ui outs 里",
+		},
+		{
+			"声明出口未覆盖",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"outs":[{"name":"hit"},{"name":"miss"}],"layout":[[{"key":"a","component":"text","label":"x"}],[{"key":"hit","component":"output","label":"x","type":"JSON"}]]}`,
+			"缺少出口",
+		},
+		{
+			"layout 缺少参数",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"},{"name":"b","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"text","label":"x"}]]}`,
+			"缺少参数",
+		},
+		{
+			"layout 类型不符",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":5}`,
+			"JSON 不合法",
+		},
+		{
+			"groups 类型不符",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"groups":5}`,
+			"JSON 不合法",
+		},
+		{
+			"groups 缺 layout",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"groups":{"g":{"row":[{"key":"x","component":"text","label":"x"}],"addLabel":"加"}}}`,
+			"缺少 layout",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, dir, "bad.go", "package nodedemo\n\n// Demo 演示。\n// @ui "+tc.ui+"\nfunc Demo(a string, b string) {}\n")
+			res, err := Scan(dir, "")
+			if err == nil {
+				t.Fatalf("坏 @ui 必须报错，得到节点 %+v", res)
+			}
+			if res != nil {
+				t.Fatalf("报错时不应返回结果: %+v", res)
+			}
+			if !strings.Contains(err.Error(), "bad.go#Demo") || !strings.Contains(err.Error(), "@ui") {
+				t.Fatalf("错误信息应带文件#函数与 @ui: %v", err)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("错误信息应包含 %q: %v", tc.want, err)
+			}
+		})
+	}
+}
+
+// TestScanUILayoutConditionCase 钉住规范 §8 案例①：条件节点的 layout/groups
+// （repeat 目标 rules、无 outs 时出口 key 自由、行内自由字段）是合法输入——
+// 它是 Go 节点零改动的迁移目标。
+func TestScanUILayoutConditionCase(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "condition.go", `package nodedemo
+
+// Condition：规则逐条匹配，命中即透传整包（否则走 other 出口）。
+// @ui {
+//   "name": "Condition",
+//   "description": "Condition：规则逐条匹配，命中即透传整包（否则走 other 出口）。",
+//   "params": [
+//     {"name":"data","type":"map[string]any","hasDefault":false,"defaultText":"","role":"in","help":"上游 JSON"},
+//     {"name":"rules","type":"string","hasDefault":false,"defaultText":"","role":"config","help":"规则"}
+//   ],
+//   "layout": [
+//     [{"key":"data","component":"port","label":"上游数据","dir":"in"}],
+//     {"key":"rules","repeat":"branches"},
+//     [{"key":"other","component":"output","label":"其他","type":"JSON"}]
+//   ],
+//   "groups": {
+//     "branches": {
+//       "row": [
+//         {"key":"name","component":"text","label":"分支名","placeholder":"quietReached"},
+//         {"key":"match","component":"dropdown","label":"组合","options":["all","any"],"default":"all"},
+//         {"key":"field","component":"text","label":"字段","placeholder":"LastActivityAgo"},
+//         {"key":"op","component":"dropdown","label":"操作符","options":["=","!=",">",">=","<","<=","contains","notContains","empty","notEmpty"],"default":"="},
+//         {"key":"value","component":"text","label":"比较值","placeholder":"留空 = 取外接口"}
+//       ],
+//       "addLabel": "加一条规则",
+//       "removable": true
+//     }
+//   }
+// }
+func Condition(data map[string]any, rules string) map[string]any { return nil }
+`)
+	res, err := Scan(dir, "")
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if res.NodeCount != 1 {
+		t.Fatalf("want 1 node, got %d", res.NodeCount)
+	}
+}
+
+// TestScanAllNodesValid 扫全部节点：任何 @ui 校验错误都让测试失败——
+// scripts/check.sh 的裁判步骤直接跑它（扫描器就是唯一裁判）。
+func TestScanAllNodesValid(t *testing.T) {
+	res, err := Scan(filepath.Join("..", "nodelogic"), "")
+	if err != nil {
+		t.Fatalf("节点扫描校验失败: %v", err)
+	}
+	if res.NodeCount == 0 {
+		t.Fatal("扫描结果为空")
+	}
+}
