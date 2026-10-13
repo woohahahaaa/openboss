@@ -9,19 +9,31 @@ import (
 )
 
 // BossQuiet：执行上游传入的 boss_quiet 事件（用户 /boss <分钟> 或 Agent 设置静默阈值）。
-// @name Boss Quiet
-// - @in data：上游整包 JSON（取其中的 sessionID 定位会话；minutes 为静默分钟数）
 //
 // 输出 JSON：action / sessionID / success / detail
+//
+//	@ui {
+//	  "name": "Boss Quiet",
+//	  "description": "BossQuiet：执行上游传入的 boss_quiet 事件（用户 /boss <分钟> 或 Agent 设置静默阈值）。",
+//	  "params": [
+//	    {"name":"data","type":"map[string]any","hasDefault":false,"defaultText":"","role":"in","help":"上游整包 JSON（取其中的 sessionID 定位会话；minutes 为静默分钟数）"}
+//	  ]
+//	}
 func BossQuiet(data map[string]any) map[string]any {
 	return bossTool("boss_quiet", data)
 }
 
 // BossProgress：执行上游传入的 boss_progress 事件（Agent 上报进度）。
-// @name Boss Progress
-// - @in data：上游整包 JSON（sessionID 定位会话；progressPercent 0–100、remainingSeconds 秒）
 //
 // 输出 JSON：action / sessionID / success / detail
+//
+//	@ui {
+//	  "name": "Boss Progress",
+//	  "description": "BossProgress：执行上游传入的 boss_progress 事件（Agent 上报进度）。",
+//	  "params": [
+//	    {"name":"data","type":"map[string]any","hasDefault":false,"defaultText":"","role":"in","help":"上游整包 JSON（sessionID 定位会话；progressPercent 0–100、remainingSeconds 秒）"}
+//	  ]
+//	}
 func BossProgress(data map[string]any) map[string]any {
 	return bossTool("boss_progress", data)
 }
@@ -83,13 +95,18 @@ func pktHost(data map[string]any) string {
 }
 
 // SendReminder：给会话发送一条提醒。
-// @name Send Reminder
-// - @in data：上游整包 JSON（取其中的 sessionID 定位会话）
-//   - @config remindSource=manual：提醒正文来源：supervisor = 设置页的监工提示语文案（发送时按会话渲染变量）/ progress = 设置页的进度汇报提示语文案 / manual = 使用下方提醒文案
-//     @options remindSource=supervisor|progress|manual
-//   - @config remindText=请汇报当前进度：提醒正文（remindSource=manual 时使用）
 //
 // 输出 JSON：action / sessionID / success / detail
+//
+//	@ui {
+//	  "name": "Send Reminder",
+//	  "description": "SendReminder：给会话发送一条提醒。",
+//	  "params": [
+//	    {"name":"data","type":"map[string]any","hasDefault":false,"defaultText":"","role":"in","help":"上游整包 JSON（取其中的 sessionID 定位会话）"},
+//	    {"name":"remindSource","type":"string","hasDefault":true,"defaultText":"manual","role":"config","help":"提醒正文来源：supervisor = 设置页的监工提示语文案（发送时按会话渲染变量）/ progress = 设置页的进度汇报提示语文案 / manual = 使用下方提醒文案","enum":["supervisor","progress","manual"]},
+//	    {"name":"remindText","type":"string","hasDefault":true,"defaultText":"请汇报当前进度","role":"config","help":"提醒正文（remindSource=manual 时使用）"}
+//	  ]
+//	}
 func SendReminder(data map[string]any, remindSource string, remindText string) map[string]any {
 	sessionID := jsonField(data, "sessionID")
 	text := strings.TrimSpace(remindText)
