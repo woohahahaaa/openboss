@@ -21,14 +21,13 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { AppIcon } from '@/components/node/AppIcon';
 import { FunctionNode, type FunctionFlowNode } from '@/components/node/function-node';
 import { paramDisplayLabel } from '@/components/node/param-labels';
-import type { FunctionNodeData } from '@/components/node/function-node';
 import { SearchSpotlightContext, type SearchSpotlightState } from '@/components/node/search-spotlight';
 import { GroupNode, type GroupData, type GroupFlowNode, type GroupSlot } from '@/components/node/group';
 import { ForeachNode } from '@/components/node/foreach-node';
 import { GroupInputNode, GroupOutputNode, type PortNodeData } from '@/components/node/groupBoundary';
 import { AddNodeMenu } from '@/components/node/add-node-menu';
 import { condExternalHandles, condRuleNames } from '@/components/node/route-editor';
-import { buildDefaultGraph, FLOW_FEATURES, hasRequiredCanvasFeatures, isCompatibleLayoutV, LAYOUT_VERSION } from '@/components/node/layout';
+import { FLOW_FEATURES, hasRequiredCanvasFeatures, isCompatibleLayoutV, LAYOUT_VERSION } from '@/components/node/layout';
 import { edgeTypeMismatch } from '@/components/node/port-types';
 import { detectCycleEdgeIds } from '@/components/node/cycle-check';
 import {
@@ -507,6 +506,25 @@ const edgeSeq = useRef(0);
         }) as Node),
         edges: data.edges.map((e: Record<string, unknown>) => ({ ...e }) as Edge),
     });
+    // 取服务器默认画布（「设为默认拓扑」存下的那份，没有则后端内嵌的出厂画布
+    // ——/default-flow 的 GET 由后端解析，见 topologystore.defaultFlowOrBuiltin；
+    // 引擎跑的就是这份）。功能标记校验同存档恢复：老构建存的「设为默认拓扑」
+    // 快照不能把老画布带回来（服务端启动时已清，这里是运行期旧标签页写入的
+    // 兜底）。失败时只回原因——前端不再持有内置默认图副本，调用方据此提示。
+    const fetchServerDefaultFlow = async (): Promise<{ nodes: Node[]; edges: Edge[] } | { error: string }> => {
+        const res = await fetch(DEFAULT_FLOW_URL, { cache: 'no-store' }).catch(() => null);
+        if (!res || !res.ok) return { error: res ? `后端返回 ${res.status}` : '无法连接 Center 后端' };
+        const text = await res.text().catch(() => '');
+        try {
+            const data = JSON.parse(text);
+            if (Array.isArray(data.nodes) && Array.isArray(data.edges) && hasRequiredCanvasFeatures(data.features) && data.nodes.length > 0) {
+                return normalizeFlow(data);
+            }
+            return { error: '默认画布为空或缺必需功能标记' };
+        } catch {
+            return { error: '默认画布数据损坏' };
+        }
+    };
 
     // ---------------------------------------------------------------------------
     // 版本管理（后端唯一存储 /api/ui/topology/versions）：把当前画布快照存为
@@ -1240,29 +1258,6 @@ const edgeSeq = useRef(0);
             }),
         );
     }, []);
-
-    const makeDefaultData = useCallback(
-        (fn: ScannedNode, id: string, values: Record<string, string> = {}): FunctionNodeData & Record<string, unknown> => {
-            values = presetSheetValues(fn, values);
-            const routeHandles = fn.name === 'Condition' ? condRuleNames(values['rules']) : undefined;
-            return {
-                node: fn,
-                values,
-                routeHandles,
-                // Session Sheet：默认图里配了「读取字段」即只读查询节点 → 显式 read；
-                // 只插配置了「写入字段」→ write；什么都不配 → 推断。
-                sheetMode:
-                    fn.name === 'Session Sheet' && (values['readFields'] ?? '').trim()
-                        ? ('read' as const)
-                        : undefined,
-                onConfigChange: (param: string, value: string) => setConfig(id, param, value),
-                onRemove: () => removeNode(id),
-                onSetSheetMode: (mode: 'read' | 'write' | 'delete') => setSheetMode(id, mode),
-                onRename: (title: string) => renameNodeTitle(id, title),
-            } as FunctionNodeData & Record<string, unknown>;
-        },
-        [setConfig, removeNode, renameNodeTitle],
-    );
 
     // 添加一个节点实例：id 取第一个未占用的 #n 编号（同名节点可多次添加，
     // 不再因画布上已有同类节点而静默拒绝）；右键菜单在光标处落点。
@@ -2479,7 +2474,8 @@ const edgeSeq = useRef(0);
         window.setTimeout(() => void fitView({ padding: 0.15, duration: 300, maxZoom: 1 }), 60);
     };
 
-    // 扫描结果变化（首次/重扫）→ 先取后端画布：有则恢复，无则铺默认图并回写后端。
+    // 扫描结果变化（首次/重扫）→ 先取后端画布：有则恢复，无则取服务器默认图
+    // 并回写后端；服务器默认也取不到就留空并提示（绝不铺前端内置图）。
     // 后端是唯一存储：加载即 GET，修改即 PUT，前端零缓存零兜底。
     useEffect(() => {
         let cancelled = false;
@@ -2501,149 +2497,26 @@ const edgeSeq = useRef(0);
                         return;
                     }
                 } catch {
-                    /* 后端数据损坏 → 铺默认图 */
+                    /* 后端数据损坏 → 重建默认图 */
                 }
             }
-            // 画布需要重建：先取服务器默认（「设为默认拓扑」存下的那份，没有则
+            // 画布需要重建：取服务器默认（「设为默认拓扑」存下的那份，没有则
             // 服务器内嵌的出厂画布——/default-flow 的 GET 由后端解析，见
-            // topologystore.defaultFlowOrBuiltin）。引擎跑的就是这份；
-            // 前端 layout.ts 快照可能滞后，只在这条请求失败时才回落。
-            const defText = await fetch(DEFAULT_FLOW_URL, { cache: 'no-store' })
-                .then((r) => (r.ok ? r.text() : ''))
-                .catch(() => '');
+            // topologystore.defaultFlowOrBuiltin）。引擎跑的就是这份；取不到
+            // 就留空画布并提示——绝不铺前端内置图、绝不回写空画布。
+            const restored = await fetchServerDefaultFlow();
             if (cancelled) return;
-            if (defText) {
-                try {
-                    const defData = JSON.parse(defText);
-                    // 服务器默认图同样校验功能标记：老构建存的「设为默认拓扑」
-                    // 快照不能把老画布带回来（服务端启动时已清，这里是运行期
-                    // 旧标签页写入的兜底）；不齐则回落到前端内置默认图。
-                    if (Array.isArray(defData.nodes) && Array.isArray(defData.edges) && hasRequiredCanvasFeatures(defData.features) && defData.nodes.length > 0) {
-                        const restored = normalizeFlow(defData);
-                        layoutVRef.current = LAYOUT_VERSION;
-                        applyRestored(restored);
-                        // 默认拓扑生效后回写为当前画布：下次直接走正常恢复路径。
-                        persistFlow(restored.nodes, restored.edges);
-                        return;
-                    }
-                } catch {
-                    /* 默认拓扑损坏 → 回内置默认图 */
-                }
+            if ('error' in restored) {
+                pushNotification({
+                    text: `画布载入失败：后端默认画布不可用（${restored.error}）。请确认 Center 在运行，然后刷新页面。`,
+                    kind: 'error',
+                });
+                return;
             }
-            // 服务器默认也取不到（断网/未生成）→ 只用前端内置快照兜底。
-            const { instances, edges: defaultEdges, groups, containers, loops } = buildDefaultGraph(scanned);
-            // 铺默认图 → 画布版本 = 当前布局版本。
             layoutVRef.current = LAYOUT_VERSION;
-            const nextNodes: FunctionFlowNode[] = [];
-            for (const inst of instances) {
-                const fn = scanned.find((s) => s.id === inst.fnId);
-                if (!fn) continue;
-                nextNodes.push({
-                    id: inst.id,
-                    type: 'function' as const,
-                    zIndex: 2,
-                    position: inst.position,
-                    data: {
-                        ...makeDefaultData(fn, inst.id, inst.values ?? {}),
-                        ...(inst.customTitle ? { customTitle: inst.customTitle } : {}),
-                    },
-                });
-            }
-            let allNodes: Node[] = nextNodes;
-            let allEdges: Edge[] = defaultEdges.map((e) => {
-                edgeSeq.current += 1;
-                return {
-                    id: `d${edgeSeq.current}`,
-                    source: e.source,
-                    target: e.target,
-                    sourceHandle: e.sourceHandle ?? 'out',
-                    targetHandle: e.targetHandle,
-                } satisfies Edge;
-            });
-            // 物化顺序：循环容器 → 编组 → foreach 容器。循环体到外面的透传边先
-            // 落成「循环卡片 → 目标」，编组再把它接进组入口；容器最后物化，数组口
-            // 才能接到组卡片的输入槽上。
-            for (const ld of loops ?? []) {
-                const kids = new Set(ld.children);
-                allNodes = allNodes.map((n) => (kids.has(n.id) ? { ...n, data: { ...n.data, parent: ld.id } } : n));
-                allNodes.push({
-                    id: ld.id,
-                    type: 'foreach' as const,
-                    zIndex: 1,
-                    position: ld.position,
-                    data: {
-                        title: ld.title,
-                        customTitle: ld.customTitle,
-                        children: ld.children,
-                        loopKind: true,
-                        values: ld.values,
-                        parent: ld.parent,
-                        onUngroup: (gid: string) => ungroupById(gid),
-                        onRename: (gid: string, title: string) => renameNodeTitle(gid, title),
-                        onConfigChange: (param: string, value: string) => setLoopValue(ld.id, param, value),
-                    },
-                });
-                // 内置数据口 + 跳出口；循环体到容器外的线自动物化成透传口。
-                const memberNodes = allNodes.filter((n) => kids.has(n.id));
-                const { ports: lPorts, extraEdges: lEdges, reconnectedEdges: lReEdges } = materializeContainerPorts(ld.id, ld.position, memberNodes, allEdges, true, allNodes.filter(isPortNode));
-                allNodes = [...allNodes, ...lPorts];
-                allEdges = [...lReEdges, ...lEdges];
-            }
-            for (const g of groups ?? []) {
-                const kids = new Set(g.children);
-                allNodes = allNodes.map((n) =>
-                    kids.has(n.id) ? { ...n, data: { ...n.data, parent: g.id } } : n,
-                );
-                allNodes.push({
-                    id: g.id,
-                    type: 'group' as const,
-                    zIndex: 1,
-                    position: g.position,
-                    data: {
-                        title: g.title,
-                        children: g.children,
-                        locked: g.locked,
-                        onUngroup: (gid: string) => ungroupById(gid),
-                        onRename: (gid: string, title: string) => renameGroup(gid, title),
-                    },
-                });
-                // 物化端口：从默认推导的 inputs/outputs 生成端口节点 + 内部边，并重接外部边。
-                const members = allNodes.filter((n) => kids.has(n.id)) as Node[];
-                const { ports, extraEdges, reconnectedEdges } = materializePortsForGroup(g.id, members, g.inputs, g.outputs, allEdges);
-                allNodes = [...allNodes, ...ports];
-                allEdges = [...reconnectedEdges, ...extraEdges];
-            }
-            for (const cd of containers ?? []) {
-                const kids = new Set(cd.children);
-                allNodes = allNodes.map((n) => (kids.has(n.id) ? { ...n, data: { ...n.data, parent: cd.id } } : n));
-                allNodes.push({
-                    id: cd.id,
-                    type: 'foreach' as const,
-                    zIndex: 1,
-                    position: cd.position,
-                    data: {
-                        title: cd.title,
-                        customTitle: cd.customTitle,
-                        children: cd.children,
-                        arrayField: cd.arrayField,
-                        parent: cd.parentGroup,
-                        onUngroup: (gid: string) => ungroupById(gid),
-                        onRename: (gid: string, title: string) => renameGroup(gid, title),
-                        onConfigChange: (param: string, value: string) => setForeachField(cd.id, param, value),
-                    },
-                });
-                // 内部端口：数组输入（连根成员）+ 透传输出；容器自身入/出边改接到 slot。
-                const memberNodes = allNodes.filter((n) => kids.has(n.id));
-                const { ports: cPorts, extraEdges: cEdges, reconnectedEdges: cReEdges } = materializeContainerPorts(cd.id, cd.position, memberNodes, allEdges, false, allNodes.filter(isPortNode));
-                allNodes = [...allNodes, ...cPorts];
-                allEdges = [...cReEdges, ...cEdges];
-            }
-            const finalEdges = dedupeEdges(allEdges);
-            setNodes(allNodes);
-            setEdges(finalEdges);
-            window.setTimeout(() => void fitView({ padding: 0.15, duration: 300, maxZoom: 1 }), 60);
-            // 后端成为唯一存储：默认图铺完立刻回写，后续各端打开都恢复这一份。
-            persistFlow(allNodes, finalEdges);
+            applyRestored(restored);
+            // 默认拓扑生效后回写为当前画布：下次直接走正常恢复路径。
+            persistFlow(restored.nodes, restored.edges);
         })();
         return () => {
             cancelled = true;
@@ -3397,113 +3270,18 @@ const edgeSeq = useRef(0);
                     onAddLoop={addLoop}
                     onAddPort={(dir: 'in' | 'out') => addPort(focusTop!, dir)}
                     onDefault={() => {
-                        // 重放默认图：清掉当前,再按设计摆位并预拉线
-                        clearAll();
-                        window.setTimeout(() => {
-                            const { instances, edges: defaultEdges, groups, containers, loops } = buildDefaultGraph(scanned);
-                            // 重放默认图 → 重新打上当前布局版本。
-                            layoutVRef.current = LAYOUT_VERSION;
-                            const nextNodes: FunctionFlowNode[] = [];
-                            for (const inst of instances) {
-                                const fn = scanned.find((s) => s.id === inst.fnId);
-                                if (!fn) continue;
-                                nextNodes.push({
-                                    id: inst.id,
-                                    type: 'function' as const,
-                                    zIndex: 2,
-                                    position: inst.position,
-                                    data: {
-                                        ...makeDefaultData(fn, inst.id, inst.values ?? {}),
-                                        ...(inst.customTitle ? { customTitle: inst.customTitle } : {}),
-                                    },
-                                });
+                        // 重放默认图：先取服务器默认（引擎跑的就是这份），取到才清
+                        // 当前画布——请求失败绝不动用户画布，也不再回落到前端内置图。
+                        void (async () => {
+                            const restored = await fetchServerDefaultFlow();
+                            if ('error' in restored) {
+                                pushNotification({ text: `重放默认图失败：${restored.error}（画布未改动）`, kind: 'error' });
+                                return;
                             }
-                            let allNodes: Node[] = nextNodes;
-                            let allEdges: Edge[] = defaultEdges.map((e) => {
-                                edgeSeq.current += 1;
-                                return {
-                                    id: `d${edgeSeq.current}`,
-                                    source: e.source,
-                                    target: e.target,
-                                    sourceHandle: e.sourceHandle ?? 'out',
-                                    targetHandle: e.targetHandle,
-                                } satisfies Edge;
-                            });
-                            for (const gd of groups ?? []) {
-                                const kids = new Set(gd.children);
-                                allNodes = (allNodes as FunctionFlowNode[]).map((n) =>
-                                    kids.has(n.id) ? { ...n, data: { ...n.data, parent: gd.id } } : n,
-                                );
-                                allNodes.push({
-                                    id: gd.id,
-                                    type: 'group' as const,
-                                    zIndex: 1,
-                                    position: gd.position,
-                                    data: {
-                                        title: gd.title,
-                                        children: gd.children,
-                                        onUngroup: (gId: string) => ungroupById(gId),
-                                        onRename: (gId: string, title: string) => renameGroup(gId, title),
-                                    },
-                                });
-                                const members = allNodes.filter((n) => kids.has(n.id)) as Node[];
-                                const { ports, extraEdges, reconnectedEdges } = materializePortsForGroup(gd.id, members, gd.inputs, gd.outputs, allEdges);
-                                allNodes = [...allNodes, ...ports];
-                                allEdges = [...reconnectedEdges, ...extraEdges];
-                            }
-                            for (const ld of loops ?? []) {
-                                const kids = new Set(ld.children);
-                                allNodes = allNodes.map((n) => (kids.has(n.id) ? { ...n, data: { ...n.data, parent: ld.id } } : n));
-                                allNodes.push({
-                                    id: ld.id,
-                                    type: 'foreach' as const,
-                                    zIndex: 1,
-                                    position: ld.position,
-                                    data: {
-                                        title: ld.title,
-                                        children: ld.children,
-                                        loopKind: true,
-                                        values: ld.values,
-                                        parent: ld.parent,
-                                        onUngroup: (gid: string) => ungroupById(gid),
-                                        onRename: (gid: string, title: string) => renameGroup(gid, title),
-                                        onConfigChange: (param: string, value: string) => setLoopValue(ld.id, param, value),
-                                    },
-                                });
-                                // 内置数据口 + 跳出口；循环体到容器外的线自动物化成透传口。
-                                const memberNodes = allNodes.filter((n) => kids.has(n.id));
-                                const { ports: lPorts, extraEdges: lEdges, reconnectedEdges: lReEdges } = materializeContainerPorts(ld.id, ld.position, memberNodes, allEdges, true, allNodes.filter(isPortNode));
-                                allNodes = [...allNodes, ...lPorts];
-                                allEdges = [...lReEdges, ...lEdges];
-                            }
-                            for (const cd of containers ?? []) {
-                                const kids = new Set(cd.children);
-                                allNodes = allNodes.map((n) => (kids.has(n.id) ? { ...n, data: { ...n.data, parent: cd.id } } : n));
-                                allNodes.push({
-                                    id: cd.id,
-                                    type: 'foreach' as const,
-                                    zIndex: 1,
-                                    position: cd.position,
-                                    data: {
-                                        title: cd.title,
-                                        children: cd.children,
-                                        arrayField: cd.arrayField,
-                                        parent: cd.parentGroup,
-                                        onUngroup: (gid: string) => ungroupById(gid),
-                                        onRename: (gid: string, title: string) => renameGroup(gid, title),
-                                        onConfigChange: (param: string, value: string) => setForeachField(cd.id, param, value),
-                                    },
-                                });
-                                // 内部端口：数组输入（连根成员）+ 透传输出；容器自身入/出边改接到 slot。
-                                const memberNodes = allNodes.filter((n) => kids.has(n.id));
-                                const { ports: cPorts, extraEdges: cEdges, reconnectedEdges: cReEdges } = materializeContainerPorts(cd.id, cd.position, memberNodes, allEdges, false, allNodes.filter(isPortNode));
-                                allNodes = [...allNodes, ...cPorts];
-                                allEdges = [...cReEdges, ...cEdges];
-                            }
-                            setNodes(allNodes);
-                            setEdges(dedupeEdges(allEdges));
-                            void fitView({ padding: 0.15, duration: 300, maxZoom: 1 });
-                        }, 0);
+                            clearAll();
+                            applyRestored(restored);
+                            persistFlow(restored.nodes, restored.edges);
+                        })();
                     }}
                     hasDefault={grouped.length > 0}
                     inGroup={Boolean(focusTop)}

@@ -3,10 +3,10 @@ package nodelogic
 import "github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
 
 // SubsessionCheck：按 host + agent + parentSessionID 在整张会话活动表里找
-// 直接子会话，统计其中处于 working / subsession_working 的个数。
+// 直接子会话，统计其中仍活跃的个数（按生命周期类别 active/waiting，不看状态名）。
 // @name Subsession Check
-// - @in data：上游整包 JSON（身份三键 sessionID / agent / host；缺 agent/host
-//   时按 sessionID 从活动表补全）
+//   - @in data：上游整包 JSON（身份三键 sessionID / agent / host；缺 agent/host
+//     时按 sessionID 从活动表补全）
 //
 // 输出 JSON：count / hasActive / sessionID / agent / host（身份三键原样带出，
 // 供下游写表定位）

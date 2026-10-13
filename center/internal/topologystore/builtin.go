@@ -11,13 +11,11 @@ import _ "embed"
 // first activity, so a fresh install works out of the box (and keeps working
 // when the dashboard is closed).
 //
-// Regeneration: the file is a snapshot of the current default canvas, the same
-// data the web layout defaults build. Regenerate it together with
-// web/src/components/node/layout.ts via the exporter script (it fetches the
-// live canvas from a running Center), e.g.:
+// Regeneration: the file is a snapshot of the current default canvas, and it is
+// the single source of that canvas — the web UI no longer keeps its own copy
+// (web/src/components/node/layout.ts carries only the layout/feature contract).
+// Regenerate it by dumping the live canvas from a running Center, e.g.:
 //
-//	python3 web/scripts/gen-default-graph.py --write
-//	# then refresh this file from the running canvas:
 //	python3 - <<'PY'
 //	import json, urllib.request
 //	flow = json.loads(urllib.request.urlopen("http://127.0.0.1:18799/api/ui/topology/flow", timeout=10).read())
