@@ -5,9 +5,9 @@
 // 容器内部成员在容器外不可见（与编组/foreach 同一套 children/parent 结构，
 // 双击进入编辑）。
 //
-// 卡片用白色/高亮的实线样式（淡蓝）与普通编组（虚线淡绿）区分：它是入口，
-// 不是普通容器。角色与周期参数全部来自扫描定义（data.node 的
-// role/triggerKind/periodParam），不按名字硬编码——见 node-ui.ts。
+// 卡片用白底 + 中性灰实线样式与普通编组（虚线淡绿）区分：它是入口，
+// 不是普通容器（形态区分，不用蓝色）。角色与周期参数全部来自扫描定义
+// （data.node 的 role/triggerKind/periodParam），不按名字硬编码——见 node-ui.ts。
 //
 // 数据契约（画布 JSON）：
 //   type: "trigger"
@@ -62,14 +62,14 @@ export interface TriggerData {
 
 export type TriggerFlowNode = Node<TriggerData & Record<string, unknown>, 'trigger'>;
 
-// 触发器容器专用色（高亮白/淡蓝实线）：与普通编组（虚线淡绿）、foreach（虚线淡绿）
-// 区分——它是工作流的入口。
-const accentRing = 'border-sky-400/80 bg-card';
-const accentHead = 'bg-sky-500/10';
-const accentText = 'text-sky-700';
-// 端口 handle：贴卡片左/右边框（触发器容器沿用编组的虚线灰口）。
+// 触发器容器专用色（白底 + 中性灰实线）：与普通编组（虚线淡绿）、foreach（虚线淡绿）
+// 区分——它是工作流的入口：形态上是「实线 + 白底」，配色保持中性（灰/白，不用蓝）。
+const accentRing = 'border-border bg-card';
+const accentHead = 'bg-card';
+const accentText = 'text-foreground/80';
+// 端口 handle：贴卡片左/右边框；实线中性口（编组的虚线灰口才是容器通用形态）。
 const handleCls =
-    '!size-3 !rounded-full !border-2 !border-dashed !border-sky-400/60 !bg-background nodrag';
+    '!size-3 !rounded-full !border-2 !border-solid !border-primary !bg-background nodrag';
 
 function TriggerHandle({ type, id }: { type: 'target' | 'source'; id: string }) {
     const isIn = type === 'target';
@@ -106,20 +106,20 @@ export function TriggerNode({ data, selected, id }: NodeProps<TriggerFlowNode>) 
             className={cn(
                 'w-[300px] overflow-visible gap-0 border-2 border-solid py-0',
                 accentRing,
-                selected ? 'ring-4 ring-ring/70' : 'ring-1 ring-sky-400/30',
+                selected ? 'ring-4 ring-ring/70' : 'ring-1 ring-border/60',
                 spotlightKeys && 'search-flash-card',
             )}
         >
             <CardHeader className={cn('grid-cols-[minmax(0,1fr)] gap-0 rounded-t-xl px-3 py-2', accentHead)}>
                 <div className="flex min-w-0 items-center gap-2">
-                    <span aria-hidden="true" className={cn('inline-flex size-4 shrink-0 items-center justify-center rounded-full', 'bg-sky-500/15')}>
+                    <span aria-hidden="true" className={cn('inline-flex size-4 shrink-0 items-center justify-center rounded-full', 'bg-muted')}>
                         {isTimer ? (
-                            <Clock className="size-2.5 text-sky-600" aria-hidden="true" />
+                            <Clock className="size-2.5 text-muted-foreground" aria-hidden="true" />
                         ) : (
-                            <Zap className="size-2.5 text-sky-600" aria-hidden="true" />
+                            <Zap className="size-2.5 text-muted-foreground" aria-hidden="true" />
                         )}
                     </span>
-                    <span className="shrink-0 rounded bg-sky-500/15 px-1 py-px font-mono text-[9px] font-semibold text-sky-700" title="触发器容器：工作流的根">
+                    <span className="shrink-0 rounded bg-muted px-1 py-px font-mono text-[9px] font-semibold text-muted-foreground" title="触发器容器：工作流的根">
                         触发器
                     </span>
                     {editingTitle ? (
@@ -263,8 +263,9 @@ export function TriggerNode({ data, selected, id }: NodeProps<TriggerFlowNode>) 
                 <DerivedParamsSection
                     rows={data.derivedParams ?? []}
                     onChange={data.onDerivedParamChange}
+                    neutral
                 />
-                <div className="relative flex items-center gap-1.5 border-t border-border bg-sky-500/5 px-3 py-2 text-xs text-muted-foreground">
+                <div className="relative flex items-center gap-1.5 border-t border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                     双击进入内部编辑（触发器容器本身不会因「不在触发器内」被标红）
                 </div>
             </CardContent>

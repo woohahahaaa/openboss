@@ -64,9 +64,12 @@ export interface GroupData {
 export function DerivedParamsSection({
     rows,
     onChange,
+    neutral,
 }: {
     rows: DerivedParamRow[];
     onChange?: (memberId: string, param: string, value: string) => void;
+    /** 中性配色（触发器卡片的「白底」主题用）；默认沿用 sky 高亮。 */
+    neutral?: boolean;
 }) {
     const [open, setOpen] = useState(true);
     if (!Array.isArray(rows) || rows.length === 0) return null;
@@ -78,7 +81,7 @@ export function DerivedParamsSection({
         else groups.push({ memberId: r.memberId, label: r.memberLabel, name: r.memberName, rows: [r] });
     }
     return (
-        <section className="border-b border-border bg-sky-500/5 py-2">
+        <section className={cn('border-b border-border py-2', neutral ? 'bg-muted/30' : 'bg-sky-500/5')}>
             <button
                 type="button"
                 onClick={() => setOpen((v) => !v)}
@@ -86,7 +89,7 @@ export function DerivedParamsSection({
                 aria-expanded={open}
                 title={open ? '收起内部参数' : '展开内部参数'}
             >
-                <SlidersHorizontal className="size-3 shrink-0 text-sky-600" />
+                <SlidersHorizontal className={cn('size-3 shrink-0', neutral ? 'text-muted-foreground' : 'text-sky-600')} />
                 内部参数
                 <span className="ml-auto font-mono text-[9px] normal-case text-muted-foreground/60">{rows.length} 项</span>
                 <ChevronDown className={cn('size-3 shrink-0 transition-transform', !open && '-rotate-90')} />
