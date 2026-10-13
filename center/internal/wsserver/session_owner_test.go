@@ -45,11 +45,12 @@ func TestObservedFrameStampsRegisteredEyeIDNotFrameClaim(t *testing.T) {
 	}
 }
 
-// TestRejectedObservationDoesNotStamp pins that a non-owning eye's frame —
-// rejected by the pairing gate even though it passes the group selection —
-// never rewrites the session's owner.
-func TestRejectedObservationDoesNotStamp(t *testing.T) {
-	// Given — two eyes of one agent+host group; the first one owns S1.
+// TestLatestObservationTakesOverAndStamps pins the latest-reporter rule: a
+// later report of the same session from another eye rebinds the session and
+// rewrites its owner column with that connection's registered identity; the
+// frame's own eyeID claim still never overrides the registration.
+func TestLatestObservationTakesOverAndStamps(t *testing.T) {
+	// Given — two registered eyes of one agent+host group.
 	stamps := make(chan [2]string, 8)
 	s := New(Config{OnSessionEye: func(sessionID, eyeID string) {
 		stamps <- [2]string{sessionID, eyeID}
@@ -60,9 +61,8 @@ func TestRejectedObservationDoesNotStamp(t *testing.T) {
 		t.Fatal("selection failed")
 	}
 
-	// When — the owner observes S1 first, and only then the other eye reports
-	// the same session (frames from different connections are dispatched
-	// concurrently, so the owner's observation must land before the other's).
+	// When — the owner observes S1 first and then the other eye reports the
+	// same session.
 	writeEvent(t, wsOwner, protocol.EventAgentTextOutput, "S1", protocol.ActiveTextDetail{})
 	select {
 	case got := <-stamps:
@@ -73,21 +73,18 @@ func TestRejectedObservationDoesNotStamp(t *testing.T) {
 		t.Fatal("owner observation was not stamped")
 	}
 	writeEvent(t, wsOther, protocol.EventAgentTextOutput, "S1", protocol.ActiveTextDetail{})
-	writeEvent(t, wsOwner, protocol.EventAgentTextOutput, "S2", protocol.ActiveTextDetail{})
 
-	// Then — the barrier stamp proves the other eye's frame stamped nothing.
+	// Then — the latest reporter took the session over and restamped it.
 	select {
 	case got := <-stamps:
-		if got != [2]string{"S2", "owner-eye"} {
-			t.Fatalf("barrier stamp = (%q,%q), want (S2,owner-eye)", got[0], got[1])
+		if got != [2]string{"S1", "other-eye"} {
+			t.Fatalf("takeover stamp = (%q,%q), want (S1,other-eye)", got[0], got[1])
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("barrier observation was not stamped")
+		t.Fatal("latest reporter did not stamp the session")
 	}
-	select {
-	case got := <-stamps:
-		t.Fatalf("non-owning eye stamped the session: (%q,%q)", got[0], got[1])
-	default:
+	if got := connEyeID(s.getPairedEye("S1")); got != "other-eye" {
+		t.Fatalf("paired eye = %q, want other-eye", got)
 	}
 }
 

@@ -136,6 +136,7 @@ func TestRequestSessionGetForHostFallbackNullIsOwnerUnreachable(t *testing.T) {
 	// Given — the sheet recorded an owner eye that has no live connection,
 	// and a same-host eye is the only one reachable.
 	s := New(ownerEyeConfig("owner-eye"))
+	s.sleep = func(time.Duration) {} // the 1s owner-lookup retries run instantly
 	wsFallback := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", HostID: protocol.HostID(testStampedHost), EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "fallback", EyeID: "fallback-eye"})
 	if !selectTestEye(s, "opencode", 100) {
 		t.Fatal("selection failed")

@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -337,6 +338,14 @@ type Server struct {
 	pairedEyeStates map[string]*pairedEyeState
 	observationSeq  uint64
 	now             func() time.Time
+	// sleep pauses between owner-eye lookup retries (the 1s × 5 wait before the
+	// same-process fallback). time.Sleep in production; tests replace it so the
+	// policy runs instantly.
+	sleep func(time.Duration)
+	// sessionEyeFallback marks sessions whose Session Sheet eyeID was written by
+	// the same-process fallback rather than by a real report, so that fallback
+	// eye's "session not found" answer is never trusted as authoritative.
+	sessionEyeFallback map[string]bool
 
 	// projectResolver looks up the agent-reported project for a session
 	// (from the sheet), used to stamp DebugEvent.Project. nil falls back
@@ -409,6 +418,7 @@ func New(cfg Config) *Server {
 		sessionAgent:          loadedAgents,
 		sessionAgentPersisted: cloneStringMap(loadedAgents),
 		pairedEyeStates:       make(map[string]*pairedEyeState),
+		sessionEyeFallback:    make(map[string]bool),
 		boundPrt:              cfg.Port,
 		now:                   time.Now,
 	}
@@ -1604,11 +1614,10 @@ func (s *Server) hookAttributedTarget(sessionID string) *conn {
 }
 
 // SendToPairedEye marshals payload and writes it only to the eye that serves
-// the session. The target is resolved per interaction: the recorded paired
-// eye while it is still connected and selected; when that eye went away or
-// the selection moved, the pairing is migrated to a live eye first and every
-// subsequent interaction keeps using it. A session with no paired eye at all
-// still reports ErrNoPairedEye — guessing a target for an unknown session
+// the session. The target is resolved per interaction by resolveSendTarget:
+// the recorded owner eye first (with the owner-lookup retry/fallback policy),
+// then the legacy pairing/attribution resolution. A session with no target at
+// all still reports ErrNoPairedEye — guessing a target for an unknown session
 // risks duplicate injection across workspaces.
 func (s *Server) SendToPairedEye(sessionID, frameType string, payload any) error {
 	raw, err := json.Marshal(payload)
@@ -1616,7 +1625,7 @@ func (s *Server) SendToPairedEye(sessionID, frameType string, payload any) error
 		return fmt.Errorf("wsserver: encode %s payload: %w", frameType, err)
 	}
 	env := protocol.Envelope{Type: frameType, TS: protocol.Now(), Payload: raw}
-	target := s.resolveSendTarget(sessionID)
+	target := s.resolveSendTarget(context.Background(), sessionID)
 	if target == nil {
 		s.captureResult(nil, sessionID, frameType, debuglog.ResultNotFound, fmt.Sprintf("会话 %s 无可用插件，命令未发送", sessionID))
 		return ErrNoPairedEye
@@ -1630,37 +1639,51 @@ func (s *Server) SendToPairedEye(sessionID, frameType string, payload any) error
 }
 
 // resolveSendTarget resolves the single eye a session interaction goes to.
-// The recorded paired eye is authoritative while it is connected and still
-// part of the selected process; otherwise the pairing is migrated once (see
-// migrateSendTarget) and the new eye is used from then on. Sessions that
-// never had a pairing are reported as unroutable — guessing a target for an
-// unknown session risks duplicate injection across workspaces. A session
-// that DID have a pairing (disconnected, or the process selection moved and
-// cleared it) is migrated instead, so interactions keep flowing after a
-// switch.
-func (s *Server) resolveSendTarget(sessionID string) *conn {
+// The session's recorded owner eye is the authoritative target: it is looked
+// up with the owner-lookup policy (exact identity first, retried once per
+// second, then the same-process project-slot fallback — see
+// resolveRecordedEye). Everything else is the legacy resolution kept for
+// sessions that never reported an owner: pair-mode off routes by the
+// attributed agent, a remembered pairing is migrated once when it went stale,
+// and a session with no record at all stays unroutable — guessing a target for
+// an unknown session risks duplicate injection across workspaces.
+func (s *Server) resolveSendTarget(ctx context.Context, sessionID string) *conn {
+	sessionAgent := s.sessionAgentResolved(sessionID)
+	// The session's recorded owner eye — the eyeID its frames carried, kept on
+	// the Session Sheet — is the authoritative send target. Only a connected,
+	// selected connection of that exact identity qualifies; when it cannot be
+	// found, the lookup waits 1s between five attempts and then accepts a
+	// same-process eye whose eyeID differs only in the project slot.
+	if eyeID := s.recordedSessionEye(sessionID); eyeID != "" {
+		if c := s.resolveRecordedEye(ctx, sessionID, eyeID, "", ""); c != nil {
+			return c
+		}
+	}
+	return s.resolveLegacySendTarget(sessionID, sessionAgent)
+}
+
+// sessionAgentResolved returns the session's attributed agent, consulting the
+// persisted resolver when the in-memory table has no entry (a session restored
+// from the sheet after a Center restart) and caching the answer so the table
+// converges and persists.
+func (s *Server) sessionAgentResolved(sessionID string) string {
 	sessionAgent := s.sessionAgentFor(sessionID)
 	if sessionAgent == "" && s.cfg.Attribution != nil {
-		// Attribution lost across a restart (the in-memory table is rebuilt
-		// from activity, but sessions persisted in the sheet have no entry
-		// until they report again). Ask the resolver, then cache the answer
-		// so the table converges and persists.
 		if agent, ok := s.cfg.Attribution(sessionID); ok && agent != "" {
 			s.pairedEyeMu.Lock()
 			s.setSessionAgentLocked(sessionID, agent)
 			s.pairedEyeMu.Unlock()
-			sessionAgent = agent
+			return agent
 		}
 	}
-	// The session's recorded owner eye — the eyeID its frames carried, kept on
-	// the Session Sheet — is the authoritative send target. Only a connected,
-	// selected connection of that exact identity qualifies; anything else falls
-	// through to the legacy pairing/attribution resolution below.
-	if eyeID := s.recordedSessionEye(sessionID); eyeID != "" {
-		if c := s.connByEyeID("", eyeID); c != nil && s.isSelectedConn(c) {
-			return c
-		}
-	}
+	return sessionAgent
+}
+
+// resolveLegacySendTarget is the resolution used when no recorded owner eye
+// serves the session: pair-mode off routes by the attributed agent; a
+// remembered pairing is used while it is live and migrated once when it went
+// stale; a session that never had a pairing is reported as unroutable.
+func (s *Server) resolveLegacySendTarget(sessionID, sessionAgent string) *conn {
 	// Pair-mode switch OFF for this agent: no pairing is in play, so route by
 	// the session's attributed agent to any live eye of that agent (same
 	// semantics as hook-attributed routing but applied to every agent). This
@@ -1696,6 +1719,176 @@ func (s *Server) resolveSendTarget(sessionID string) *conn {
 		stale = s.recordedPairedEye(sessionID)
 	}
 	return s.migrateSendTarget(sessionID, stale)
+}
+
+// Owner-eye lookup policy (product rule): an eye that is not found right now
+// may be mid-reconnect, so the exact lookup is retried once per second, five
+// attempts in total. When it is still not found, any connected eye of the same
+// agent process — same `${hostID}_${agentPID}_` prefix, different project
+// slot — is accepted and remembered as the session's binding.
+const (
+	eyeLookupAttempts   = 5
+	eyeLookupRetryDelay = time.Second
+)
+
+// resolveRecordedEye resolves a session's recorded owner eyeID to a live,
+// selected connection. The exact identity is tried first (agent and host
+// filter the match when non-empty), with eyeLookupAttempts attempts spaced one
+// second apart. After the attempts a same-process eye of another project slot
+// is accepted; that binding is written back (memory + Session Sheet) so later
+// interactions skip the wait, and is marked as a fallback so its "session not
+// found" answer is never treated as authoritative. nil when nothing matches.
+func (s *Server) resolveRecordedEye(ctx context.Context, sessionID, eyeID, agent, host string) *conn {
+	for attempt := 0; attempt < eyeLookupAttempts; attempt++ {
+		if c := s.exactEyeByID(eyeID, agent, host); c != nil {
+			return c
+		}
+		if attempt == eyeLookupAttempts-1 {
+			break
+		}
+		if !s.waitBeforeEyeRetry(ctx) {
+			return nil
+		}
+	}
+	if c := s.sameProcessEye(sessionID, eyeID, agent, host); c != nil {
+		s.bindFallbackEye(sessionID, c)
+		return c
+	}
+	return nil
+}
+
+// exactEyeByID returns the connected, selected eye registered with exactly
+// this eyeID. agent and host, when non-empty, must match too (multi-host
+// disambiguation); a same-ID eye on another host is never addressed.
+func (s *Server) exactEyeByID(eyeID, agent, host string) *conn {
+	c := s.connByEyeID(agent, eyeID)
+	if c == nil || !s.isSelectedConn(c) {
+		return nil
+	}
+	if host != "" && (c.register == nil || string(c.register.HostID) != host) {
+		return nil
+	}
+	return c
+}
+
+// sameProcessEye finds a connected, selected eye of the same agent process as
+// the recorded eyeID: same `${hostID}_${agentPID}_` prefix, different project
+// slot. It prefers the eye registered on the session's directory, then the
+// newest registration. nil when the recorded eyeID carries no parseable
+// process prefix or nothing matches.
+func (s *Server) sameProcessEye(sessionID, eyeID, agent, host string) *conn {
+	prefix, ok := eyeProcessPrefix(eyeID)
+	if !ok {
+		return nil
+	}
+	s.pairedEyeMu.Lock()
+	sessionDir := s.sessionDir[sessionID]
+	s.pairedEyeMu.Unlock()
+	s.mu.RLock()
+	var candidates []*conn
+	if agent == "" {
+		for _, list := range s.active {
+			candidates = append(candidates, list...)
+		}
+	} else {
+		candidates = append(candidates, s.active[agent]...)
+	}
+	s.mu.RUnlock()
+	var dirMatch, newest *conn
+	for _, c := range candidates {
+		if c == nil || c.register == nil {
+			continue
+		}
+		if string(c.register.EyeID) == "" || string(c.register.EyeID) == eyeID || !strings.HasPrefix(string(c.register.EyeID), prefix) {
+			continue
+		}
+		if host != "" && string(c.register.HostID) != host {
+			continue
+		}
+		if !s.isConnected(c) || !s.isSelectedConn(c) {
+			continue
+		}
+		if sessionDir != "" && c.register.Directory == sessionDir {
+			dirMatch = c
+			continue
+		}
+		newest = c
+	}
+	if dirMatch != nil {
+		return dirMatch
+	}
+	return newest
+}
+
+// waitBeforeEyeRetry pauses one owner-lookup retry step. Tests replace s.sleep
+// so the wait is instant; production sleeps but stays context-aware.
+func (s *Server) waitBeforeEyeRetry(ctx context.Context) bool {
+	if s.sleep != nil {
+		s.sleep(eyeLookupRetryDelay)
+		return ctx == nil || ctx.Err() == nil
+	}
+	if ctx == nil {
+		time.Sleep(eyeLookupRetryDelay)
+		return true
+	}
+	timer := time.NewTimer(eyeLookupRetryDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+// bindFallbackEye writes the same-process fallback eye back as the session's
+// binding (arbitration state, routing entry, Session Sheet) and marks it as a
+// fallback guess: the eye only differs by project slot, so it may simply serve
+// another workspace and its "session not found" must not be trusted.
+func (s *Server) bindFallbackEye(sessionID string, c *conn) {
+	s.pairedEyeMu.Lock()
+	state := s.pairedEyeStates[sessionID]
+	if state == nil {
+		state = &pairedEyeState{latestByEye: make(map[*conn]observedEvent), firstSeenByEye: make(map[*conn]time.Time)}
+		s.pairedEyeStates[sessionID] = state
+	}
+	state.pairedEye = c
+	state.pairedEyeObservedAt = s.now()
+	state.disconnectedAt = time.Time{}
+	s.sessionPairedEye[sessionID] = c
+	s.sessionEyeFallback[sessionID] = true
+	s.pairedEyeMu.Unlock()
+	if s.cfg.OnSessionEye != nil {
+		s.cfg.OnSessionEye(sessionID, connEyeID(c))
+	}
+	s.emitPairedEye(sessionID, activitylog.ActionPairedEyeSwitched, activitylog.ResultSuccess, "owner eye missing; bound to a same-process eye of another project slot", c)
+}
+
+// isFallbackSessionEye reports whether the session's recorded eyeID was
+// written by the same-process fallback (see bindFallbackEye) rather than by a
+// real report.
+func (s *Server) isFallbackSessionEye(sessionID string) bool {
+	s.pairedEyeMu.Lock()
+	defer s.pairedEyeMu.Unlock()
+	return s.sessionEyeFallback[sessionID]
+}
+
+// eyeProcessPrefix returns the `${hostID}_${agentPID}_` prefix of an eyeID —
+// everything except the trailing project slot. ok=false when the ID does not
+// carry the expected numeric-PID tail (e.g. hand-made test identities).
+func eyeProcessPrefix(eyeID string) (string, bool) {
+	slot := strings.LastIndexByte(eyeID, '_')
+	if slot <= 0 {
+		return "", false
+	}
+	pid := strings.LastIndexByte(eyeID[:slot], '_')
+	if pid <= 0 {
+		return "", false
+	}
+	if _, err := strconv.Atoi(eyeID[pid+1 : slot]); err != nil {
+		return "", false
+	}
+	return eyeID[:pid+1], true
 }
 
 // recordedPairedEye returns the paired eye remembered by the arbitration
@@ -1750,14 +1943,15 @@ func (s *Server) liveSendCandidate(sessionID string, stale *conn) *conn {
 	return s.latestConnectedCandidate(candidates, stale).conn
 }
 
-// SendToPairedEyeRequest delivers one correlated request to the session paired eye and
-// waits for its response. A failed stale paired eye is replaced once using the
-// remembered workspace or selected process. Target resolution is shared with
-// SendToPairedEye (resolveSendTarget), so hook-attributed sessions of
-// NOT_PAIRABLE hosts (chatgpt/workbuddy) reach their single connected eye even
-// without a pairing record.
+// SendToPairedEyeRequest delivers one correlated request to the session's eye
+// and waits for its response. Target resolution is shared with
+// SendToPairedEye (resolveSendTarget) — the recorded owner eye first with the
+// owner-lookup retry/fallback policy, then the legacy pairing/attribution
+// resolution — so hook-attributed sessions of NOT_PAIRABLE hosts
+// (chatgpt/workbuddy) reach their single connected eye even without a pairing
+// record.
 func (s *Server) SendToPairedEyeRequest(ctx context.Context, sessionID, reqID, frameType string, payload any) (protocol.Envelope, error) {
-	target := s.resolveSendTarget(sessionID)
+	target := s.resolveSendTarget(ctx, sessionID)
 	if target == nil {
 		return protocol.Envelope{}, ErrNoPairedEye
 	}
@@ -1997,12 +2191,10 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 	// The last-communication record IS the pairing: every observation
 	// refreshes which eye last served the session, for every agent — the
 	// UI's per-eye session lists and the paired status read exactly this.
-	// Pair mode has two sides: with the per-agent switch ON (default), an
-	// observation is only accepted when it comes from the session's paired
-	// connection (strict gate); with it OFF, the record is still kept for the
-	// UI but the gate is skipped — any eye of the agent may serve the
-	// session, matching the send side (resolveSendTarget routes by the
-	// attributed agent without consulting the pair).
+	// Latest reporter wins: any accepted observation takes the session over —
+	// even from an eye that is not currently bound — because the eye that
+	// just reported the session is the one that can serve it next (send,
+	// poll), and its identity is stamped as the session's owner eye below.
 	//
 	// Pairing only exists for agents whose connection method can actually
 	// pair (eyeconnect.SupportsPairing). Hosts outside that whitelist
@@ -2015,10 +2207,16 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 	// An ACCEPTED observation makes this connection the session's owner: record
 	// its identity (the CONNECTION's registered eyeID — never a frame-level
 	// claim) on the Session Sheet, so later polls and commands route back to
-	// exactly this eye. A rejected observation must not stamp.
+	// exactly this eye. A real report also supersedes any same-process fallback
+	// guess (bindFallbackEye). A rejected observation must not stamp.
 	stampOwner := func(accepted bool) bool {
-		if accepted && s.cfg.OnSessionEye != nil {
-			s.cfg.OnSessionEye(sessionID, connEyeID(c))
+		if accepted {
+			if s.cfg.OnSessionEye != nil {
+				s.cfg.OnSessionEye(sessionID, connEyeID(c))
+			}
+			s.pairedEyeMu.Lock()
+			delete(s.sessionEyeFallback, sessionID)
+			s.pairedEyeMu.Unlock()
 		}
 		return accepted
 	}
@@ -2052,26 +2250,20 @@ func (s *Server) observe(sessionID string, c *conn, event observedEvent) bool {
 		s.pairedEyeMu.Unlock()
 		return stampOwner(eyeconnect.TypeForAgent(c.agent) != eyeconnect.TypeHookAttributed)
 	}
-	if state.pairedEye == nil {
-		state.pairedEye = c
-		state.pairedEyeObservedAt = now
-		state.disconnectedAt = time.Time{}
-		s.emitPairedEye(sessionID, activitylog.ActionPairedEyeClaimed, activitylog.ResultSuccess, "first observation", c)
-	} else if state.pairedEye == c {
-		state.pairedEyeObservedAt = now
-		state.disconnectedAt = time.Time{}
-	}
-	isPairedEye := state.pairedEye == c
-	if isPairedEye {
-		s.sessionPairedEye[sessionID] = c
-	}
+	previous := state.pairedEye
+	state.pairedEye = c
+	state.pairedEyeObservedAt = now
+	state.disconnectedAt = time.Time{}
+	s.sessionPairedEye[sessionID] = c
 	s.pairedEyeMu.Unlock()
-	// 配对模式关闭：收消息不受配对约束——任何连接的观察都照常处理，配对记录
-	// 只留给 UI 展示（发送侧同样按归属 agent 路由、不查配对记录）。
-	if !s.pairingEnabledFor(c.agent) {
-		return stampOwner(true)
+	if previous == nil {
+		s.emitPairedEye(sessionID, activitylog.ActionPairedEyeClaimed, activitylog.ResultSuccess, "first observation", c)
+	} else if previous != c {
+		s.emitPairedEye(sessionID, activitylog.ActionPairedEyeSwitched, activitylog.ResultSuccess, "latest reporter took over", c)
 	}
-	return stampOwner(isPairedEye)
+	// 配对开关只影响发送侧（关闭时按归属 agent 路由）；收消息侧一视同仁——
+	// 每次上报都刷新绑定与活动记录，供 UI 展示。
+	return stampOwner(true)
 }
 
 // pairingEnabledFor consults the runtime pairing gate (supported host + a
@@ -3124,18 +3316,19 @@ func (s *Server) requestSessionGetEnv(ctx context.Context, agent, id string) (pr
 // RequestSessionGetForHost asks a session's eye for a single session by ID.
 // The session's recorded owner eye (the eyeID stamped on its frames and kept on
 // the Session Sheet) is authoritative: the query goes to that ONE eye and its
-// answer — including a capability error and a null session — is final. Only
-// when no owner eye is recorded (a session that never reported an eyeID) does
-// the legacy resolution run: the eye registered on host, then
-// RequestSessionGet's agent-scoped path (paired eye → directory match →
-// broadcast).
+// answer — including a capability error and a null session — is final. The
+// owner is looked up with the owner-lookup policy (exact identity, 1s retries,
+// then the same-process project-slot fallback). Only when no owner eye is
+// recorded (a session that never reported an eyeID) does the legacy resolution
+// run: the eye registered on host, then RequestSessionGet's agent-scoped path
+// (paired eye → directory match → broadcast).
 //
 // host/agent/sessionID are the sheet's identity triple: two hosts running the
 // same agent can legitimately carry the same session ID, so an owner pin is
 // only used when it matches the requested host and agent.
 func (s *Server) RequestSessionGetForHost(ctx context.Context, host, agent, id string) (*protocol.OCSession, error) {
 	ownerEyeID := s.recordedSessionEye(id)
-	if target := s.sessionOwnerTarget(host, agent, id); target != nil {
+	if target := s.sessionOwnerTarget(ctx, host, agent, id); target != nil {
 		reqID := uuid.NewString()
 		payload := protocol.OCRequestGetSession{
 			RequestID: reqID,
@@ -3143,7 +3336,7 @@ func (s *Server) RequestSessionGetForHost(ctx context.Context, host, agent, id s
 		}
 		env, err := s.requestOnConn(ctx, target, reqID, id, protocol.FrameOCSessionGet, payload)
 		if err == nil {
-			return s.sessionAnswer(connEyeID(target), ownerEyeID, env)
+			return s.sessionAnswer(id, connEyeID(target), ownerEyeID, env)
 		}
 		if !retryableRequestErr(err) {
 			// The owning eye answered (a capability error is its verdict, not a
@@ -3163,7 +3356,7 @@ func (s *Server) RequestSessionGetForHost(ctx context.Context, host, agent, id s
 			}
 			env, err := s.requestOnConn(ctx, target, reqID, id, protocol.FrameOCSessionGet, payload)
 			if err == nil {
-				return s.sessionAnswer(connEyeID(target), ownerEyeID, env)
+				return s.sessionAnswer(id, connEyeID(target), ownerEyeID, env)
 			}
 			// The pinned eye is gone or not answering (disconnect race, eye
 			// restart): fall through to the agent-scoped path rather than
@@ -3174,7 +3367,7 @@ func (s *Server) RequestSessionGetForHost(ctx context.Context, host, agent, id s
 	if err != nil {
 		return nil, err
 	}
-	return s.sessionAnswer(answeringEyeID, ownerEyeID, env)
+	return s.sessionAnswer(id, answeringEyeID, ownerEyeID, env)
 }
 
 // sessionAnswer decodes a session poll reply and decides whether its verdict is
@@ -3183,14 +3376,16 @@ func (s *Server) RequestSessionGetForHost(ctx context.Context, host, agent, id s
 // owner eye (or when no owner is recorded at all, keeping the legacy
 // behaviour); any other responder — a fallback eye, or a broadcast winner — may
 // simply not serve the session, and reading its null as not-found is what
-// deleted live sessions. Those answers surface as ErrOwnerUnreachable so the
-// caller keeps the session's state and retries later.
-func (s *Server) sessionAnswer(answeringEyeID, ownerEyeID string, env protocol.Envelope) (*protocol.OCSession, error) {
+// deleted live sessions. The same-process fallback binding (bindFallbackEye)
+// only differs by project slot, so its null is not authoritative either.
+// Those answers surface as ErrOwnerUnreachable so the caller keeps the
+// session's state and retries later.
+func (s *Server) sessionAnswer(sessionID, answeringEyeID, ownerEyeID string, env protocol.Envelope) (*protocol.OCSession, error) {
 	session, err := decodeSessionGetEnv(env)
 	if err != nil {
 		return nil, err
 	}
-	if session == nil && ownerEyeID != "" && answeringEyeID != ownerEyeID {
+	if session == nil && ownerEyeID != "" && (answeringEyeID != ownerEyeID || s.isFallbackSessionEye(sessionID)) {
 		return nil, ErrOwnerUnreachable
 	}
 	return session, nil
@@ -3215,14 +3410,18 @@ var ErrOwnerUnreachable = errors.New("wsserver: session owner eye did not answer
 // the sheet's identity triple (host/agent) so a same-ID session on another
 // machine is never served by the wrong eye. The recorded owner eye (the eyeID
 // the reporting eye stamped on its frames, kept on the Session Sheet) is the
-// authoritative key; the legacy pairing/attribution record is the fallback for
-// sessions that never reported an eyeID. Nil when neither names a matching eye
-// — callers then fall back to host/agent scope.
-func (s *Server) sessionOwnerTarget(host, agent, id string) *conn {
-	if target := s.sessionEyeTarget(host, agent, id); target != nil {
-		return target
+// authoritative key, resolved with the owner-lookup policy — exact identity
+// with the 1s retry window, then the same-process project-slot fallback. Only
+// when no owner eye is recorded (or none can be served) does the legacy
+// pairing/attribution resolution run. Nil when neither names a matching eye —
+// callers then fall back to host/agent scope.
+func (s *Server) sessionOwnerTarget(ctx context.Context, host, agent, id string) *conn {
+	if eyeID := s.recordedSessionEye(id); eyeID != "" {
+		if c := s.resolveRecordedEye(ctx, id, eyeID, agent, host); c != nil {
+			return c
+		}
 	}
-	target := s.resolveSendTarget(id)
+	target := s.resolveLegacySendTarget(id, s.sessionAgentResolved(id))
 	if target == nil || target.register == nil {
 		return nil
 	}
@@ -3233,39 +3432,6 @@ func (s *Server) sessionOwnerTarget(host, agent, id string) *conn {
 		return nil
 	}
 	return target
-}
-
-// sessionEyeTarget resolves the connection for the session's RECORDED owner
-// eye (Config.SessionEye → the sheet's eyeID column). Only a connected
-// connection registered with that exact eyeID qualifies: the recorded owner is
-// the one eye whose "session not found" Center trusts, so it must never be
-// swapped silently for another eye here.
-func (s *Server) sessionEyeTarget(host, agent, id string) *conn {
-	if s.cfg.SessionEye == nil {
-		return nil
-	}
-	eyeID := s.cfg.SessionEye(id)
-	if eyeID == "" {
-		return nil
-	}
-	c := s.connByEyeID(agent, eyeID)
-	if c == nil || c.register == nil {
-		return nil
-	}
-	if agent != "" && c.agent != agent {
-		return nil
-	}
-	if host != "" && string(c.register.HostID) != host {
-		return nil
-	}
-	// The selection gate still decides which process Center talks to: a
-	// recorded owner that is no longer selected must not be addressed directly
-	// — the request falls back to the (selection-aware) legacy resolution, and
-	// the fallback-answer rule keeps a non-owner verdict harmless.
-	if !s.isSelectedConn(c) {
-		return nil
-	}
-	return c
 }
 
 // connByEyeID returns the connected eye registered with this exact identity,

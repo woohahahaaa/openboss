@@ -7,7 +7,10 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/protocol"
 )
 
-func TestPairedEyeArbitrationFirstObservationIsAtomic(t *testing.T) {
+// TestPairedEyeArbitrationLatestObservationWins pins the latest-reporter rule:
+// when two eyes of the same agent+host process report the same session, the
+// one that reported last is the session's bound eye.
+func TestPairedEyeArbitrationLatestObservationWins(t *testing.T) {
 	s := New(Config{})
 	first := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "first"})
 	second := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "second"})
@@ -15,12 +18,15 @@ func TestPairedEyeArbitrationFirstObservationIsAtomic(t *testing.T) {
 	s.dispatch(first, activeFrame("S1"))
 	s.dispatch(second, activeFrame("S1"))
 
-	if got := s.getPairedEye("S1"); got != first {
-		t.Fatalf("paired eye = %v, want first eye", got)
+	if got := s.getPairedEye("S1"); got != second {
+		t.Fatalf("paired eye = %v, want the latest reporter (second eye)", got)
 	}
 }
 
-func TestPairedEyeArbitrationNonPairedEyeObservationDoesNotCallback(t *testing.T) {
+// TestPairedEyeArbitrationLatestObservationTakesOver asserts a takeover by a
+// new reporter is a real rebind: the new eye's event is processed and it
+// becomes the eye later sends are routed to.
+func TestPairedEyeArbitrationLatestObservationTakesOver(t *testing.T) {
 	active := make(chan string, 2)
 	s := New(Config{OnActive: func(p protocol.ActivePayload, _ string, _ protocol.HostID) { active <- p.SessionID }})
 	pairedEye := addTestEye(s, protocol.RegisterPayload{Agent: "opencode", EyeProcessId: 10, EyeInstanceID: "paired-eye"})
@@ -29,12 +35,18 @@ func TestPairedEyeArbitrationNonPairedEyeObservationDoesNotCallback(t *testing.T
 	s.dispatch(pairedEye, activeFrame("S1"))
 	s.dispatch(candidate, activeFrame("S1"))
 
-	if got := len(active); got != 1 {
-		t.Fatalf("OnActive calls = %d, want one paired eye callback", got)
+	if got := len(active); got != 2 {
+		t.Fatalf("OnActive calls = %d, want both observations processed", got)
+	}
+	if got := s.getPairedEye("S1"); got != candidate {
+		t.Fatalf("paired eye = %v, want the latest reporter (candidate)", got)
 	}
 }
 
-func TestPairedEyeArbitrationPairExpiresAfterInactivity(t *testing.T) {
+// TestPairedEyeArbitrationLatestReporterRebindsPair asserts the latest reporter
+// takes the pair over even after the former pair's connection was cleared, and
+// that the pair still expires when no eye reports again.
+func TestPairedEyeArbitrationLatestReporterRebindsPair(t *testing.T) {
 	now := time.Unix(100, 0)
 	s := New(Config{SessionEyePairTimeoutSec: 10})
 	s.now = func() time.Time { return now }
@@ -46,8 +58,8 @@ func TestPairedEyeArbitrationPairExpiresAfterInactivity(t *testing.T) {
 		t.Fatalf("paired eye before timeout = %v", got)
 	}
 	s.dispatch(reconnect, activeFrame("S1"))
-	if got := s.getPairedEye("S1"); got != pairedEye {
-		t.Fatalf("non-paired activity replaced paired eye: %v", got)
+	if got := s.getPairedEye("S1"); got != reconnect {
+		t.Fatalf("latest reporter did not take over the pair: %v", got)
 	}
 	now = now.Add(11 * time.Second)
 	s.reapPairedEyes(now)
@@ -82,7 +94,10 @@ func TestPairedEyeArbitrationStableEyeReconnectCancelsGrace(t *testing.T) {
 	}
 }
 
-func TestPairedEyeArbitrationTimeoutDoesNotTakeoverFromHistory(t *testing.T) {
+// TestPairedEyeArbitrationTimeoutClearsLatestReporter pins that the latest
+// reporter's pair still expires with no further reports: the rebind does not
+// reset history in a way that keeps a silent eye paired forever.
+func TestPairedEyeArbitrationTimeoutClearsLatestReporter(t *testing.T) {
 	now := time.Unix(100, 0)
 	s := New(Config{SessionEyePairTimeoutSec: 10})
 	s.now = func() time.Time { return now }

@@ -143,10 +143,12 @@ flavour (`reminder`, `test`, …); `extend` carries type-specific fields (e.g. r
 - If no owner is recorded (session predates the field) the legacy resolution applies:
   the eye the session last communicated with, then the eye whose registered `directory`
   matches the session's, then the group.
-- If the owner is not connected — or is no longer the selected process — the request falls
-  back to a same-`agent + hostID` eye (preferring a matching `directory`). Such a fallback
-  answer is **best effort**: a found session is used, but a "not found" is not — Center
-  keeps the session's state and reports `session owner eye did not answer` instead of
+- If the owner is not connected — or is no longer the selected process — the lookup is
+  retried once per second, five attempts in total, and then falls back to a connected eye
+  of the same agent process (same `hostID_agentPID` prefix, different project slot,
+  preferring a matching `directory`); that eye is written back as the session's binding,
+  but only as a **best effort** one: a found session is used, but a "not found" is not —
+  Center keeps the session's state and reports `session owner eye did not answer` instead of
   deleting it. A session whose owner never returns therefore stays on the sheet (a reclaim
   rule is not implemented yet).
 - Lifecycle HTTP hooks may attribute their source with

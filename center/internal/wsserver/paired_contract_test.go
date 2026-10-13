@@ -48,32 +48,29 @@ func TestPairedSessionsForAgentExposesObserverRelationships(t *testing.T) {
 		t.Fatalf("PairedSessionsForAgent count = %d, want 2", len(summaries))
 	}
 
-	paired := summaryByEyeID(summaries, "paired")
-	if len(paired.PairedSessionIDs) != 1 || paired.PairedSessionIDs[0] != "S1" {
-		t.Fatalf("paired eye sessionIDs = %v, want [S1]", paired.PairedSessionIDs)
+	// Latest reporter wins: the second eye took S1 over from the first.
+	latest := summaryByEyeID(summaries, "observer")
+	if len(latest.PairedSessionIDs) != 1 || latest.PairedSessionIDs[0] != "S1" {
+		t.Fatalf("latest reporter sessionIDs = %v, want [S1]", latest.PairedSessionIDs)
 	}
-	if paired.HasCurrentPair != true {
-		t.Fatalf("paired eye HasCurrentPair = %v, want true", paired.HasCurrentPair)
+	if latest.HasCurrentPair != true {
+		t.Fatalf("latest reporter HasCurrentPair = %v, want true", latest.HasCurrentPair)
 	}
 
-	obs := summaryByEyeID(summaries, "observer")
-	if len(obs.PairedSessionIDs) != 0 {
-		t.Fatalf("observer pairedSessionIDs = %v, want empty", obs.PairedSessionIDs)
+	// The superseded first eye keeps the observation as admin-only.
+	former := summaryByEyeID(summaries, "paired")
+	if len(former.PairedSessionIDs) != 0 {
+		t.Fatalf("superseded eye pairedSessionIDs = %v, want empty", former.PairedSessionIDs)
 	}
-	if len(obs.AdminSessionIDs) != 1 || obs.AdminSessionIDs[0] != "S1" {
-		t.Fatalf("observer adminSessionIDs = %v, want [S1]", obs.AdminSessionIDs)
+	if len(former.AdminSessionIDs) != 1 || former.AdminSessionIDs[0] != "S1" {
+		t.Fatalf("superseded eye adminSessionIDs = %v, want [S1]", former.AdminSessionIDs)
 	}
 }
 
 func summaryByEyeID(summaries []EyeSessionSummary, instance string) EyeSessionSummary {
 	for _, item := range summaries {
-		if item.Eye.Agent == "opencode" && item.Eye.PID == 10 && len(item.Eye.Location) > 0 {
-			if instance == "paired" && len(item.PairedSessionIDs) > 0 {
-				return item
-			}
-			if instance == "observer" && len(item.PairedSessionIDs) == 0 {
-				return item
-			}
+		if item.Eye.Agent == "opencode" && item.Eye.PID == 10 && len(item.Eye.Location) > 0 && item.Eye.EyeID == instance {
+			return item
 		}
 	}
 	return EyeSessionSummary{}

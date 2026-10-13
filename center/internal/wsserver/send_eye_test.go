@@ -1,6 +1,7 @@
 package wsserver
 
 import (
+	"context"
 	"testing"
 
 	"github.com/woohahahaaa/wogo/center/internal/protocol"
@@ -23,7 +24,7 @@ func TestResolveSendTargetPrefersRecordedOwnerEye(t *testing.T) {
 
 	// When
 	owner := testConnByInstance(t, s, "owner")
-	if got := s.resolveSendTarget("S1"); got != owner {
+	if got := s.resolveSendTarget(context.Background(), "S1"); got != owner {
 		t.Fatalf("resolveSendTarget = %p, want the recorded owner eye conn %p", got, owner)
 	}
 	if err := s.SendToPairedEye("S1", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", Type: "reminder", Content: "hi"}); err != nil {
