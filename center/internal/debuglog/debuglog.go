@@ -98,15 +98,16 @@ const (
 	ResultSkipped  = "skipped"
 )
 
-// Decision kinds whose names shadow lifecycle state labels (AppendDecision's
-// kind argument). They are Center-internal decision identifiers — never node
-// states: the callers decide by their own conditions (reminder cap, poll
-// results), so the canvas renaming its states cannot change these keys, and
-// watchdogTypeAndResult below never compares a state name.
+// Decision kinds (AppendDecision's kind argument). They are log categories —
+// never node states: the callers decide by their own conditions (reminder cap,
+// poll results), so the canvas renaming its states cannot change these keys,
+// and watchdogTypeAndResult below never compares a state name. The
+// "decision:" prefix keeps the category visibly distinct from any state label
+// the canvas may use.
 const (
-	DecisionRemindFailed       = "remind_failed"
-	DecisionSubsessionWorking  = "subsession_working"
-	DecisionSubsessionFinished = "subsession_finished"
+	DecisionRemindFailed       = "decision:remind-failed"
+	DecisionSubsessionWorking  = "decision:subsession-working"
+	DecisionSubsessionFinished = "decision:subsession-finished"
 )
 
 // DebugEvent is one captured observation. The JSON wire shape is the exact
@@ -300,7 +301,7 @@ type subscriber struct {
 // "opencode"); sessionID may be empty for global decisions.
 //
 // kind is one of: poll, poll_error, enqueue, evict, remind_sent,
-// remind_aborted, remind_send_failed, remind_skip, remind_failed,
+// remind_aborted, remind_send_failed, remind_skip, decision:remind-failed,
 // progress_remind_sent, error. The kind is mapped to the closed set of
 // watchdog Type values inside AppendDecision.
 type DecisionRecorder interface {

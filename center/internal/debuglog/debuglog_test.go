@@ -186,7 +186,7 @@ func TestAppendDecision_kindMapping(t *testing.T) {
 		{"remind_aborted", TypeWatchdogRemind, ResultFailure},
 		{"remind_send_failed", TypeWatchdogRemind, ResultFailure},
 		{"remind_skip", TypeWatchdogRemind, ResultSkipped},
-		{"remind_failed", TypeWatchdogRemind, ResultSkipped},
+		{DecisionRemindFailed, TypeWatchdogRemind, ResultSkipped},
 		{"progress_remind_sent", TypeWatchdogProgress, ResultSuccess},
 		{"error", TypeWatchdogError, ResultFailure},
 	}

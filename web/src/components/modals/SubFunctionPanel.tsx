@@ -122,7 +122,7 @@ const SUB_FUNCTIONS: readonly SubFunctionDef[] = [
         match: (e) => e.action === 'Session 被删除',
     },
     {
-        key: 'subsession_working',
+        key: 'subsession_detected',
         label: '发现子session working',
         tooltip: '现有判断：watchdog session.subsession.working —— Center 轮询发现子会话进入 working（主会话派生了子会话）。',
         match: (e) => e.action === '发现 sub session working',

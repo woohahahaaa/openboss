@@ -84,7 +84,7 @@ var checklist = []Item{
 	{Key: "session_idle", Label: "session主动停止"},
 	{Key: "session_abort", Label: "session被动停止"},
 	{Key: "session_deleted", Label: "session被删除"},
-	{Key: "subsession_working", Label: "发现子session working"},
+	{Key: "subsession_detected", Label: "发现子session working"},
 	{Key: "timeout_no_activity", Label: "Center检测到超时无动静"},
 	{Key: "send_remind", Label: "Center发送提醒"},
 	{Key: "remind_receipt", Label: "Center收到提醒执行回执"},

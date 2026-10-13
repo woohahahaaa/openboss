@@ -7,6 +7,9 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
 )
 
+// ActionSubsessionWorking / ActionSubsessionFinished 是日志类别（activity:
+// 前缀），与画布状态名保持可区分的形态：状态归画布，类别归日志，画布改状态名
+// 不会撞上这两个键。
 const (
 	OriginSession = "session"
 	OriginCenter  = "center"
@@ -24,8 +27,8 @@ const (
 	ActionSessionDeleted         = "session_deleted"
 	ActionQueryStatus            = "query_status"
 	ActionTimeoutNoActivity      = "timeout_no_activity"
-	ActionSubsessionWorking      = "subsession_working"
-	ActionSubsessionFinished     = "subsession_finished"
+	ActionSubsessionWorking      = "activity:subsession-working"
+	ActionSubsessionFinished     = "activity:subsession-finished"
 	ActionSendReminding          = "send_reminding"
 	ActionSendRemindingMax       = "send_reminding_maximum"
 	ActionSendAbort              = "send_abort"

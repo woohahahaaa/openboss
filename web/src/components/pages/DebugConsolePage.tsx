@@ -14,7 +14,11 @@ const KIND_LABELS: Record<DebugEventKind, string> = {
     watchdog: 'Center 决策',
 };
 
-/** Center 后台决策的具体操作（watchdog 类的 event 值 → 中文）。 */
+/**
+ * Center 后台决策的具体操作（watchdog 类的 event 值 → 中文）。
+ * `decision:` 前缀是日志类别名（AppendDecision 的 kind），不是画布状态名；
+ * 改名前的历史日志事件没有标签，类型列按原始字符串回退显示。
+ */
 const WATCHDOG_OP_LABELS: Record<string, string> = {
     poll: '轮询查询',
     poll_error: '轮询出错',
@@ -24,11 +28,11 @@ const WATCHDOG_OP_LABELS: Record<string, string> = {
     remind_maxed: '提醒达上限，停止提醒',
     remind_send_failed: '提醒发送失败',
     remind_skip: '提醒跳过',
-    remind_failed: '提醒多次失败，标记异常',
+    'decision:remind-failed': '提醒多次失败，标记异常',
     progress_remind_sent: '进度提醒已发送',
     error: '错误',
-    subsession_working: '发现 sub session working',
-    subsession_finished: '发现 sub session finished',
+    'decision:subsession-working': '发现 sub session working',
+    'decision:subsession-finished': '发现 sub session finished',
     auto_stopped: '进度 100% 自动停止',
     timeout_no_activity: '发现 Session 超时无动作',
     activity_reset: '无输出时间清零',
