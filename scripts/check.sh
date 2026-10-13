@@ -15,6 +15,7 @@ hdr "Toolchain"
 
 hdr "Build"
 (cd center && go build ./...)        && ok "center compiles"   || fail "center build failed"
+(cd web && npm test)                 && ok "web unit tests (vitest)" || fail "web unit tests failed"
 EYE_OPENCODE="EYE/opencode/OpenCode 2.x"
 (cd "$EYE_OPENCODE" && bun run typecheck) && ok "opencode EYE typechecks" || fail "opencode EYE typecheck failed"
 
