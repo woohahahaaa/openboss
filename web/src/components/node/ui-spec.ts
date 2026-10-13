@@ -12,9 +12,9 @@
 //   showIf    纯视图条件（equals / in，恰好一个运算符），只引用同一作用域里的
 //             另一个元素 key；只按副本当前值求值，不回写、不清值、不删线。
 //
-// 兜底：没有 layout（或 layout 全无效）的旧节点 → parseUILayout 返回 undefined，
-// 卡片继续走既有渲染顺序；带 layout 的节点新渲染器只读 layout，widgets/parts
-// 一律不读。本文件不做任何按节点名的特判。
+// 兜底：没有 layout（或 layout 全无效）的极老快照 → parseUILayout 返回
+// undefined，卡片走极简平铺兜底（ui-layout.tsx 的 FallbackBody，按参数声明
+// 顺序渲染）；带 layout 的节点渲染器只读 layout。本文件不做任何按节点名的特判。
 //
 // 组行数据（副本，随画布 data 落盘）形状：
 //   data.groupRows = { <repeat key>: { seq: <下一个待分配编号，0 起，只增>, rows: [{ id: "rules[0]", values: {<字段 key>: "值"} }] } }

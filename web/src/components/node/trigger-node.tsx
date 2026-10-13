@@ -8,6 +8,8 @@
 // 卡片用白底 + 中性灰实线样式与普通编组（虚线淡绿）区分：它是入口，
 // 不是普通容器（形态区分，不用蓝色）。角色与周期参数全部来自扫描定义
 // （data.node 的 role/triggerKind/periodParam），不按名字硬编码——见 node-ui.ts。
+// 「触发方式」区块与函数卡片同一渲染器：@ui layout 是正文权威（Trigger: Timer
+// 的 periodSeconds = number 组件），没有 layout 的极老快照走参数平铺兜底。
 //
 // 数据契约（画布 JSON）：
 //   type: "trigger"
@@ -25,9 +27,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import type { FunctionNode } from '@/lib/topologyTypes';
 import { cn } from '@/lib/utils';
 import { DerivedParamsSection, type GroupSlot } from '@/components/node/group';
-import { ConfigControl } from '@/components/node/config-control';
-import { valueText, type ParamValue } from '@/components/node/link-check';
+import type { ParamValue } from '@/components/node/link-check';
 import { nodeUIOf, type DerivedParamRow } from '@/components/node/node-ui';
+import { FallbackBody, LayoutBody } from '@/components/node/ui-layout';
 import { useSpotlightKeys } from '@/components/node/search-spotlight';
 
 export interface TriggerData {
@@ -100,7 +102,6 @@ export function TriggerNode({ data, selected, id }: NodeProps<TriggerFlowNode>) 
     const inputs = data.slots?.inputs ?? [];
     const outputs = data.slots?.outputs ?? [];
     const values = data.values ?? {};
-    const cfg = ui.configs[0];
     return (
         <Card
             className={cn(
@@ -236,25 +237,30 @@ export function TriggerNode({ data, selected, id }: NodeProps<TriggerFlowNode>) 
                         ))
                     )}
                 </section>
-                <section className="border-b border-border px-3 py-2">
-                    <div className="pb-1 text-[10px] uppercase tracking-wider text-muted-foreground">触发方式</div>
-                    {isTimer && cfg ? (
-                        <label className="flex items-center gap-2 text-[11px]">
-                            <span className="w-14 shrink-0 text-muted-foreground">点火周期</span>
-                            <div className="min-w-0 flex-1">
-                                <ConfigControl
-                                    param={cfg}
-                                    value={values[cfg.name] === undefined ? undefined : valueText(values[cfg.name])}
-                                    onChange={(v) => data.onConfigChange?.(cfg.name, v)}
-                                />
-                            </div>
-                        </label>
+                <section className="border-b border-border py-2">
+                    <div className="px-3 pb-1 text-[10px] uppercase tracking-wider text-muted-foreground">触发方式</div>
+                    {/* 与函数卡片同一渲染器：@ui layout 是正文权威；没有 layout 的
+                        极老快照按参数声明顺序平铺兜底。periodSeconds 由 layout 的
+                        number 组件渲染（旧 widgets / 按名 digits 兜底已退役）。 */}
+                    {ui.layout ? (
+                        <LayoutBody
+                            spec={ui.layout}
+                            params={data.node?.params ?? []}
+                            nodeName={ui.name}
+                            values={values}
+                            onChange={(key, v) => data.onConfigChange?.(key, v)}
+                            spotlightKeys={spotlightKeys ?? undefined}
+                        />
                     ) : (
-                        <div className="text-[11px] text-muted-foreground/80">
-                            EYE 事件到达时点火；事件数据包交给容器内的「Eye Event Info」节点。
-                        </div>
+                        <FallbackBody
+                            ui={ui}
+                            values={values}
+                            onChange={(key, v) => data.onConfigChange?.(key, v)}
+                            nodeName={ui.name}
+                            spotlightKeys={spotlightKeys ?? undefined}
+                        />
                     )}
-                    <div className="pt-1 text-[10px] text-muted-foreground/60">
+                    <div className="px-3 pt-1 text-[10px] text-muted-foreground/60">
                         {isTimer
                             ? '容器按周期自己点火：每次到期跑一遍容器内的工作流（成员收空包，按各自语义处理）。'
                             : '只在事件到来时点火：容器内成员每次事件各跑一遍。'}

@@ -33,9 +33,6 @@ type condRule struct {
 //	    {"name":"data","type":"map[string]any","hasDefault":false,"defaultText":"","role":"in","help":"上游 JSON（如 Session Sheet 记录）"},
 //	    {"name":"rules","type":"string","hasDefault":false,"defaultText":"","role":"config","help":"JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"}
 //	  ],
-//	  "parts": [
-//	    {"kind":"condition-rules","title":"规则","params":["rules"]}
-//	  ],
 //	  "layout": [
 //	    [{"key":"data","component":"port","label":"上游数据","dir":"in"}],
 //	    {"key":"rules","repeat":"branches"},

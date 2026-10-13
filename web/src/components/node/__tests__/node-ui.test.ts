@@ -54,8 +54,8 @@ describe('widgetOf', () => {
         expect(widgetOf(param('v', 'struct{ a int }'))).toBe('json');
     });
 
-    it('periodSeconds 只许纯数字输入，其余数值走数字控件', () => {
-        expect(widgetOf(param('periodSeconds', 'int'))).toBe('digits');
+    it('数值类型一律走数字控件（无按名特判：periodSeconds 也是 number）', () => {
+        expect(widgetOf(param('periodSeconds', 'int'))).toBe('number');
         expect(widgetOf(param('maxLoops', 'int'))).toBe('number');
         expect(widgetOf(param('ratio', 'float64'))).toBe('number');
     });
@@ -65,15 +65,15 @@ describe('widgetOf', () => {
         expect(widgetOf(param('anything', 'any'))).toBe('text');
     });
 
-    it('@ui widgets 声明优先于类型推导', () => {
+    it('参数声明里的 widget（layout 组件映射）优先于类型推导', () => {
         expect(widgetOf(param('seconds', 'int', { widget: 'digits' }))).toBe('digits');
         expect(widgetOf(param('ratio', 'float64', { widget: 'text' }))).toBe('text');
         expect(widgetOf(param('mode', 'string', { widget: 'enum', enum: ['a', 'b'] }))).toBe('enum');
     });
 
-    it('widget 声明非法/缺失时回落推导与历史兜底', () => {
+    it('widget 声明非法时回落类型推导', () => {
         expect(widgetOf(param('seconds', 'int', { widget: 'multiselect' }))).toBe('number');
-        expect(widgetOf(param('periodSeconds', 'int'))).toBe('digits');
+        expect(widgetOf(param('periodSeconds', 'int'))).toBe('number');
     });
 });
 
@@ -160,7 +160,6 @@ describe('nodeUIOf', () => {
         expect(ui.openable).toBe(false);
         expect(ui.inputs.map((p) => p.name)).toEqual(['value']);
         expect(ui.configs.map((p) => p.name)).toEqual(['valueType']);
-        expect(ui.inlineConfigs.map((p) => p.name)).toEqual(['valueType']);
         expect(ui.outputs).toEqual([{ handle: 'out', label: '常量值', type: '' }]);
         expect(ui.outputSectionLabel).toBe('输出');
     });
@@ -177,10 +176,10 @@ describe('nodeUIOf', () => {
         expect(ui.extraParams).toHaveLength(2);
         expect(ui.inputs.map((p) => p.name)).toEqual(['extraIn']);
         expect(ui.configs.map((p) => p.name)).toEqual(['extraCfg']);
-        expect(ui.inlineConfigs.map((p) => p.name)).toEqual(['extraCfg']);
+        expect(ui.params.map((p) => p.name)).toEqual(['extraIn', 'extraCfg']);
     });
 
-    it('Condition：规则编辑器接管 rules，出参按 outs 渲染为分流', () => {
+    it('Condition：出参按 outs 渲染为分流，规则参数留在配置区', () => {
         const def = fnDef({
             name: 'Condition',
             params: [
@@ -191,82 +190,45 @@ describe('nodeUIOf', () => {
         });
         const ui = nodeUIOf(node('function', 'cond-1', { node: def }));
 
-        expect(ui.parts).toEqual(['condition-rules']);
         expect(ui.configs.map((p) => p.name)).toEqual(['rules']);
-        expect(ui.inlineConfigs).toEqual([]);
+        expect(ui.inputs.map((p) => p.name)).toEqual(['field']);
         expect(ui.outputs.map((o) => o.handle)).toEqual(['out:yes', 'out:no']);
         expect(ui.outputSectionLabel).toBe('分流');
     });
 
-    it('@ui parts 优先：区块/标题/接管参数按扫描数据，接管项退出通用配置区', () => {
+    it('带 layout 的扫描定义：ui.layout 解析成型；没有 layout 的旧快照为 undefined', () => {
         const def = fnDef({
-            name: 'Condition',
+            name: 'Extract',
             params: [
                 param('data', 'map[string]any', { role: 'in' }),
-                param('rules', 'string', { role: 'config' }),
+                param('field', 'string', { hasDefault: true, defaultText: 'eventType', role: 'config' }),
             ],
-            parts: [{ kind: 'condition-rules', title: '规则', params: ['rules'] }],
-        });
-        const ui = nodeUIOf(node('function', 'cond-2', { node: def }));
-
-        expect(ui.parts).toEqual(['condition-rules']);
-        expect(ui.partDecls).toEqual([{ kind: 'condition-rules', title: '规则', params: ['rules'] }]);
-        expect(ui.inlineConfigs).toEqual([]);
-        expect(ui.hiddenInputs).toEqual([]);
-    });
-
-    it('@ui widgets 贴到参数上：控件形态由扫描数据决定', () => {
-        const def = fnDef({
-            name: 'Trigger: Timer',
-            params: [param('periodSeconds', 'int', { hasDefault: true, defaultText: '30', role: 'config' })],
-            widgets: { periodSeconds: 'digits' },
-        });
-        const ui = nodeUIOf(node('function', 'timer-1', { node: def }));
-
-        expect(widgetOf(ui.configs[0])).toBe('digits');
-    });
-
-    it('无 @ui parts/widgets 的旧快照回落按名表与类型推导', () => {
-        const cond = fnDef({
-            name: 'Condition',
-            params: [param('rules', 'string', { role: 'config' })],
-        });
-        const condUI = nodeUIOf(node('function', 'cond-3', { node: cond }));
-        expect(condUI.parts).toEqual(['condition-rules']);
-        expect(condUI.inlineConfigs).toEqual([]);
-
-        // 周期秒的历史按名兜底（旧快照没有 widgets 声明）。
-        const timer = fnDef({
-            name: 'Trigger: Timer',
-            params: [param('periodSeconds', 'int', { hasDefault: true, defaultText: '30', role: 'config' })],
-        });
-        expect(widgetOf(nodeUIOf(node('function', 'timer-2', { node: timer })).configs[0])).toBe('digits');
-    });
-
-    it('Session Sheet：字段区接管全部配置与写入/新建输入口', () => {
-        const def = fnDef({
-            name: 'Session Sheet',
-            params: [
-                param('op', 'string', { hasDefault: true, defaultText: 'read', role: 'config' }),
-                param('createValues', 'string', { role: 'in' }),
-                param('writeValues', 'string', { role: 'in' }),
+            layout: [
+                [{ key: 'data', component: 'port', label: '上游数据', dir: 'in' }],
+                [{ key: 'field', component: 'text', label: '提取字段', default: 'eventType' }],
+                [{ key: 'out', component: 'output', label: '提取结果', type: 'JSON' }],
             ],
         });
-        const ui = nodeUIOf(node('function', 'sheet-1', { node: def }));
+        const withLayout = nodeUIOf(node('function', 'extract-1', { node: def }));
+        expect(withLayout.layout?.rows).toHaveLength(3);
 
-        expect(ui.parts).toEqual(['sheet-filter', 'sheet-mode', 'sheet-read-fields', 'sheet-write', 'sheet-create']);
-        expect(ui.configs.map((p) => p.name)).toEqual(['op']);
-        expect(ui.inlineConfigs).toEqual([]);
-        expect(ui.hiddenInputs).toEqual(['createValues', 'writeValues']);
+        const old = nodeUIOf(
+            node('function', 'extract-2', {
+                node: fnDef({ params: [param('field', 'string', { role: 'config' })] }),
+            }),
+        );
+        expect(old.layout).toBeUndefined();
+        expect(old.params.map((p) => p.name)).toEqual(['field']);
     });
 
-    it('触发器容器（foreach + role=trigger）按触发器卡片渲染', () => {
+    it('触发器容器（foreach + role=trigger）按触发器卡片渲染，并读扫描定义的 layout', () => {
         const def = fnDef({
             name: 'Trigger: Timer',
             role: 'trigger',
             triggerKind: 'timer',
             periodParam: 'periodSeconds',
             params: [param('periodSeconds', 'int', { hasDefault: true, defaultText: '30', role: 'config' })],
+            layout: [[{ key: 'periodSeconds', component: 'number', label: '点火周期（秒）', default: 30, min: 1 }]],
         });
         const ui = nodeUIOf(node('foreach', 'trigger-timer-1', { node: def, values: { periodSeconds: '1' } }));
 
@@ -278,6 +240,8 @@ describe('nodeUIOf', () => {
         expect(ui.role).toBe('trigger');
         expect(ui.openable).toBe(true);
         expect(ui.configs.map((p) => p.name)).toEqual(['periodSeconds']);
+        // layout 直通卡片的同一渲染器：periodSeconds = number 组件。
+        expect(ui.layout?.rows).toHaveLength(1);
     });
 
     it('循环容器用固定参数声明，普通 Foreach 没有配置区', () => {
@@ -285,13 +249,11 @@ describe('nodeUIOf', () => {
         expect(loopUI.kind).toBe('foreach');
         expect(loopUI.defaultTitle).toBe('Loop');
         expect(loopUI.configs.map((p) => p.name)).toEqual(['maxLoops', 'breakCondition']);
-        expect(loopUI.parts).toEqual(['loop-array-port', 'loop-break-port', 'loop-config']);
 
         const foreachUI = nodeUIOf(node('foreach', 'foreach-1'));
         expect(foreachUI.kind).toBe('foreach');
         expect(foreachUI.defaultTitle).toBe('Foreach');
         expect(foreachUI.configs).toEqual([]);
-        expect(foreachUI.parts).toEqual(['foreach-array-port']);
     });
 
     it('分组容器支持标题与锁定，端口节点单独成类', () => {
@@ -343,7 +305,6 @@ describe('derivedParamsOf', () => {
         });
         const ui = nodeUIOf(child);
         expect(ui.configs.map((p) => p.name)).toEqual(['states', 'field']);
-        expect(ui.inlineConfigs.map((p) => p.name)).toEqual(['states', 'field']);
     });
 
     it('没有 promoted 参数时返回空数组（区块不渲染）', () => {

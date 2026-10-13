@@ -189,7 +189,7 @@ export function NodeUIDebugPage() {
                             />
                         ) : (
                             <div className="px-3 py-4 text-xs text-muted-foreground">
-                                右侧 JSON 没有可渲染的 layout（缺 layout 字段 = 画布上走旧渲染顺序）
+                                右侧 JSON 没有可渲染的 layout（缺 layout 字段 = 画布上按参数声明顺序平铺兜底）
                             </div>
                         )}
                         <div className="truncate border-t border-border px-3 pb-1 pt-1 text-[9px] text-muted-foreground/50">

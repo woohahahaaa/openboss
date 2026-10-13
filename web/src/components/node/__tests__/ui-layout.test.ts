@@ -11,7 +11,9 @@ import { describe, expect, it } from 'vitest';
 import { conditionInstances, conditionUI } from '@/components/node/__tests__/canvas-fixtures';
 import { condExternalHandles } from '@/components/node/route-editor';
 import { type PortRendererProps } from '@/components/node/port-handle';
-import { LayoutBody } from '@/components/node/ui-layout';
+import { LayoutBody, FallbackBody } from '@/components/node/ui-layout';
+import { scanUIOf } from '@/components/node/node-ui';
+import type { FunctionNode } from '@/lib/topologyTypes';
 import { parseUILayout, type UIGroupRowsMap, type UILayoutSpec } from '@/components/node/ui-spec';
 
 /** 假端口渲染器：把 handle id 原样打进 DOM，便于断言。 */
@@ -168,5 +170,41 @@ describe('LayoutBody 分支组渲染：出厂画布真数据', () => {
         const html = render(specOf(conditionUI()), inst.groupRows as UIGroupRowsMap);
         expect(html).toContain('①');
         expect(html).toContain('②');
+    });
+});
+
+describe('FallbackBody 极老快照兜底（没有 layout）', () => {
+    // 没有 layout 的扫描定义：输入参数 + 配置参数 + 整包出口（Condition 旧快照同形）。
+    const ui = scanUIOf({
+        id: 'demo.go#Demo',
+        name: 'Demo',
+        language: 'go',
+        filePath: 'demo.go',
+        description: '演示。',
+        params: [
+            { name: 'data', type: 'map[string]any', hasDefault: false, defaultText: '', role: 'in' },
+            { name: 'mode', type: 'string', hasDefault: true, defaultText: '快速', role: 'config' },
+        ],
+        returnType: 'JSON',
+    } as FunctionNode);
+
+    const markup = (routeHandles?: string[]): string =>
+        renderToStaticMarkup(
+            createElement(FallbackBody, { ui, values: {}, onChange: () => {}, nodeName: 'Demo', routeHandles, portRenderer: Port }),
+        );
+
+    it('按参数声明顺序平铺：输入行（in:<名>）在配置控件之前，末尾输出锚点', () => {
+        const html = markup();
+        expect(html).toContain('data-port="target:in:data"');
+        expect(html).toContain('data-port="source:out"');
+        expect(html).toContain('placeholder="快速"'); // 配置参数照常出控件（默认值回落）
+        expect(html.indexOf('in:data')).toBeLessThan(html.indexOf('data-port="source:out"'));
+    });
+
+    it('没有声明出口的旧快照：动态出口按 data.routeHandles 渲染 out:<名>', () => {
+        const html = markup(['a', 'b']);
+        expect(html).toContain('data-port="source:out:a"');
+        expect(html).toContain('data-port="source:out:b"');
+        expect(html).not.toContain('data-port="source:out"');
     });
 });

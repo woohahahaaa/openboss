@@ -1,7 +1,7 @@
 // @ui layout 渲染器：卡片正文的行数组 → React 元素（规范见 shared/node-ui-spec.md）。
 //
-// 函数节点卡片（function-node.tsx）与节点 UI 调试页（NodeUIDebugPage.tsx）
-// 共用这一个渲染器 —— 调试页所见即画布节点所见。
+// 函数节点卡片（function-node.tsx）、触发器容器卡片（trigger-node.tsx）与节点
+// UI 调试页（NodeUIDebugPage.tsx）共用这一个渲染器 —— 调试页所见即画布节点所见。
 //
 //   · 行内多列并排（flex，格子等分）；showIf 不成立的格子隐藏，整行都隐藏则
 //     整行塌掉（不占高度）；showIf 只按副本当前值求值，不回写画布。
@@ -13,6 +13,8 @@
 //     不认识的 component 画报错块，不做兜底渲染。
 //   · 组行字段的端口 handle：in:<行key>:<字段key>（组行只允许 dir=in 的 port）；
 //     行 ✕ 由画布按 handleBelongsToRow 连带删除挂在该行 key 上的所有连线。
+//   · FallbackBody：极老快照（没有 layout）的极简兜底——按参数声明顺序平铺
+//     渲染输入口与配置控件，末尾输出锚点；不读旧字段、不按节点名特判。
 
 import { useRef, type ComponentType } from 'react';
 import { File as FileIcon } from 'lucide-react';
@@ -21,7 +23,7 @@ import { cn } from '@/lib/utils';
 import type { ParamInfo } from '@/lib/topologyTypes';
 import { ConfigControl } from '@/components/node/config-control';
 import { PortHandle, type PortRendererProps } from '@/components/node/port-handle';
-import { typeLabelOf } from '@/components/node/node-ui';
+import { isConfigParamOf, isInputParamOf, typeLabelOf, type NodeUI } from '@/components/node/node-ui';
 import { paramDisplayLabel } from '@/components/node/param-labels';
 import { condIndexLabel, condUsesExternal } from '@/components/node/route-editor';
 import {
@@ -571,6 +573,119 @@ function GroupArea({
     );
 }
 
+/** FallbackBodyProps 极简兜底的渲染输入。 */
+export interface FallbackBodyProps {
+    /** 节点渲染契约（参数声明 / 出口 / 输出区标题）。 */
+    ui: NodeUI;
+    /** 顶层值（副本当前值）。 */
+    values: Record<string, string>;
+    /** 顶层值写入。 */
+    onChange: (key: string, value: string) => void;
+    /** 节点名（参数显示名回落用）。 */
+    nodeName?: string;
+    /** 动态出口（data.routeHandles）：无声明出口的旧快照按它渲染锚点。 */
+    routeHandles?: string[];
+    /** 通用节点（role=generic）：参数行末尾给「＋ 输入」按钮。 */
+    generic?: boolean;
+    onAddInputRow?: () => void;
+    /** 搜索跳转的命中字段高亮。 */
+    spotlightKeys?: string[];
+    /** 端口 handle 渲染器（画布真 Handle 缺省；调试页传静态圆点）。 */
+    portRenderer?: ComponentType<PortRendererProps>;
+}
+
+/** FallbackBody 极简兜底：没有 layout 的极老快照（历史画布）按**参数声明顺序**
+ *  平铺渲染——输入参数 → 输入行（端口锚点 in:<名>），配置参数 → 标签 + 控件；
+ *  末尾渲染输出锚点（无声明出口时用 data.routeHandles 的动态出口）。不读旧
+ *  widgets/parts、不按节点名特判；layout 里的报错块规则照旧（本组件不涉及）。 */
+export function FallbackBody({
+    ui,
+    values,
+    onChange,
+    nodeName,
+    routeHandles,
+    generic,
+    onAddInputRow,
+    spotlightKeys,
+    portRenderer,
+}: FallbackBodyProps) {
+    const Port = portRenderer ?? PortHandle;
+    const shot = (key: string) => Boolean(spotlightKeys?.includes(`value:${key}`));
+    // 动态出口：没有声明出口的旧快照（ui.outputs 只有整包口 out）才用 routeHandles。
+    const routes = routeHandles ?? [];
+    const dynamicOut = routes.length > 0 && ui.outputs.every((o) => o.handle === 'out');
+    return (
+        <div className="flex flex-col py-1.5">
+            {ui.params.map((p) => {
+                if (isInputParamOf(p)) {
+                    const typeLabel = typeLabelOf(p.type);
+                    return (
+                        <div key={p.name} className="relative flex h-5 items-center gap-2 px-3 text-[11px]">
+                            <Port type="target" id={`in:${p.name}`} />
+                            <span className="min-w-0 shrink truncate font-mono" title={p.help || p.name}>
+                                {paramDisplayLabel(nodeName, p.name)}
+                            </span>
+                            {typeLabel && (
+                                <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{typeLabel}</span>
+                            )}
+                        </div>
+                    );
+                }
+                if (!isConfigParamOf(p)) return null;
+                return (
+                    <div
+                        key={p.name}
+                        className={cn(
+                            'flex items-center gap-1.5 px-2 py-px text-xs',
+                            shot(p.name) && 'search-flash',
+                        )}
+                    >
+                        <span
+                            className="min-w-14 shrink-0 whitespace-nowrap font-mono text-[10px] text-muted-foreground"
+                            title={p.help || p.name}
+                        >
+                            {paramDisplayLabel(nodeName, p.name)}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                            <ConfigControl param={p} value={values[p.name]} onChange={(v) => onChange(p.name, v)} />
+                        </div>
+                    </div>
+                );
+            })}
+            {generic && onAddInputRow && (
+                <div className="flex items-center justify-end px-2">
+                    <button
+                        type="button"
+                        onClick={onAddInputRow}
+                        className="rounded px-1 text-[11px] text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary nodrag"
+                        title="加一行输入（写进本节点的定义快照并落盘，函数下次执行可见）"
+                    >
+                        ＋ 输入
+                    </button>
+                </div>
+            )}
+            <section className="mt-1.5 border-t border-border py-2">
+                <div className="pb-1.5 px-3 text-[10px] uppercase tracking-wider text-muted-foreground">
+                    {ui.outputSectionLabel}
+                </div>
+                {dynamicOut
+                    ? routes.map((name) => (
+                          <div key={name} className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
+                              <Port type="source" id={`out:${name}`} />
+                              <span className="min-w-0 truncate font-mono" title={name}>{name}</span>
+                          </div>
+                      ))
+                    : ui.outputs.map((o) => (
+                          <div key={o.handle} className="relative flex h-5 items-center justify-end gap-1 px-3 pr-5 text-[11px]">
+                              <Port type="source" id={o.handle} />
+                              <span className="min-w-0 truncate font-mono" title={o.handle}>{o.label}</span>
+                              <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{o.type}</span>
+                          </div>
+                      ))}
+            </section>
+        </div>
+    );
+}
 /** LayoutBody 卡片正文：按 layout 行顺序渲染（repeat 行 → GroupArea）。 */
 export function LayoutBody({
     spec,

@@ -12,7 +12,8 @@ export interface ParamInfo {
     role?: 'in' | 'config';
     help?: string;
     enum?: string[];
-    /** 控件形态覆盖（@ui widgets 声明，由 node-ui.ts 贴到参数上；缺省按类型推导）。 */
+    /** 控件形态覆盖（layout 组件 → 控件形态的映射，由 ui-layout.tsx 的组件
+     *  注册表贴到参数上；缺省按类型推导）。 */
     widget?: string;
 }
 
@@ -23,12 +24,9 @@ export interface FunctionNode {
     filePath: string;
     description: string;
     params: ParamInfo[];
-    /** 参数控件形态覆盖（@ui widgets：参数名 → 控件形态）。 */
-    widgets?: Record<string, string>;
-    /** 特殊区块声明（@ui parts：kind/title/接管参数；卡片按 kind 挂控制器）。 */
-    parts?: Array<{ kind: string; title: string; params?: string[] }>;
     /** @ui layout：卡片正文的行式布局（行数组 + {"repeat":组名}；元素用 component
-     *  取代 type+widget）。前端在 ui-spec.ts 宽松解析；缺失 = 旧节点走既有顺序。 */
+     *  取代 type+widget）。前端在 ui-spec.ts 宽松解析；缺失 = 极老快照，卡片
+     *  按参数声明顺序平铺兜底（旧 widgets/parts 字段已删除）。 */
     layout?: unknown;
     /** @ui groups：可重复行区声明（组名 → {row, addLabel, addStart, removable}）。 */
     groups?: unknown;

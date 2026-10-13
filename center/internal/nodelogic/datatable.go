@@ -34,13 +34,6 @@ import (
 //	    {"name":"createValues","type":"string","hasDefault":false,"defaultText":"","role":"in","help":"仅新建时额外写入的字段（JSON 对象：字段名 → 值；now/+1/-1 照旧）；与写入值重复时写入值优先"},
 //	    {"name":"writeValues","type":"string","hasDefault":false,"defaultText":"","role":"in","help":"写入值（JSON 对象：字段名 → 值；null = 清空该字段；now = 当前时间；+1 = 自增；-1 = 自减；{字段} = 取上游数据包的值，支持点路径）。命中与新建共用"}
 //	  ],
-//	  "parts": [
-//	    {"kind":"sheet-filter","title":"筛选字段","params":["matchFields"]},
-//	    {"kind":"sheet-mode","title":"操作模式","params":["op"]},
-//	    {"kind":"sheet-read-fields","title":"读取字段"},
-//	    {"kind":"sheet-write","title":"写入值","params":["writeValues","writeFields","newValues"]},
-//	    {"kind":"sheet-create","title":"无记录则新建","params":["createIfMissing","createValues"]}
-//	  ],
 //	  "layout": [
 //	    [{"key":"data","component":"port","label":"上游数据","dir":"in"}],
 //	    [{"key":"op","component":"dropdown","label":"操作","options":["read","write","delete"],"default":"read"}],
