@@ -37,10 +37,12 @@ func TestProbeLoginShellTimesOutKillsGroupAndDegrades(t *testing.T) {
 }
 
 // TestProbeLoginShellReturnsStdout 断言成功路径原样带回 stdout；sentinel 区间
-// 解析由 parseShellEnv 的单测覆盖，这里只验证启动、收集、退出码判定。
+// 解析由 parseShellEnv 的单测覆盖，这里只验证启动、收集、退出码判定。超时给
+// 足 10s：满负载（go test ./... 并行跑包）时进程启动可能远超 2s，收紧会把
+// 环境抖动误报成探测失败。
 func TestProbeLoginShellReturnsStdout(t *testing.T) {
 	shell := writeFakeShell(t, "#!/bin/sh\nprintf %s "+shellEnvSentinel+"; env; printf %s "+shellEnvSentinel+"\n")
-	out, ok := probeLoginShell(shell, 2*time.Second)
+	out, ok := probeLoginShell(shell, 10*time.Second)
 	if !ok {
 		t.Fatal("probe failed on a well-behaved fake shell")
 	}

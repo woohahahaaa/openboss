@@ -8,8 +8,7 @@
 // 用户在组内用 ＋ 添加「输入端口 / 输出端口」，外部卡片自动投影出对应的一行槽。
 //
 // 面板上的「内部参数」区块（DerivedParamsSection）由画布按直接成员的扫描
-// 定义自动推导（node-ui.ts 的 derivedParamsOf），改值直写成员自身——旧画布的
-// data.exposed[] / {"$expose":…} 提升机制已整体移除。
+// 定义自动推导（node-ui.ts 的 derivedParamsOf），改值直写成员自身。
 
 import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
@@ -18,7 +17,7 @@ import { useRef, useState } from 'react';
 import { ChevronDown, Lock, LockOpen, Plus, SlidersHorizontal, Ungroup } from 'lucide-react';
 import { useSpotlightKeys } from '@/components/node/search-spotlight';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { ConfigControl, ParentProvidedValue } from '@/components/node/function-node';
+import { ConfigControl } from '@/components/node/function-node';
 import { paramDisplayLabel } from '@/components/node/param-labels';
 import { nodeUIOf, type DerivedParamRow } from '@/components/node/node-ui';
 import { cn } from '@/lib/utils';
@@ -60,7 +59,7 @@ export interface GroupData {
  *  配置参数按成员分组列出来，改值直接写成员自身的配置——成员自己的面板随之
  *  显示新值。锁定的容器同样可编辑：锁定冻结的是成员自身的面板与结构，这里
  *  正是提升参数的等价物（Houdini 式 promoted parameters）。参数多时滚动/折叠，
- *  卡片不会被撑长。旧画布残留的 {"$expose":…} 值只读显示「由父级提供」。 */
+ *  卡片不会被撑长。 */
 export function DerivedParamsSection({
     rows,
     onChange,
@@ -118,17 +117,11 @@ export function DerivedParamsSection({
                                         {paramDisplayLabel(r.memberName, r.param.name)}
                                     </span>
                                     <div className="min-w-0 flex-1">
-                                        {/* 过渡期容错：旧画布的 {"$expose":…} 值只读展示，
-                                            不解析、不回写；画布迁移内联后自然变为普通值。 */}
-                                        {r.linked ? (
-                                            <ParentProvidedValue />
-                                        ) : (
-                                            <ConfigControl
-                                                param={r.param}
-                                                value={r.value}
-                                                onChange={(v) => onChange?.(r.memberId, r.param.name, v)}
-                                            />
-                                        )}
+                                        <ConfigControl
+                                            param={r.param}
+                                            value={r.value}
+                                            onChange={(v) => onChange?.(r.memberId, r.param.name, v)}
+                                        />
                                     </div>
                                 </div>
                             ))}

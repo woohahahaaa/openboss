@@ -207,12 +207,6 @@ const (
 	// A map-reading node received an array packet (mis-wired canvas): it would
 	// silently no-op, so the engine surfaces the mismatch instead.
 	TypeNodeTypeMismatch = "node.type_mismatch"
-	// Legacy kind: a promoted parameter's {"$expose":…} link whose owner
-	// container dropped or renumbered the entry. The promote mechanism is
-	// removed (this build has no emitter; dangling links surface as canvas
-	// link warnings instead), but the type stays known so pre-removal log
-	// history remains readable.
-	TypeNodeExposeDangling = "node.expose_dangling"
 )
 
 // KnownType reports whether t is a type this build emits. replayFromDisk
@@ -233,7 +227,7 @@ func KnownType(t string) bool {
 		TypeSubsessionWorking, TypeSubsessionFinished, TypeAutoStopped,
 		TypeTimeoutNoActivity, TypePairedEye, TypeActivityReset,
 		TypeNodeSheetDelete, TypeNodeSheetWrite, TypeNodeBossQuiet,
-		TypeNodeTypeMismatch, TypeNodeExposeDangling:
+		TypeNodeTypeMismatch:
 		return true
 	default:
 		return false
@@ -605,8 +599,6 @@ func watchdogTypeAndResult(kind string) (string, string) {
 		return TypeNodeBossQuiet, ""
 	case "node_type_mismatch":
 		return TypeNodeTypeMismatch, ResultFailure
-	case "expose_dangling":
-		return TypeNodeExposeDangling, ResultFailure
 	default:
 		return TypeWatchdogError, ""
 	}

@@ -18,7 +18,7 @@
 
 import type { Node } from '@xyflow/react';
 import type { FunctionNode, ParamInfo } from '@/lib/topologyTypes';
-import { isExposeLink, nodeParentId, paramValues, valueText, type ExposeLink } from '@/components/node/link-check';
+import { nodeParentId, paramValues, valueText } from '@/components/node/link-check';
 
 /** 节点卡片上的特殊区块：由 function-node.tsx 挂对应控制器渲染。 */
 export type UIPartKind =
@@ -411,9 +411,6 @@ export interface DerivedParamRow {
     param: ParamInfo;
     /** 当前值文本（undefined = 未编辑过，控件回落声明默认值）。 */
     value?: string;
-    /** 旧画布残留：值是 {"$expose":…} 链接对象（前端已不解析提升机制，
-     *  只读展示「由父级提供」；画布迁移阶段会把值内联后自然消失）。 */
-    linked?: boolean;
 }
 
 /** derivedParamsOf 自动推导容器面板上的「内部参数」：遍历直接成员的渲染契约
@@ -430,7 +427,7 @@ export function derivedParamsOf(nodes: Node[], container: Node): DerivedParamRow
         if ((member.data as { deprecated?: boolean }).deprecated) continue;
         const ui = nodeUIOf(member);
         if (ui.configs.length === 0) continue;
-        const values = paramValues(member) as Record<string, string | ExposeLink | undefined>;
+        const values = paramValues(member);
         for (const p of ui.configs) {
             const raw = values[p.name];
             out.push({
@@ -438,8 +435,7 @@ export function derivedParamsOf(nodes: Node[], container: Node): DerivedParamRow
                 memberLabel: ui.title,
                 memberName: ui.name,
                 param: p,
-                value: raw === undefined || isExposeLink(raw) ? undefined : valueText(raw),
-                linked: isExposeLink(raw),
+                value: raw === undefined ? undefined : valueText(raw),
             });
         }
     }

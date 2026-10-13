@@ -189,8 +189,6 @@ func TestAppendDecision_kindMapping(t *testing.T) {
 		{"remind_failed", TypeWatchdogRemind, ResultSkipped},
 		{"progress_remind_sent", TypeWatchdogProgress, ResultSuccess},
 		{"error", TypeWatchdogError, ResultFailure},
-		// Node canvas actions (base.ReportToDebugConsole kinds).
-		{"expose_dangling", TypeNodeExposeDangling, ResultFailure},
 	}
 	for _, c := range cases {
 		gotTp, gotRe := watchdogTypeAndResult(c.kind)

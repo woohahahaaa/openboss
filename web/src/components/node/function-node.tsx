@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 import type { FunctionNode, ParamInfo } from '@/lib/topologyTypes';
 import { fetchConfig } from '@/lib/api';
 import { X, Bug } from 'lucide-react';
-import { isExposeLink, valueText, type ParamValue } from '@/components/node/link-check';
+import { valueText, type ParamValue } from '@/components/node/link-check';
 import { nodeUIOf, typeLabelOf, widgetOf, type NodeUI } from '@/components/node/node-ui';
 import { paramDisplayLabel } from '@/components/node/param-labels';
 import { useSpotlightKeys } from '@/components/node/search-spotlight';
@@ -30,7 +30,7 @@ import {
 /** RF 节点数据：承载扫描节点本体 + 配置值 + 操作回调。 */
 export interface FunctionNodeData {
     node: FunctionNode;
-    /** 配置值：一律按普通字面量处理（迁移期残留的 {"$expose":…} 对象只读展示）。 */
+    /** 配置值：一律按普通字面量处理。 */
     values: Record<string, ParamValue>;
     routeHandles?: string[];
     onConfigChange: (param: string, value: string) => void;
@@ -107,19 +107,6 @@ function PortRow({ param, nodeName }: { param: ParamInfo; nodeName?: string }) {
             </span>
             {typeLabel && <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{typeLabel}</span>}
         </div>
-    );
-}
-
-/** ParentProvidedValue 旧画布残留值的只读展示：{"$expose":…} 链接对象已不解析，
- *  灰色显示「由父级提供」，等画布迁移把值内联后自然消失。 */
-export function ParentProvidedValue() {
-    return (
-        <span
-            className="flex h-6 min-w-0 items-center rounded border border-dashed border-border bg-muted/40 px-2 text-[10px] text-muted-foreground"
-            title="参数值仍是旧画布的暴露链接（由父级提供）：迁移完成前只读显示，画布内联后变为普通值"
-        >
-            由父级提供
-        </span>
     );
 }
 
@@ -246,7 +233,7 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
     // 渲染契约：title / inputs / configs / outputs / parts 全部由扫描定义推导
     // （NodeUI 适配层，见 node-ui.ts）——本组件不再按节点名写分支。
     const ui: NodeUI = useMemo(() => nodeUIOf({ type: 'function', data }), [data]);
-    // 画布配置值：一律按普通字面量处理；迁移期残留的 {"$expose":…} 对象只读展示。
+    // 画布配置值：一律按普通字面量处理。
     const values = data.values ?? {};
     const vtext = (param: string) => valueText(values[param]);
     // 搜索跳转的「命中字段」高亮（context 下发，不入 data，避免被持久化）。
@@ -933,11 +920,7 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
                                     {labelOf(p.name)}
                                 </span>
                                 <div className="min-w-0 flex-1">
-                                    {isExposeLink(values[p.name]) ? (
-                                        // 过渡期容错：值仍是旧画布的 {"$expose":…} 链接
-                                        // 对象（画布迁移尚未内联）→ 灰色只读展示。
-                                        <ParentProvidedValue />
-                                    ) : node.name === 'Constant' && vtext('valueType').trim() === 'json' && p.name === 'value' ? (
+                                    {node.name === 'Constant' && vtext('valueType').trim() === 'json' && p.name === 'value' ? (
                                         <textarea
                                             rows={3}
                                             value={values[p.name] === undefined ? (p.defaultText || '') : vtext(p.name)}

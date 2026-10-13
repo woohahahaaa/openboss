@@ -10,12 +10,10 @@
  * 这样即使 HMR 期间把旧画布状态写进了新存档（key 升级失灵的场景），
  * 也能靠版本号彻底识别并作废旧状态。
  *
- * 82 = 编组参数提升（这一版之后，画布上的参数一律按普通值处理；旧存档里
- *      残留的 {"$expose":…} 链接只做只读容错展示）。
- *      「触发器容器」（type:"trigger"）与旧暴露机制退场都以 features 标记
- *      区分（trigger-scopes），不需要再churn版本号：
- *      isCompatibleLayoutV 按「无操作迁移」接受上一版，存档在下一次保存时
- *      自然升级到当前版本号。
+ * 82 = 参数收敛 + 触发器容器（工作流的根）版：画布上的参数一律按普通值
+ *      处理；结构能力以 features 标记区分（trigger-scopes），不需要再
+ *      churn 版本号：isCompatibleLayoutV 按「无操作迁移」接受上一版，存档
+ *      在下一次保存时自然升级到当前版本号。
  */
 export const LAYOUT_VERSION = 82;
 

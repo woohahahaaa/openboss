@@ -10,10 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"github.com/woohahahaaa/wogo/center/internal/statepath"
@@ -195,13 +193,11 @@ func (s *Store) persistLocked() error {
 // stored — except default-flow, which resolves to the built-in factory canvas
 // when the user slot is empty; see defaultFlowOrBuiltin). PUT replaces it with
 // the request body (empty body clears it) and returns the stored value.
-// The two canvas slots (flow / default-flow) additionally enforce link
-// integrity on save (see handleCanvasDoc): a hard error (circular expose) is
-// rejected with its reason, warning-level issues ride a response header. They
-// also refuse to persist a canvas lacking the required feature markers
-// (stale.go): such a save is rejected with 422 and the missing modules named —
-// the same marker the load path checks — so no machine can install a canvas
-// that the Go engine no longer maintains a fallback for.
+// The two canvas slots (flow / default-flow) also refuse to persist a canvas
+// lacking the required feature markers (stale.go): such a save is rejected
+// with 422 and the missing modules named — the same marker the load path
+// checks — so no machine can install a canvas that the Go engine no longer
+// maintains a fallback for.
 func Handler(s *Store) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/ui/topology/flow", func(w http.ResponseWriter, r *http.Request) {
@@ -241,27 +237,13 @@ func defaultFlowOrBuiltin(s *Store) []byte {
 	return BuiltinDefaultFlow()
 }
 
-// canvasLinkWarningHeader carries the warning-level link-integrity issues of a
-// canvas document (dangling expose id / type mismatch), joined by "；" and
-// percent-encoded (HTTP header values must be ASCII). Hard errors (circular
-// expose) never ride this header — the save is rejected outright instead.
-const canvasLinkWarningHeader = "X-Canvas-Link-Warnings"
-
 // handleCanvasDoc is handleDoc for the canvas slots: before storing, the
-// document runs through ValidateFlow (the link rules in base/expose.go) and
-// the feature-marker check (stale.go) —
-//   - hard errors (circular promotion) reject the save with 422 and the
-//     readable reason; the previously stored canvas stays untouched;
-//   - a document missing any required feature marker is rejected with 422 as
-//     well, naming the missing modules. It is NOT backed up and NOT rewritten
+// document runs through the feature-marker check (stale.go) —
+//   - a document missing any required feature marker is rejected with 422,
+//     naming the missing modules. It is NOT backed up and NOT rewritten
 //     (the canvas serverside cannot know the client's graph carries the new
 //     branches), and the prior canvas stays untouched — the old tab keeps its
-//     in-memory graph, but no save installs a canvas the engine cannot run;
-//   - warning-level issues (dangling / type mismatch) never block the save:
-//     the canvas keeps running (links are no longer resolved; values are
-//     literals) and the issues ride canvasLinkWarningHeader on the response;
-//   - GET attaches the same warning header so a caller can surface problems
-//     of an already-stored canvas.
+//     in-memory graph, but no save installs a canvas the engine cannot run.
 //
 // An empty body clears the slot and is not validated.
 func handleCanvasDoc(w http.ResponseWriter, r *http.Request, get func() []byte, set func([]byte)) {
@@ -273,7 +255,6 @@ func handleCanvasDoc(w http.ResponseWriter, r *http.Request, get func() []byte, 
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		setLinkWarningHeader(w, data)
 		_, _ = w.Write(data)
 	case http.MethodPut:
 		body, err := readAll(r)
@@ -282,34 +263,16 @@ func handleCanvasDoc(w http.ResponseWriter, r *http.Request, get func() []byte, 
 			return
 		}
 		if len(body) > 0 {
-			// Validation first: an invalid canvas gets its own reason (e.g.
-			// circular expose), not the missing-feature message.
-			if err := ValidateFlow(body); err != nil {
-				http.Error(w, err.Error(), http.StatusUnprocessableEntity)
-				return
-			}
 			if missing := missingCanvasFeatures(string(body)); len(missing) > 0 {
 				http.Error(w, canvasFeaturesSaveReason(missing), http.StatusUnprocessableEntity)
 				return
 			}
-			setLinkWarningHeader(w, body)
 		}
 		set(body)
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
-}
-
-// setLinkWarningHeader writes the document's warning-level link issues into
-// canvasLinkWarningHeader. Unparseable documents and clean ones write nothing
-// (GET must not fail on a canvas this code cannot read).
-func setLinkWarningHeader(w http.ResponseWriter, flow []byte) {
-	issues, err := LinkIssues(flow)
-	if err != nil || len(issues) == 0 {
-		return
-	}
-	w.Header().Set(canvasLinkWarningHeader, url.QueryEscape(strings.Join(issues, "；")))
 }
 
 // handleDoc implements GET/PUT for one raw-JSON document slot.

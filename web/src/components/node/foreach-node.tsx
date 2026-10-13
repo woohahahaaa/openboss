@@ -21,7 +21,7 @@ import { Plus, Ungroup } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 import { DerivedParamsSection, type GroupSlot } from '@/components/node/group';
-import { ConfigControl, ParentProvidedValue } from '@/components/node/function-node';
+import { ConfigControl } from '@/components/node/function-node';
 import { valueText, type ParamValue } from '@/components/node/link-check';
 import { nodeUIOf, type DerivedParamRow } from '@/components/node/node-ui';
 import { useSpotlightKeys } from '@/components/node/search-spotlight';
@@ -282,19 +282,11 @@ export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) 
                                     {p.name === 'maxLoops' ? '最大循环' : '跳出条件'}
                                 </span>
                                 <div className="min-w-0 flex-1">
-                                    {(() => {
-                                        const raw: ParamValue | undefined = cfg[p.name];
-                                        if (raw !== undefined && typeof raw !== 'string') {
-                                            return <ParentProvidedValue />;
-                                        }
-                                        return (
-                                            <ConfigControl
-                                                param={p}
-                                                value={raw === undefined ? undefined : valueText(raw)}
-                                                onChange={(v) => data.onConfigChange?.(p.name, v)}
-                                            />
-                                        );
-                                    })()}
+                                    <ConfigControl
+                                        param={p}
+                                        value={cfg[p.name] === undefined ? undefined : valueText(cfg[p.name])}
+                                        onChange={(v) => data.onConfigChange?.(p.name, v)}
+                                    />
                                 </div>
                             </label>
                         ))}

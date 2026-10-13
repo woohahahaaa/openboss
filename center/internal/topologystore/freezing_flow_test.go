@@ -144,7 +144,7 @@ type freezeDoc struct {
 	} `json:"edges"`
 }
 
-// TestBuiltinFlowFreezeCountdownEntrance pins 入口 4：冷冻倒计时 on the factory
+// TestBuiltinFlowFreezeCountdownEntrance pins 触发：冷冻倒计时（1s）on the factory
 // canvas: a standalone Trigger: Timer(1s) container holding 读取全部会话 →
 // 逐行冷冻递减 (判断是否冷冻 Freezing>0 → 冷冻递减 {"Freezing":"-1"}), wired
 // only inside the new container (the old 冷冻·解冻 card and its Frozen
@@ -177,26 +177,26 @@ func TestBuiltinFlowFreezeCountdownEntrance(t *testing.T) {
 		return s
 	}
 
-	// 触发器容器：role=trigger / timer / periodSeconds=1，命名入口 4，在顶层。
+	// 触发器容器：role=trigger / timer / periodSeconds=1，标题「触发：冷冻倒计时（1s）」，在顶层。
 	ti, ok := byID[trigger]
 	if !ok {
-		t.Fatal("出厂画布缺少 入口 4 触发器容器 trigger-timer-freeze")
+		t.Fatal("出厂画布缺少 冷冻倒计时触发容器 trigger-timer-freeze")
 	}
 	tn := doc.Nodes[ti]
 	if tn.Type != "foreach" || tn.Data.Node.Role != "trigger" || tn.Data.Node.TriggerKind != "timer" {
 		t.Fatalf("%s 不是 Trigger: Timer 容器：type=%q role=%q kind=%q", trigger, tn.Type, tn.Data.Node.Role, tn.Data.Node.TriggerKind)
 	}
-	if tn.Data.CustomTitle != "入口 4：冷冻倒计时" {
-		t.Fatalf("入口 4 的 customTitle = %q", tn.Data.CustomTitle)
+	if tn.Data.CustomTitle != "触发：冷冻倒计时（1s）" {
+		t.Fatalf("冷冻倒计时触发容器的 customTitle = %q", tn.Data.CustomTitle)
 	}
 	if got := str(ti, "periodSeconds"); got != "1" {
-		t.Fatalf("入口 4 periodSeconds = %q, want 1", got)
+		t.Fatalf("冷冻倒计时触发容器的 periodSeconds = %q, want 1", got)
 	}
 	if tn.Data.Parent != "" {
 		t.Fatalf("触发器容器不能在别的容器里（parent=%q）", tn.Data.Parent)
 	}
 	if got := strings.Join(tn.Data.Children, ","); got != read+","+cont {
-		t.Fatalf("入口 4 成员 = %s，want 读取全部会话 + 逐行冷冻递减", got)
+		t.Fatalf("冷冻倒计时触发容器成员 = %s，want 读取全部会话 + 逐行冷冻递减", got)
 	}
 
 	// 逐行冷冻递减：只装 判断是否冷冻 / 冷冻递减 / 冷冻递减写入值。

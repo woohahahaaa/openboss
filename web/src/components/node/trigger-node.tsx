@@ -25,7 +25,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import type { FunctionNode } from '@/lib/topologyTypes';
 import { cn } from '@/lib/utils';
 import { DerivedParamsSection, type GroupSlot } from '@/components/node/group';
-import { ConfigControl, ParentProvidedValue } from '@/components/node/function-node';
+import { ConfigControl } from '@/components/node/function-node';
 import { valueText, type ParamValue } from '@/components/node/link-check';
 import { nodeUIOf, type DerivedParamRow } from '@/components/node/node-ui';
 import { useSpotlightKeys } from '@/components/node/search-spotlight';
@@ -242,15 +242,11 @@ export function TriggerNode({ data, selected, id }: NodeProps<TriggerFlowNode>) 
                         <label className="flex items-center gap-2 text-[11px]">
                             <span className="w-14 shrink-0 text-muted-foreground">点火周期</span>
                             <div className="min-w-0 flex-1">
-                                {typeof values[cfg.name] === 'object' ? (
-                                    <ParentProvidedValue />
-                                ) : (
-                                    <ConfigControl
-                                        param={cfg}
-                                        value={values[cfg.name] === undefined ? undefined : valueText(values[cfg.name])}
-                                        onChange={(v) => data.onConfigChange?.(cfg.name, v)}
-                                    />
-                                )}
+                                <ConfigControl
+                                    param={cfg}
+                                    value={values[cfg.name] === undefined ? undefined : valueText(values[cfg.name])}
+                                    onChange={(v) => data.onConfigChange?.(cfg.name, v)}
+                                />
                             </div>
                         </label>
                     ) : (

@@ -368,13 +368,6 @@ func TestBuiltinFlowTriggerScopes(t *testing.T) {
 	if doc.Nodes[info].Data.Parent != "trigger-eye-1" {
 		t.Errorf("Eye Event Info 的 parent = %q，want trigger-eye-1", doc.Nodes[info].Data.Parent)
 	}
-	flow := BuiltinDefaultFlow()
-	if err := ValidateFlow(flow); err != nil {
-		t.Fatalf("ValidateFlow: %v", err)
-	}
-	if issues, err := LinkIssues(flow); err != nil || len(issues) != 0 {
-		t.Fatalf("出厂画布链接应全绿: %v / %v", issues, err)
-	}
 }
 
 // TestBuiltinFlowChildCheckParameterWiring pins the child-check cards on the
@@ -438,16 +431,6 @@ func TestBuiltinFlowChildCheckParameterWiring(t *testing.T) {
 		}
 	}
 	checkValues(mergedID, "working;subsession_working", "State")
-
-	// The factory canvas must still load: link check clean (no dangling /
-	// type-mismatch / cycle), engine builds.
-	flow := BuiltinDefaultFlow()
-	if err := ValidateFlow(flow); err != nil {
-		t.Fatalf("ValidateFlow: %v", err)
-	}
-	if issues, err := LinkIssues(flow); err != nil || len(issues) != 0 {
-		t.Fatalf("出厂画布链接应全绿: %v / %v", issues, err)
-	}
 }
 
 // TestBuiltinFlowChildCheckStatesDrivePromotion 子会话活跃状态清单是卡片上的

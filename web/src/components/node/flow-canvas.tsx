@@ -1589,7 +1589,7 @@ const edgeSeq = useRef(0);
         const portNodes = nodes.filter((n) => portOf(n) === gid);
         const portIds = new Set(portNodes.map((n) => n.id));
         // 解散后成员不再在这个容器内部：只把直属成员的 parent 摘掉（成员自己的
-        // 配置值原样保留——迁移期残留的 {"$expose":…} 值只读展示，不在这里改写）。
+        // 配置值原样保留，不在这里改写）。
         setNodes((prev) =>
             prev
                 .filter((n) => n.id !== gid && !portIds.has(n.id))
@@ -2183,7 +2183,7 @@ const edgeSeq = useRef(0);
         };
         for (const n of sel) if (isContainerNode(n)) collect(n.id);
         // data 深拷贝：函数回调在粘贴时由 hydrateNodes 重建；值一律按普通字面量
-        // 原样带走（迁移期残留的 {"$expose":…} 也原样保留，不解析、不改写）。
+        // 原样带走。
         clipboardRef.current = {
             nodes: [...sel, ...extra].map((n) => ({
                 id: n.id,

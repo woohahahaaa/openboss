@@ -76,8 +76,7 @@ func TestSaveRejectsCanvasMissingFeatures(t *testing.T) {
 }
 
 // TestSaveRejectNamesOnlyMissingFeatures：只缺哪几个就点名哪几个，不误伤
-// 已声明的标记。既有坏画布的原因优先级见 expose_flow_test.go 的
-// TestCanvasHandlerLinkPolicy（链接校验先于功能标记）。
+// 已声明的标记。
 func TestSaveRejectNamesOnlyMissingFeatures(t *testing.T) {
 	s, err := LoadFrom(filepath.Join(t.TempDir(), "topology.json"))
 	if err != nil {

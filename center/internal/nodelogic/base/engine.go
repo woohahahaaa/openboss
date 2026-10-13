@@ -14,22 +14,11 @@ import (
 // 画布执行引擎
 // ---------------------------------------------------------------------------
 
-// flowParam 是节点函数声明的参数（画布落盘时随节点实例一起存进
-// data.node.params[]）：引擎只用它做链接类型校验（历史提升链接的兜底检查）。
-type flowParam struct {
-	Name        string   `json:"name"`
-	Type        string   `json:"type"`
-	HasDefault  bool     `json:"hasDefault"`
-	DefaultText string   `json:"defaultText"`
-	Enum        []string `json:"enum"`
-}
-
 // flowNodeData 是节点 data 段在引擎视图的投影。
 type flowNodeData struct {
 	Node struct {
-		ID     string      `json:"id"`
-		Name   string      `json:"name"`
-		Params []flowParam `json:"params"`
+		ID   string `json:"id"`
+		Name string `json:"name"`
 		// Role / TriggerKind / PeriodParam：触发器容器的角色信息（容器把它
 		// 对应的扫描节点定义整体带在 data.node 上，与函数节点同一套投影）。
 		// role == "trigger" 标记触发器容器；triggerKind = "timer" | "event"；
@@ -53,11 +42,8 @@ type flowNodeData struct {
 	// 逐元素执行）与「常规输入口」（改写成直达成员，当变量/常量用）。
 	BuiltinArray bool   `json:"builtinArray"`
 	PortOf       string `json:"portOf"`
-	// Values：画布配置值——执行期一律按字面量取值；历史遗留的链接对象
-	// （{"$expose":"e1"}）只在校验里被识别，不再解析（见 expose.go）。
-	Values map[string]paramValue `json:"values"`
-	// Exposed：容器面板上暴露出来的参数（只有带子节点的容器会用）。
-	Exposed []exposedParam `json:"exposed"`
+	// Values：画布配置值——一律按字面量取值。
+	Values map[string]canvasValue `json:"values"`
 	// Parent：成员归属的父容器 id（编组/容器内的节点才有）。
 	Parent string `json:"parent"`
 	// Deprecated：前端扫描发现该节点对应的函数已被删除（历史画布残留）。
@@ -71,6 +57,44 @@ type flowNodeData struct {
 	// 与「跳出」输出口。
 	DataPort  bool `json:"dataPort"`
 	BreakPort bool `json:"breakPort"`
+}
+
+// canvasValue 是画布参数值的读取形态：字符串原样；数字/布尔/对象等非字符串
+// 值收成其 JSON 文本——手改画布写了个怪值，也不该让整张画布解析失败。
+type canvasValue string
+
+func (v *canvasValue) UnmarshalJSON(b []byte) error {
+	s := strings.TrimSpace(string(b))
+	if s == "" || s == "null" {
+		*v = ""
+		return nil
+	}
+	if s[0] == '"' {
+		var str string
+		if err := json.Unmarshal(b, &str); err != nil {
+			return err
+		}
+		*v = canvasValue(str)
+		return nil
+	}
+	*v = canvasValue(s)
+	return nil
+}
+
+// resolveValues 组装一次节点执行的参数表（一律取字面量文本）。返回的表是
+// 执行期一次性副本。
+func (e *Engine) resolveValues(n flowNode) map[string]string {
+	vals := make(map[string]string, len(n.Data.Values))
+	for name, v := range n.Data.Values {
+		vals[name] = string(v)
+	}
+	return vals
+}
+
+// paramText 取单个参数的字面量值（Timers / timerTriggers 这类没有执行上下文
+// 的读取点用）。
+func (e *Engine) paramText(n flowNode, name string) string {
+	return string(n.Data.Values[name])
 }
 
 // flowNode 是画布节点在引擎视图的最小投影（浏览器 persistFlow 的字段）。
@@ -186,12 +210,9 @@ type Engine struct {
 	nodes  map[string]flowNode
 	outs   map[string][]flowEdge // source -> edges
 	runner NodeRunner
-	// all：全量节点表（含编组、端口节点、已废弃节点）——链接完整性校验要
-	// 沿 data.parent 找到承载暴露 id 的容器。
+	// all：全量节点表（含编组、端口节点、已废弃节点）——跨组边解析要
+	// 查端口节点与容器归属。
 	all map[string]flowNode
-	// linkIssues：构建时发现的链接完整性告警（悬空 / 类型不匹配）。硬错误
-	// （循环提升）直接让构建失败，不会留在这里。
-	linkIssues []LinkIssue
 	// collectEdges：成员 → foreach 输出端口的内边（源为成员节点）。运行期成员
 	// 产出到达输出端口时，按「容器 + 端口」把值收集起来，遍历结束后聚合成数组
 	// 一次性发往下游（gout:<portId>）。
@@ -211,17 +232,8 @@ type Engine struct {
 // Deprecated 列出构建时被跳过的已废弃节点（人类可读标签）。
 func (e *Engine) Deprecated() []string { return e.skipped }
 
-// LinkIssues 列出构建时发现的链接完整性告警（存量旧画布的悬空 / 类型不匹配
-// 链接）。执行期不再解析这些链接（取值一律按字面量），这里只是把问题暴露给
-// 宿主上报。
-func (e *Engine) LinkIssues() []LinkIssue { return e.linkIssues }
-
 // ErrCycle：画布存在非法自循环链路（环上的边前端已标红），引擎拒绝构建。
 var ErrCycle = errors.New("画布存在非法自循环链路（连线已标红）")
-
-// ErrExposeLink：画布存在非法的暴露参数链接（循环提升——把容器的参数提升给
-// 它自己内部的容器），引擎拒绝构建。
-var ErrExposeLink = errors.New("画布存在非法的暴露参数链接")
 
 // NewEngine 解析 flow 文档 JSON；仅保留 type=function 的可执行节点。
 // 编组（group）与端口（group-input/group-output）节点本身不可执行，但跨组
@@ -250,16 +262,6 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 		loopBreakEdges: map[string][]flowEdge{},
 		groupChildren:  map[string][]string{},
 		runner:         runner,
-	}
-	// 链接完整性校验（存量旧画布的提升链接）：硬错误（循环提升）拒绝构建——
-	// 与自循环链路同一个口径；悬空/类型不匹配只记告警（执行期不解析链接，
-	// 取值一律按字面量）。
-	issues := validateExpose(doc, all)
-	for _, is := range issues {
-		if is.Hard() {
-			return nil, fmt.Errorf("%w：%s", ErrExposeLink, is.Text)
-		}
-		e.linkIssues = append(e.linkIssues, is)
 	}
 	for _, n := range doc.Nodes {
 		if n.Type == "group" {
@@ -1017,7 +1019,7 @@ func popDelay(out any) (time.Duration, bool) {
 	}
 }
 
-// ctxOf 组装一次节点执行上下文。参数值一律按字面量取（历史提升链接不再解析），
+// ctxOf 组装一次节点执行上下文。参数值一律按字面量取，
 // 只为本次执行构造副本，画布数据（data.values）永不被改写。
 func (e *Engine) ctxOf(n flowNode, packet any, aux map[string]map[string]any) NodeContext {
 	return NodeContext{

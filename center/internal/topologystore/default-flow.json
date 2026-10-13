@@ -9458,7 +9458,7 @@
       },
       "data": {
         "title": "Trigger: Eye Event",
-        "customTitle": "入口 1：EYE 活动",
+        "customTitle": "触发：EYE 事件",
         "node": {
           "id": "center/internal/nodelogic/triggerscope.go#TriggerEyeEvent",
           "name": "Trigger: Eye Event",
@@ -9492,7 +9492,7 @@
       },
       "data": {
         "title": "Trigger: Timer",
-        "customTitle": "入口 2：Center轮询 EYE",
+        "customTitle": "触发：轮询 EYE（30s）",
         "node": {
           "id": "center/internal/nodelogic/triggerscope.go#TriggerTimer",
           "name": "Trigger: Timer",
@@ -9536,7 +9536,7 @@
       },
       "data": {
         "title": "Trigger: Timer",
-        "customTitle": "入口 3：Center轮询 Session Sheet",
+        "customTitle": "触发：巡检会话（1s）",
         "node": {
           "id": "center/internal/nodelogic/triggerscope.go#TriggerTimer",
           "name": "Trigger: Timer",
@@ -10138,7 +10138,7 @@
       },
       "data": {
         "title": "Trigger: Timer",
-        "customTitle": "入口 4：冷冻倒计时",
+        "customTitle": "触发：冷冻倒计时（1s）",
         "node": {
           "id": "center/internal/nodelogic/triggerscope.go#TriggerTimer",
           "name": "Trigger: Timer",
