@@ -2,19 +2,21 @@
 // 结构同 hapiy 的 node 组件：Handle（连线锚点）由 @xyflow/react 提供，
 // edge 端点由框架计算 —— 告别手写 SVG 几何，拖动/缩放实时跟随。
 
-import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import type { Node } from '@xyflow/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 import type { FunctionNode, ParamInfo } from '@/lib/topologyTypes';
 import { fetchConfig } from '@/lib/api';
 import { X, Bug } from 'lucide-react';
 import { valueText, type ParamValue } from '@/components/node/link-check';
-import { nodeUIOf, typeLabelOf, widgetOf, type NodeUI } from '@/components/node/node-ui';
+import { nodeUIOf, typeLabelOf, type NodeUI } from '@/components/node/node-ui';
 import { paramDisplayLabel } from '@/components/node/param-labels';
+import { PortHandle } from '@/components/node/port-handle';
+import { ConfigControl } from '@/components/node/config-control';
+import { LayoutBody } from '@/components/node/ui-layout';
+import type { UIGroupRowsMap } from '@/components/node/ui-spec';
 import { useSpotlightKeys } from '@/components/node/search-spotlight';
 import {
     CondRuleDialog,
@@ -43,6 +45,14 @@ export interface FunctionNodeData {
     onRename?: (title: string) => void;
     /** 通用节点（扫描定义 role=generic）：加一行自定义输入（写进定义快照并落盘）。 */
     onAddInputRow?: () => void;
+    /** @ui groups 行数据（副本）：repeat 目标参数键 → {seq, rows}（随画布 data 落盘）。 */
+    groupRows?: UIGroupRowsMap;
+    /** @ui groups 写值：组行字段的值（写进副本行数据，不碰节点级 values）。 */
+    onGroupCellChange?: (repeatKey: string, rowId: string, cellKey: string, value: string) => void;
+    /** @ui groups 行操作：start=组首 unshift / end=组尾 push / afterId=该行下面 insert。 */
+    onGroupRowAdd?: (repeatKey: string, where: 'start' | 'end', afterId?: string) => void;
+    /** @ui groups 行删除（画布连带删除挂在该行 key 上的所有连线）。 */
+    onGroupRowRemove?: (repeatKey: string, rowId: string) => void;
     /** 节点的祖先链里没有触发器容器（红描边 + 悬浮提示，结构由画布推导）。 */
     outsideTrigger?: boolean;
 }
@@ -68,32 +78,8 @@ function loadRemindTemplates(): Promise<RemindTemplates | null> {
     return remindTemplatesPromise;
 }
 
-/** 端口 handle：贴卡片左/右边框。放在「相对定位」的参数行/输出行内部，
- *  用 top:50% + translate 居中于该行 —— 位置始终和对应文字行对齐，
- *  不再依赖手算的数字偏移。 */
-const handleCls =
-    '!size-3 !rounded-full !border-2 !border-primary !bg-card transition-transform hover:!scale-125 hover:!bg-primary nodrag';
-
 /** 卡片标题的虫子 icon 由后端扫描器驱动：node.reportsDebug = 源文件里有
  *  debug console 上报调用（AST 检测），无人工名单。 */
-
-function PortHandle({ type, id }: { type: 'target' | 'source'; id: string }) {
-    const isIn = type === 'target';
-    return (
-        <Handle
-            type={type}
-            position={isIn ? Position.Left : Position.Right}
-            id={id}
-            className={handleCls}
-            style={{
-                left: isIn ? -7 : undefined,
-                right: isIn ? undefined : -7,
-                top: '50%',
-                transform: 'translateY(-50%)',
-            }}
-        />
-    );
-}
 
 /** 参数行：一行内名字 + 类型 + 端口标题，输入 handle 嵌在行内（与文字同行）。 */
 function PortRow({ param, nodeName }: { param: ParamInfo; nodeName?: string }) {
@@ -107,124 +93,6 @@ function PortRow({ param, nodeName }: { param: ParamInfo; nodeName?: string }) {
             </span>
             {typeLabel && <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">{typeLabel}</span>}
         </div>
-    );
-}
-
-/** 配置控件本体（控件形态由 widgetOf 从参数声明推导）：bool → 开关行，数字 →
- *  数字输入，联合类型 → 下拉，json → 文本域，其余 → 文本。函数卡片配置区与
- *  容器面板的「内部参数」区块复用同一套控件（见 group.tsx）。 */
-export function ConfigControl({
-    param,
-    value,
-    onChange,
-}: {
-    param: ParamInfo;
-    value: string | undefined;
-    onChange: (v: string) => void;
-}) {
-    // 控件形态由参数声明推导（widgetOf，数据驱动）；未编辑过时用声明默认值。
-    const widget = widgetOf(param);
-    const v = value ?? (param.hasDefault ? param.defaultText : '');
-    // 后端 @options 声明的枚举 → 下拉框（如 操作符 / 动作类型 / 写入字段）。
-    if (widget === 'enum') {
-        const options = param.enum ?? [];
-        // 存量值不在候选项里（旧画布的空值 / 已退场的选项）：补一个当前值选项，
-        // 控件如实显示存量值——否则受控 select 会回落显示第一个选项（说谎）。
-        const stale = !options.includes(v);
-        return (
-            <select
-                value={v}
-                onChange={(e) => onChange(e.target.value)}
-                className="h-6 w-full rounded border border-input bg-transparent px-1 text-[11px] outline-none nodrag"
-            >
-                {stale && <option value={v}>{v === '' ? '(未设置)' : v}</option>}
-                {options.map((opt) => (
-                    <option key={opt} value={opt}>
-                        {opt}
-                    </option>
-                ))}
-            </select>
-        );
-    }
-    if (widget === 'bool') {
-        return (
-            <button
-                type="button"
-                role="switch"
-                aria-checked={v === 'true'}
-                onClick={() => onChange(String(v !== 'true'))}
-                className="flex h-7 w-full items-center justify-between rounded-md border border-input px-2 text-xs transition-colors hover:bg-muted/50 nodrag"
-            >
-                <span className="text-muted-foreground">{v === 'true' ? 'true' : 'false'}</span>
-                <span
-                    className={cn(
-                        'relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors',
-                        v === 'true' ? 'bg-primary' : 'bg-input',
-                    )}
-                >
-                    <span
-                        className={cn(
-                            'inline-block size-3 rounded-full bg-background shadow transition-transform',
-                            v === 'true' ? 'translate-x-3.5' : 'translate-x-0.5',
-                        )}
-                    />
-                </span>
-            </button>
-        );
-    }
-    if (widget === 'union') {
-        const union = param.type
-            .split('|')
-            .map((s) => s.trim())
-            .filter(Boolean);
-        return (
-            <select
-                value={v}
-                onChange={(e) => onChange(e.target.value)}
-                className="h-7 w-full rounded-md border border-input bg-transparent px-2 text-xs outline-none nodrag"
-            >
-                {union.map((opt) => (
-                    <option key={opt} value={opt}>
-                        {opt.replace(/^['"]|['"]$/g, '')}
-                    </option>
-                ))}
-            </select>
-        );
-    }
-    if (widget === 'json') {
-        return (
-            <textarea
-                rows={3}
-                value={v}
-                placeholder={param.defaultText || '{"字段":"值"}'}
-                onChange={(e) => onChange(e.target.value)}
-                className="block w-full resize-y rounded-md border border-input bg-transparent px-2 py-1 font-mono text-[10px] leading-snug outline-none nodrag nowheel"
-            />
-        );
-    }
-    if (widget === 'digits' || widget === 'number') {
-        // 周期秒（digits）只许纯数字：带空格/字母的值会让「入口仲裁」与「实际
-        // 触发」各说各话（后端已兼容 TrimSpace，前端直接从输入挡掉）。
-        const digitsOnly = widget === 'digits';
-        return (
-            <Input
-                className="h-6 text-[11px] nodrag"
-                type={digitsOnly ? 'text' : 'number'}
-                inputMode={digitsOnly ? 'numeric' : undefined}
-                placeholder={param.defaultText}
-                value={v}
-                onChange={(e) => onChange(digitsOnly ? e.target.value.replace(/\D+/g, '') : e.target.value)}
-            />
-        );
-    }
-    return (
-        <Input
-            className="h-6 text-[11px] nodrag"
-            type="text"
-            placeholder={param.defaultText || '填入值'}
-            value={v}
-            onChange={(e) => onChange(e.target.value)}
-        />
     );
 }
 
@@ -482,6 +350,23 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
                 </div>
             </CardHeader>
             <CardContent className="flex flex-col p-0 pt-0">
+                {ui.layout ? (
+                    /* @ui layout 节点：正文按 layout 行顺序渲染（与调试页同源渲染器）。
+                       layout 是正文权威——parts / 通用输入/配置/输出区不再走旧顺序。 */
+                    <LayoutBody
+                        spec={ui.layout}
+                        params={[...node.params, ...ui.extraParams]}
+                        nodeName={node.name}
+                        values={values}
+                        onChange={(key, v) => data.onConfigChange(key, v)}
+                        groupRows={data.groupRows}
+                        onGroupCellChange={data.onGroupCellChange}
+                        onGroupRowAdd={data.onGroupRowAdd}
+                        onGroupRowRemove={data.onGroupRowRemove}
+                        spotlightKeys={spotlightKeys ?? undefined}
+                    />
+                ) : (
+                <>
                 {inputs.length > 0 && (
                     <section className="py-2">
                         <div className="flex items-center justify-between pb-1.5 pl-3 pr-2 text-[10px] uppercase tracking-wider text-muted-foreground">
@@ -1005,6 +890,8 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
                             </div>
                         )}
                     </section>
+                )}
+                </>
                 )}
                 <div
                     className="truncate px-3 pb-1 text-[9px] text-muted-foreground/50"

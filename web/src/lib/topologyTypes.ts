@@ -27,6 +27,13 @@ export interface FunctionNode {
     widgets?: Record<string, string>;
     /** 特殊区块声明（@ui parts：kind/title/接管参数；卡片按 kind 挂控制器）。 */
     parts?: Array<{ kind: string; title: string; params?: string[] }>;
+    /** @ui layout：卡片正文的行式布局（行数组 + {"repeat":组名}；元素用 component
+     *  取代 type+widget）。前端在 ui-spec.ts 宽松解析；缺失 = 旧节点走既有顺序。 */
+    layout?: unknown;
+    /** @ui groups：可重复行区声明（组名 → {row, addLabel, addStart, removable}）。 */
+    groups?: unknown;
+    /** @ui elements：命名元素表（layout 行里的字符串引用先在这里解析；可选）。 */
+    elements?: unknown;
     outs?: Array<{ name: string; help?: string }>;
     returnType: string;
     /** 后端扫描器检测到节点源文件里有 debug console 上报调用（AST 级，

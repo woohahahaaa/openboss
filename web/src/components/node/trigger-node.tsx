@@ -25,7 +25,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import type { FunctionNode } from '@/lib/topologyTypes';
 import { cn } from '@/lib/utils';
 import { DerivedParamsSection, type GroupSlot } from '@/components/node/group';
-import { ConfigControl } from '@/components/node/function-node';
+import { ConfigControl } from '@/components/node/config-control';
 import { valueText, type ParamValue } from '@/components/node/link-check';
 import { nodeUIOf, type DerivedParamRow } from '@/components/node/node-ui';
 import { useSpotlightKeys } from '@/components/node/search-spotlight';

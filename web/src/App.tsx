@@ -5,6 +5,7 @@ import { SessionSheetPage } from '@/components/pages/SessionSheet';
 import { DebugConsolePage } from '@/components/pages/DebugConsolePage';
 import { PluginTestPage } from '@/components/pages/PluginTestPage';
 import { LogicTopologyPage } from '@/components/pages/LogicTopologyPage';
+import { NodeUIDebugPage } from '@/components/pages/NodeUIDebugPage';
 import { AppShell } from '@/components/AppShell';
 import { AgentSidebar } from '@/components/AgentSidebar';
 import { HelpBar } from '@/components/HelpBar';
@@ -59,6 +60,11 @@ export function App() {
     if (pathname === '/plugin-test') {
         // 功能测试记录 detail window (opened from the settings list).
         return <PluginTestPage />;
+    }
+    if (pathname === '/ui-debug') {
+        // 节点 UI 调试页（@ui layout 预览）：开发/管理员页面，入口在画布右上角
+        // debug 图标；不挂常规导航，只按 URL 直达。
+        return <NodeUIDebugPage />;
     }
     if (pathname === '/topology') {
         // 拓扑页独立于主界面骨架，但仍接系统通知（后端推送的节点引擎错误

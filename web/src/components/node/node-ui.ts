@@ -21,6 +21,7 @@
 import type { Node } from '@xyflow/react';
 import type { FunctionNode, ParamInfo } from '@/lib/topologyTypes';
 import { nodeParentId, paramValues, valueText } from '@/components/node/link-check';
+import { parseUILayout, type UILayoutSpec } from '@/components/node/ui-spec';
 
 /** 特殊区块种类：扫描 @ui parts 的允许集合 + 容器区块（容器没有扫描定义，
  *  由本适配层的 CONTAINER_PARTS 声明）。function-node.tsx 按 kind 挂控制器。 */
@@ -106,6 +107,9 @@ export interface NodeUI {
     parts: UIPartKind[];
     /** 特殊区块声明（@ui parts / 容器声明表：kind/title/接管参数）。 */
     partDecls: UIPartDecl[];
+    /** @ui layout：卡片正文的行式渲染契约（行数组 + 组声明）。缺省 = 旧节点，
+     *  卡片走既有渲染顺序；有 layout 时正文按它渲染（见 ui-layout.tsx）。 */
+    layout?: UILayoutSpec;
     /** 通用节点（扫描定义 role=generic）：允许用户加一行自定义输入。 */
     generic: boolean;
     /** 用户追加的输入行（data.extraParams，随实例定义快照落盘）。 */
@@ -403,6 +407,7 @@ export function scanUIOf(def: FunctionNode | undefined): NodeUI {
         outputSectionLabel: name && FLOW_OUTPUT_NODES.has(name) ? '输出' : def?.outs && def.outs.length > 0 ? '分流' : '输出',
         parts,
         partDecls,
+        layout: parseUILayout(def),
         generic: def?.role === 'generic',
         extraParams: [],
     };

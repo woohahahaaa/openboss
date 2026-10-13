@@ -13,7 +13,7 @@ import {
 } from '@xyflow/react';
 import type { Connection, Edge, Node, NodeChange } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { ChevronLeft, Search, Trash2, X } from 'lucide-react';
+import { ChevronLeft, Search, Trash2, X, Bug } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -31,8 +31,17 @@ import { FLOW_FEATURES, hasRequiredCanvasFeatures, isCompatibleLayoutV, LAYOUT_V
 import { edgeTypeMismatch } from '@/components/node/port-types';
 import { detectCycleEdgeIds } from '@/components/node/cycle-check';
 import { paramValues, valueText, type ParamValue } from '@/components/node/link-check';
+import {
+    addGroupRow,
+    groupRowsOf,
+    handleBelongsToRow,
+    removeGroupRow,
+    setGroupCell,
+    type UIGroupRows,
+} from '@/components/node/ui-spec';
 import { derivedParamsOf, inTriggerScope, isContainerNode, isTriggerContainer, nodeUIOf } from '@/components/node/node-ui';
 import { VersionsManager } from '@/components/node/VersionsManager';
+import { openExternalPage } from '@/lib/externalPage';
 import {
     Dialog,
     DialogContent,
@@ -798,13 +807,19 @@ const edgeSeq = useRef(0);
             const outsideTrigger = !isTriggerContainer(n) && !inTriggerScope(nodes, n);
             if (!isContainerNode(n)) {
                 if (n.type !== 'function') return n;
-                // 函数节点：红描边 + 通用节点的「＋ 输入」写入口（仅 role=generic 显示按钮）。
+                // 函数节点：红描边 + 通用节点的「＋ 输入」写入口（仅 role=generic 显示按钮）
+                // + @ui groups 的组行读写（layout 节点用；旧节点不渲染组区，回调闲置）。
                 return {
                     ...n,
                     data: {
                         ...n.data,
                         outsideTrigger,
                         onAddInputRow: () => addInputRow(n.id),
+                        onGroupCellChange: (group: string, rowId: string, cellKey: string, value: string) =>
+                            setGroupCellValue(n.id, group, rowId, cellKey, value),
+                        onGroupRowAdd: (group: string, where: 'start' | 'end', afterId?: string) =>
+                            addGroupRowAt(n.id, group, where, afterId),
+                        onGroupRowRemove: (group: string, rowId: string) => removeGroupRowAt(n.id, group, rowId),
                     },
                 };
             }
@@ -1059,6 +1074,57 @@ const edgeSeq = useRef(0);
     const setMemberConfig = useCallback((nodeId: string, param: string, value: string) => {
         writeConfigValue(nodeId, param, value);
     }, [writeConfigValue]);
+
+    // @ui groups 组行写路径：行数据存在节点 data.groupRows[repeat 目标参数键]
+    // （{seq, rows}），随画布快照落盘、原样恢复。seq 只增不改：删除行不回退编号，
+    // 行 key（<repeat key>[n]，如 rules[0]）永不复用。
+    const writeGroupRows = useCallback(
+        (nodeId: string, repeatKey: string, fn: (cur: UIGroupRows | undefined) => UIGroupRows) => {
+            if (lockedFocusRef.current) return;
+            setNodes((prev) =>
+                prev.map((n) => {
+                    if (n.id !== nodeId) return n;
+                    const d = n.data as Record<string, unknown>;
+                    const map = groupRowsOf(d);
+                    return { ...n, data: { ...d, groupRows: { ...map, [repeatKey]: fn(map[repeatKey]) } } };
+                }),
+            );
+        },
+        [],
+    );
+    const setGroupCellValue = useCallback(
+        (nodeId: string, repeatKey: string, rowId: string, cellKey: string, value: string) => {
+            if (lockedFocusRef.current) return;
+            commitEditHistory();
+            writeGroupRows(nodeId, repeatKey, (cur) => setGroupCell(cur, rowId, cellKey, value));
+        },
+        [writeGroupRows],
+    );
+    const addGroupRowAt = useCallback(
+        (nodeId: string, repeatKey: string, where: 'start' | 'end', afterId?: string) => {
+            if (lockedFocusRef.current) return;
+            commitEditHistory();
+            writeGroupRows(nodeId, repeatKey, (cur) => addGroupRow(cur, repeatKey, where, afterId));
+        },
+        [writeGroupRows],
+    );
+    // 行 ✕：删除该行并连带删掉挂在该行 key 上的所有连线
+    // （in:<行key>[:字段] / out:<行key>[:字段]；分隔符匹配，rules[1] 不误伤 rules[10]）。
+    const removeGroupRowAt = useCallback(
+        (nodeId: string, repeatKey: string, rowId: string) => {
+            if (lockedFocusRef.current) return;
+            commitEditHistory();
+            writeGroupRows(nodeId, repeatKey, (cur) => removeGroupRow(cur, rowId));
+            setEdges((prev) =>
+                prev.filter(
+                    (e) =>
+                        !(e.target === nodeId && handleBelongsToRow(e.targetHandle, rowId)) &&
+                        !(e.source === nodeId && handleBelongsToRow(e.sourceHandle, rowId)),
+                ),
+            );
+        },
+        [writeGroupRows],
+    );
 
     // Session Sheet：显式切换 读取/写入/删除。模式同步写进「操作」配置（引擎
     // 读得到）；字段与值原样保留，切回读写模式时行数据仍在。
@@ -2923,8 +2989,18 @@ const edgeSeq = useRef(0);
                 </div>
             )}
             </div>
-            {/* 右上角：节点搜索开关（右边抽屉；跳转时抽屉不关闭）。 */}
-            <div className="absolute right-4 top-4 z-20">
+            {/* 右上角：节点 UI 调试入口（@ui layout 预览页）+ 节点搜索开关（右边抽屉；跳转时抽屉不关闭）。 */}
+            <div className="absolute right-4 top-4 z-20 flex items-center gap-2">
+                <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 w-8 rounded-lg bg-card p-0 shadow-md"
+                    onClick={() => void openExternalPage('/ui-debug')}
+                    title="节点 UI 调试（@ui layout / showIf / groups 即时预览）"
+                    aria-label="节点 UI 调试"
+                >
+                    <Bug size={15} />
+                </Button>
                 <Button
                     variant="outline"
                     size="sm"

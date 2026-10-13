@@ -18,7 +18,7 @@ import { useRef, useState } from 'react';
 import { ChevronDown, Lock, LockOpen, Plus, SlidersHorizontal, Ungroup } from 'lucide-react';
 import { useSpotlightKeys } from '@/components/node/search-spotlight';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { ConfigControl } from '@/components/node/function-node';
+import { ConfigControl } from '@/components/node/config-control';
 import { paramDisplayLabel } from '@/components/node/param-labels';
 import { nodeUIOf, type DerivedParamRow } from '@/components/node/node-ui';
 import { cn } from '@/lib/utils';
