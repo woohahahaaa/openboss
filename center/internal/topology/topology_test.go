@@ -473,7 +473,11 @@ func TestScanEmbeddedMatchesLiveSources(t *testing.T) {
 	if live.NodeCount == 0 {
 		t.Fatal("live scan returned no nodes")
 	}
-	embedded := finishScan(scanEmbedded())
+	embedded, err := scanEmbedded()
+	if err != nil {
+		t.Fatalf("embedded scan: %v", err)
+	}
+	embedded = finishScan(embedded)
 	if embedded.NodeCount != live.NodeCount {
 		t.Fatalf("node count mismatch: live=%d embedded=%d", live.NodeCount, embedded.NodeCount)
 	}

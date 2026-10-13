@@ -10,6 +10,7 @@
 package topology
 
 import (
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -97,24 +98,38 @@ type Result struct {
 // sources embedded in the binary (nodelogic.Sources), so the node palette
 // works out of the box. Explicit ?dir= requests keep the old semantics —
 // scan exactly that directory, error when it is not a directory.
+//
+// A function doc may carry an "@ui {…}" block that becomes the node's UI
+// authority (name/description/params/outs/hidden); nodes without it keep
+// the legacy annotation derivation. A malformed @ui block fails the whole
+// scan with a message naming the file and function — never silently falls
+// back (see uiDoc).
 func Scan(dir, fallbackRoot string) (*Result, error) {
 	if dir == "" {
 		// Auto mode: only the node-logic directory, never the whole repo.
 		if resolved, err := ResolveRoot("", fallbackRoot); err == nil {
 			if nd := filepath.Join(resolved, "center", "internal", "nodelogic"); isDir(nd) {
 				res := &Result{Dir: resolved, RootName: filepath.Base(resolved)}
-				collectDir(res, nd, resolved, map[string]bool{})
+				if err := collectDir(res, nd, resolved, map[string]bool{}); err != nil {
+					return nil, err
+				}
 				return finishScan(res), nil
 			}
 		}
-		return finishScan(scanEmbedded()), nil
+		res, err := scanEmbedded()
+		if err != nil {
+			return nil, err
+		}
+		return finishScan(res), nil
 	}
 	resolved, err := ResolveRoot(dir, fallbackRoot)
 	if err != nil {
 		return nil, err
 	}
 	res := &Result{Dir: resolved, RootName: filepath.Base(resolved)}
-	collectDir(res, resolved, resolved, map[string]bool{})
+	if err := collectDir(res, resolved, resolved, map[string]bool{}); err != nil {
+		return nil, err
+	}
 	return finishScan(res), nil
 }
 
@@ -140,9 +155,9 @@ const embeddedNodeLogicDir = "center/internal/nodelogic"
 // scanEmbedded builds the node palette from the nodelogic sources compiled
 // into the binary. Only Go sources live there; the same name rules as the
 // live walk apply (hidden files, _test.go and skipped dirs are ignored).
-func scanEmbedded() *Result {
+func scanEmbedded() (*Result, error) {
 	res := &Result{RootName: "内置 nodelogic"}
-	_ = fs.WalkDir(nodelogic.Sources, ".", func(path string, d fs.DirEntry, walkErr error) error {
+	err := fs.WalkDir(nodelogic.Sources, ".", func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return nil
 		}
@@ -164,14 +179,21 @@ func scanEmbedded() *Result {
 			return nil
 		}
 		key := embeddedNodeLogicDir + "/" + path
+		nodes, err := parseGoSource(key, raw)
+		if err != nil {
+			return err
+		}
 		res.FileCount++
-		for _, n := range parseGoSource(key, raw) {
+		for _, n := range nodes {
 			n.FilePath = key
 			res.Nodes = append(res.Nodes, n)
 		}
 		return nil
 	})
-	return res
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 func isDir(p string) bool {
@@ -260,8 +282,8 @@ var skippedDirs = map[string]bool{
 
 const maxFileBytes = 512 * 1024
 
-func collectDir(res *Result, dir, root string, seen map[string]bool) {
-	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, walkErr error) error {
+func collectDir(res *Result, dir, root string, seen map[string]bool) error {
+	return filepath.WalkDir(dir, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return nil
 		}
@@ -300,8 +322,11 @@ func collectDir(res *Result, dir, root string, seen map[string]bool) {
 			return nil
 		}
 		seen[key] = true
+		nodes, err := parseSource(key, path)
+		if err != nil {
+			return err
+		}
 		res.FileCount++
-		nodes := parseSource(key, path)
 		for _, n := range nodes {
 			n.FilePath = key
 			res.Nodes = append(res.Nodes, n)
@@ -353,20 +378,22 @@ func fileReportsDebug(f *ast.File) bool {
 	return found
 }
 
-func parseGoFile(repoFile, path string) []Node {
+func parseGoFile(repoFile, path string) ([]Node, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	return parseGoSource(repoFile, raw)
 }
 
-// parseGoSource parses one Go source (from disk or embedded) into nodes.
-func parseGoSource(repoFile string, raw []byte) []Node {
+// parseGoSource parses one Go source (from disk or embedded) into nodes. A
+// malformed @ui block is the one hard error: it is the node's UI authority,
+// so the scanner reports it instead of silently falling back (see uiDoc).
+func parseGoSource(repoFile string, raw []byte) ([]Node, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, repoFile, raw, parser.ParseComments)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	var nodes []Node
 	// One detection pass per file: EyeEvent's reporting happens in the same
@@ -389,33 +416,53 @@ func parseGoSource(repoFile string, raw []byte) []Node {
 		if fd.Recv != nil {
 			continue
 		}
-		descLines, annots, outs, displayName, hidden := docLines(fd.Doc)
-		roles := docRoleAnnotations(fd.Doc)
-		name := fd.Name.Name
-		if displayName != "" {
-			name = displayName
+		ui, hasUI, err := docUI(fd.Doc)
+		if err != nil {
+			return nil, fmt.Errorf("topology: %s#%s 的 @ui %w", repoFile, fd.Name.Name, err)
 		}
+		roles := docRoleAnnotations(fd.Doc)
 		n := Node{
 			ID:           repoFile + "#" + fd.Name.Name,
-			Name:         name,
 			Language:     "go",
 			ReturnType:   formatResults(fd.Type.Results),
-			Description:  strings.Join(descLines, " "),
-			Outs:         outs,
 			ReportsDebug: reportsDebug,
-			Hidden:       hidden,
 			Role:         roles.role,
 			TriggerKind:  roles.kind,
 			PeriodParam:  roles.periodParam,
 		}
-		if fd.Type.Params != nil {
-			for _, fld := range fd.Type.Params.List {
-				typeStr := typeString(fld.Type)
-				if len(fld.Names) == 0 {
-					continue
-				}
-				for _, ident := range fld.Names {
-					n.Params = append(n.Params, annotateParam(Param{Name: ident.Name, Type: typeStr}, annots[ident.Name]))
+		if hasUI {
+			// @ui 存在时它就是 UI 权威：名称/简介/参数/出口/面板隐藏完全
+			// 取自它，@name/@in/@config/@options/@out/@hidden 注解全部让位
+			//（角色注解是执行/身份元数据，不走 @ui，见 docRoleAnnotations）。
+			if err := validateUI(ui, signatureParams(fd.Type.Params)); err != nil {
+				return nil, fmt.Errorf("topology: %s#%s 的 @ui %w", repoFile, fd.Name.Name, err)
+			}
+			n.Name = fd.Name.Name
+			if ui.Name != "" {
+				n.Name = ui.Name
+			}
+			n.Description = ui.Description
+			n.Params = ui.Params
+			n.Outs = ui.Outs
+			n.Hidden = ui.Hidden
+		} else {
+			descLines, annots, outs, displayName, hidden := docLines(fd.Doc)
+			n.Name = fd.Name.Name
+			if displayName != "" {
+				n.Name = displayName
+			}
+			n.Description = strings.Join(descLines, " ")
+			n.Outs = outs
+			n.Hidden = hidden
+			if fd.Type.Params != nil {
+				for _, fld := range fd.Type.Params.List {
+					typeStr := typeString(fld.Type)
+					if len(fld.Names) == 0 {
+						continue
+					}
+					for _, ident := range fld.Names {
+						n.Params = append(n.Params, annotateParam(Param{Name: ident.Name, Type: typeStr}, annots[ident.Name]))
+					}
 				}
 			}
 		}
@@ -426,7 +473,7 @@ func parseGoSource(repoFile string, raw []byte) []Node {
 			nodes[i].Params = []Param{}
 		}
 	}
-	return dedupeNodes(nodes)
+	return dedupeNodes(nodes), nil
 }
 
 // dedupeNodes guarantees unique node IDs within one file: same-named
@@ -660,6 +707,155 @@ func annotateParam(p Param, a paramAnnot) Param {
 }
 
 // ---------------------------------------------------------------------------
+// @ui：函数文档里的 UI 权威块（节点界面是数据、函数是逻辑）。
+// ---------------------------------------------------------------------------
+
+// uiDoc 是函数文档里 @ui 块声明的 UI 数据。@ui 存在时，节点扫描输出的
+// 界面字段（name/description/params/outs/hidden）完全取自它，不再从
+// @name/@in/@config/@options/@out/@hidden 注解推导；函数签名类型、returnType、
+// reportsDebug、文件路径与角色元数据（@role/@triggerkind/@periodparam）仍
+// 来自代码与角色注解——它们是执行/身份信息，不属于界面数据。
+//
+// 形状与扫描输出的界面字段一致（可直接把扫描 JSON 的对应字段搬进来）：
+//
+//	// @ui {
+//	//   "name": "Trigger: Timer",
+//	//   "description": "……",
+//	//   "params": [
+//	//     {"name":"periodSeconds","type":"int","hasDefault":true,"defaultText":"30","role":"config","help":"点火周期（秒）"}
+//	//   ]
+//	// }
+//
+// 规则：@ui 是严格契约，坏块让扫描整体报错（不静默吞）——JSON 必须是标准
+// JSON 对象（数组/标量顶层、未知键、类型不符都报错）；params 的名字必须
+// 出现在函数签名里（防拼写漂移导致配置值送不到函数）。name 缺省回落到
+// 函数名；description/params/outs/hidden 缺省即空。
+type uiDoc struct {
+	Name        string  `json:"name"`
+	Description string  `json:"description"`
+	Params      []Param `json:"params"`
+	Outs        []Out   `json:"outs"`
+	Hidden      bool    `json:"hidden"`
+}
+
+// uiMarkerRe 匹配 @ui 标记行（行首允许 "- " / "* " 列表前缀），捕获标记后
+// 同行剩余内容（JSON 可以从标记行开始，也可以从下一行开始）。
+var uiMarkerRe = regexp.MustCompile(`^[-*\s]*@ui\b\s*(.*)$`)
+
+// docUI 从函数文档注释里提取并解析 @ui 块（单行或多行 JSON）。hasUI=false
+// 表示没有 @ui 块——走注解推导的兼容路径。格式/校验错误一律返回 error。
+func docUI(doc *ast.CommentGroup) (uiDoc, bool, error) {
+	var out uiDoc
+	if doc == nil {
+		return out, false, nil
+	}
+	lines := strings.Split(doc.Text(), "\n")
+	start := -1
+	for i, raw := range lines {
+		m := uiMarkerRe.FindStringSubmatch(strings.TrimSpace(raw))
+		if m == nil {
+			continue
+		}
+		if start >= 0 {
+			return out, false, fmt.Errorf("只允许一个 @ui 块")
+		}
+		start = i
+		lines[i] = m[1]
+	}
+	if start < 0 {
+		return out, false, nil
+	}
+	raw, err := jsonObjectText(strings.Join(lines[start:], "\n"))
+	if err != nil {
+		return out, false, err
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&out); err != nil {
+		return out, false, fmt.Errorf("JSON 不合法: %w", err)
+	}
+	return out, true, nil
+}
+
+// jsonObjectText 从 s 里截出第一个完整的 JSON 对象文本：从首个 '{' 开始按
+// 花括号深度匹配到闭合的 '}'（跳过字符串字面量里的括号与反斜杠转义）；块
+// 之后的内容不参与——对象闭合即截断。
+func jsonObjectText(s string) (string, error) {
+	start := strings.IndexByte(s, '{')
+	if start < 0 {
+		return "", fmt.Errorf("缺少 JSON 对象（应以 { 开始）")
+	}
+	depth, inStr, esc := 0, false, false
+	for i := start; i < len(s); i++ {
+		c := s[i]
+		if inStr {
+			switch {
+			case esc:
+				esc = false
+			case c == '\\':
+				esc = true
+			case c == '"':
+				inStr = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inStr = true
+		case '{':
+			depth++
+		case '}':
+			if depth--; depth == 0 {
+				return s[start : i+1], nil
+			}
+		}
+	}
+	return "", fmt.Errorf("JSON 对象未闭合（缺 }）")
+}
+
+// validateUI 校验 @ui 数据自身的内部一致性：params 名非空、不重复、必须
+// 出现在函数签名里（扫描输出按名绑定画布配置值），role 只认 in/config；
+// outs 名非空。错误信息带上出问题的键，便于定位。
+func validateUI(ui uiDoc, sigParams map[string]bool) error {
+	seen := map[string]bool{}
+	for i, p := range ui.Params {
+		if p.Name == "" {
+			return fmt.Errorf("params[%d] 缺少 name", i)
+		}
+		if seen[p.Name] {
+			return fmt.Errorf("params 里的 %q 重复", p.Name)
+		}
+		seen[p.Name] = true
+		if !sigParams[p.Name] {
+			return fmt.Errorf("params 里的 %q 不在函数签名里", p.Name)
+		}
+		if p.Role != "" && p.Role != "in" && p.Role != "config" {
+			return fmt.Errorf("params 里 %q 的 role=%q 不合法（in|config）", p.Name, p.Role)
+		}
+	}
+	for i, o := range ui.Outs {
+		if o.Name == "" {
+			return fmt.Errorf("outs[%d] 缺少 name", i)
+		}
+	}
+	return nil
+}
+
+// signatureParams 收集函数签名的参数名集合（@ui params 一致性校验用）。
+func signatureParams(params *ast.FieldList) map[string]bool {
+	out := map[string]bool{}
+	if params == nil {
+		return out
+	}
+	for _, fld := range params.List {
+		for _, ident := range fld.Names {
+			out[ident.Name] = true
+		}
+	}
+	return out
+}
+
+// ---------------------------------------------------------------------------
 // TypeScript: lightweight single-line signature parsing (the system's UI is
 // written in TS, so its functions are recognized the same way).
 // ---------------------------------------------------------------------------
@@ -803,12 +999,12 @@ func commentAbove(lines []string, index int) string {
 // Source dispatch.
 // ---------------------------------------------------------------------------
 
-func parseSource(key, path string) []Node {
+func parseSource(key, path string) ([]Node, error) {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".go":
 		return parseGoFile(key, path)
 	case ".ts", ".tsx":
-		return parseTsFile(key, path)
+		return parseTsFile(key, path), nil
 	}
-	return nil
+	return nil, nil
 }
