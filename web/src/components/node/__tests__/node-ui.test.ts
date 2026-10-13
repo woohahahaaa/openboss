@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Node } from '@xyflow/react';
 import type { FunctionNode, ParamInfo } from '@/lib/topologyTypes';
-import { inTriggerScope, nodeUIOf, triggerKindOf, widgetOf } from '@/components/node/node-ui';
+import { derivedParamsOf, inTriggerScope, nodeUIOf, triggerKindOf, widgetOf } from '@/components/node/node-ui';
 
 /** 最小画布节点：只带 id/type/data，其余字段渲染逻辑都读不到。 */
 function node(type: string, id: string, data: Record<string, unknown> = {}): Node {
@@ -13,6 +13,12 @@ function node(type: string, id: string, data: Record<string, unknown> = {}): Nod
 
 function param(name: string, type: string, over: Partial<ParamInfo> = {}): ParamInfo {
     return { name, type, hasDefault: false, defaultText: '', ...over };
+}
+
+/** 带 @ui promote 声明的参数：扫描 JSON 里参数对象带 "promote": true
+ *  （ParamInfo 基础契约里没有该字段，测试按扫描输出形态附加）。 */
+function promoted(p: ParamInfo): ParamInfo {
+    return { ...p, promote: true } as ParamInfo;
 }
 
 function fnDef(over: Partial<FunctionNode> = {}): FunctionNode {
@@ -290,5 +296,67 @@ describe('nodeUIOf', () => {
         expect(groupUI.locked).toBe(true);
 
         expect(nodeUIOf(node('group-input', 'port-1')).kind).toBe('port');
+    });
+});
+
+describe('derivedParamsOf', () => {
+    it('只列 promoted 参数：未声明的配置参数一个都不上浮', () => {
+        const child = node('function', 'child-1', {
+            node: fnDef({
+                name: 'Child Check',
+                params: [
+                    promoted(param('states', 'string', { hasDefault: true, defaultText: 'active;waiting', role: 'config' })),
+                    param('field', 'string', { hasDefault: true, defaultText: 'State', role: 'config' }),
+                ],
+            }),
+            values: { states: 'stopped' },
+            customTitle: '检查子会话',
+        });
+        const plain = node('function', 'plain-1', {
+            node: fnDef({ name: 'Constant', params: [param('value', 'string', { role: 'config' })] }),
+        });
+        const container = node('group', 'g1', { children: ['child-1', 'plain-1'] });
+
+        const rows = derivedParamsOf([child, plain, container], container);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].memberId).toBe('child-1');
+        expect(rows[0].memberLabel).toBe('检查子会话');
+        expect(rows[0].memberName).toBe('Child Check');
+        expect(rows[0].param.name).toBe('states');
+        expect(rows[0].value).toBe('stopped');
+    });
+
+    it('promote 只影响父级面板：成员卡片自己的配置区照常渲染', () => {
+        const child = node('function', 'child-1', {
+            node: fnDef({
+                name: 'Child Check',
+                params: [
+                    promoted(param('states', 'string', { role: 'config' })),
+                    param('field', 'string', { role: 'config' }),
+                ],
+            }),
+        });
+        const ui = nodeUIOf(child);
+        expect(ui.configs.map((p) => p.name)).toEqual(['states', 'field']);
+        expect(ui.inlineConfigs.map((p) => p.name)).toEqual(['states', 'field']);
+    });
+
+    it('没有 promoted 参数时返回空数组（区块不渲染）', () => {
+        const plain = node('function', 'plain-1', {
+            node: fnDef({ name: 'Constant', params: [param('value', 'string', { role: 'config' })] }),
+        });
+        const container = node('group', 'g1', { children: ['plain-1'] });
+        expect(derivedParamsOf([plain, container], container)).toEqual([]);
+    });
+
+    it('只上浮一层：孙节点的 promoted 参数不出现在祖父面板', () => {
+        const inner = node('function', 'f1', {
+            node: fnDef({ params: [promoted(param('states', 'string', { role: 'config' }))] }),
+        });
+        const mid = node('group', 'g2', { children: ['f1'] });
+        const outer = node('group', 'g1', { children: ['g2'] });
+
+        expect(derivedParamsOf([inner, mid, outer], outer)).toEqual([]);
+        expect(derivedParamsOf([inner, mid, outer], mid).map((r) => r.param.name)).toEqual(['states']);
     });
 });

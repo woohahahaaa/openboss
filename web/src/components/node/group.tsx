@@ -8,7 +8,8 @@
 // 用户在组内用 ＋ 添加「输入端口 / 输出端口」，外部卡片自动投影出对应的一行槽。
 //
 // 面板上的「内部参数」区块（DerivedParamsSection）由画布按直接成员的扫描
-// 定义自动推导（node-ui.ts 的 derivedParamsOf），改值直写成员自身。
+// 定义自动推导（node-ui.ts 的 derivedParamsOf）：只列 @ui promote 声明的
+// 参数（只上浮一层），改值直写成员自身。
 
 import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
@@ -55,11 +56,11 @@ export interface GroupData {
     onSetLocked?: (gid: string, locked: boolean) => void;
 }
 
-/** 「内部参数」区块（自动推导，无需画布手写任何提升条目）：把直接成员的
- *  配置参数按成员分组列出来，改值直接写成员自身的配置——成员自己的面板随之
- *  显示新值。锁定的容器同样可编辑：锁定冻结的是成员自身的面板与结构，这里
- *  正是提升参数的等价物（Houdini 式 promoted parameters）。参数多时滚动/折叠，
- *  卡片不会被撑长。 */
+/** 「内部参数」区块（自动推导，无需画布手写任何提升条目）：把直接成员里被
+ *  @ui promote 声明的配置参数按成员分组列出来（未声明的参数不上浮），改值
+ *  直接写成员自身的配置——成员自己的面板随之显示新值。锁定的容器同样可编辑：
+ *  锁定冻结的是成员自身的面板与结构，这里正是提升参数的等价物（Houdini 式
+ *  promoted parameters）。参数多时滚动/折叠，卡片不会被撑长。 */
 export function DerivedParamsSection({
     rows,
     onChange,
@@ -114,7 +115,7 @@ export function DerivedParamsSection({
                                         className="min-w-14 shrink-0 whitespace-nowrap pt-1 font-mono text-[10px] text-muted-foreground"
                                         title={r.param.help || r.param.name}
                                     >
-                                        {paramDisplayLabel(r.memberName, r.param.name)}
+                                        {r.memberLabel} · {paramDisplayLabel(r.memberName, r.param.name)}
                                     </span>
                                     <div className="min-w-0 flex-1">
                                         <ConfigControl

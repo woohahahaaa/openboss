@@ -32,6 +32,9 @@ import (
 // auto-rendered user-setting control. Help carries the description written
 // next to the @in / @config annotation. Enum lists the choices for a config
 // (from an "@options" directive) — the card renders those as a dropdown.
+// Promote marks a parameter declared by the "@ui" promote list: the panel of
+// this node's direct parent container shows it as an editable row (one level
+// up, nothing more) — undeclared parameters never surface.
 type Param struct {
 	Name        string   `json:"name"`
 	Type        string   `json:"type"`
@@ -40,6 +43,7 @@ type Param struct {
 	Role        string   `json:"role,omitempty"` // "in" | "config"
 	Help        string   `json:"help,omitempty"`
 	Enum        []string `json:"enum,omitempty"`
+	Promote     bool     `json:"promote,omitempty"`
 }
 
 // Out is one declared output branch ("@out"): the node card renders a source
@@ -458,6 +462,7 @@ func parseGoSource(repoFile string, raw []byte) ([]Node, error) {
 			}
 			n.Description = ui.Description
 			n.Params = ui.Params
+			markPromotedParams(n.Params, ui.Promote)
 			n.Widgets = ui.Widgets
 			n.Parts = ui.Parts
 			n.Outs = ui.Outs
@@ -744,21 +749,26 @@ func annotateParam(p Param, a paramAnnot) Param {
 //	//   "widgets": {"periodSeconds": "digits"},
 //	//   "parts": [
 //	//     {"kind":"condition-rules","title":"规则","params":["rules"]}
-//	//   ]
+//	//   ],
+//	//   "promote": ["states"]
 //	// }
 //
 // 规则：@ui 是严格契约，坏块让扫描整体报错（不静默吞）——JSON 必须是标准
 // JSON 对象（数组/标量顶层、未知键、类型不符都报错）；params 的名字必须
 // 出现在函数签名里（防拼写漂移导致配置值送不到函数）；widgets 的键同样必须
 // 是签名参数、值在允许的控件形态集合内；parts 的 kind/title 必填、params
-// 必须是签名参数且一个参数最多被一个区块接管。name 缺省回落到函数名；
-// description/params/widgets/parts/outs/hidden 缺省即空。
+// 必须是签名参数且一个参数最多被一个区块接管；promote 是参数名数组（每个
+// 名字必须是签名参数且出现在 params 里、不重复），命中的参数对象会带上
+// "promote": true 下发——容器面板只列 promoted 参数（见前端 derivedParamsOf）。
+// name 缺省回落到函数名；description/params/widgets/parts/promote/outs/hidden
+// 缺省即空。
 type uiDoc struct {
 	Name        string            `json:"name"`
 	Description string            `json:"description"`
 	Params      []Param           `json:"params"`
 	Widgets     map[string]string `json:"widgets"`
 	Parts       []UIPart          `json:"parts"`
+	Promote     []string          `json:"promote"`
 	Outs        []Out             `json:"outs"`
 	Hidden      bool              `json:"hidden"`
 }
@@ -842,6 +852,7 @@ func jsonObjectText(s string) (string, error) {
 // 出现在函数签名里（扫描输出按名绑定画布配置值），role 只认 in/config；
 // widgets 的键必须是签名参数、值在允许的控件形态集合内；parts 的 kind/title
 // 必填、kind 不重复、params 必须是签名参数且一个参数最多被一个区块接管；
+// promote 的名字必须是签名参数、出现在 params 里（标记要有落点）、不重复；
 // outs 名非空。错误信息带上出问题的键，便于定位。
 func validateUI(ui uiDoc, sigParams map[string]bool) error {
 	seen := map[string]bool{}
@@ -858,6 +869,22 @@ func validateUI(ui uiDoc, sigParams map[string]bool) error {
 		}
 		if p.Role != "" && p.Role != "in" && p.Role != "config" {
 			return fmt.Errorf("params 里 %q 的 role=%q 不合法（in|config）", p.Name, p.Role)
+		}
+	}
+	seenPromote := map[string]bool{}
+	for i, name := range ui.Promote {
+		if name == "" {
+			return fmt.Errorf("promote[%d] 的参数名不能为空", i)
+		}
+		if seenPromote[name] {
+			return fmt.Errorf("promote 里的 %q 重复", name)
+		}
+		seenPromote[name] = true
+		if !sigParams[name] {
+			return fmt.Errorf("promote 里的 %q 不在函数签名里", name)
+		}
+		if !seen[name] {
+			return fmt.Errorf("promote 里的 %q 不在 params 里", name)
 		}
 	}
 	for name, widget := range ui.Widgets {
@@ -908,6 +935,24 @@ func validateUI(ui uiDoc, sigParams map[string]bool) error {
 		}
 	}
 	return nil
+}
+
+// markPromotedParams 把 @ui promote 声明的参数标记为「上浮到父级面板」：
+// 命中的参数对象带上 promote=true 下发（前端 derivedParamsOf 只列这些）。
+// validateUI 已保证每个名字都能在 params 里落地，这里只贴标记。
+func markPromotedParams(params []Param, promote []string) {
+	if len(promote) == 0 {
+		return
+	}
+	wanted := make(map[string]bool, len(promote))
+	for _, name := range promote {
+		wanted[name] = true
+	}
+	for i := range params {
+		if wanted[params[i].Name] {
+			params[i].Promote = true
+		}
+	}
 }
 
 // uiWidgetKinds 是 @ui widgets 允许的控件形态集合：与前端 node-ui.ts 的

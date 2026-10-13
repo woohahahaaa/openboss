@@ -92,7 +92,7 @@ export interface NodeUI {
     locked?: boolean;
     /** 输入口（含 parts 接管的，见 hiddenInputs）。 */
     inputs: ParamInfo[];
-    /** 扫描定义里的全部配置参数（派生的「内部参数」面板用它）。 */
+    /** 扫描定义里的全部配置参数（派生的「内部参数」面板只取其中 promote 的）。 */
     configs: ParamInfo[];
     /** 卡片通用配置区实际渲染的配置参数（parts 接管的已剔除）。 */
     inlineConfigs: ParamInfo[];
@@ -239,6 +239,13 @@ export function widgetOf(param: ParamInfo): UIWidgetKind {
         return DIGITS_ONLY_PARAMS.has(param.name) ? 'digits' : 'number';
     }
     return 'text';
+}
+
+/** isPromotedParam 参数是否被 @ui promote 声明上浮（扫描器把命中参数的对象
+ *  带上 "promote": true；ParamInfo 基础契约里没有这个可选字段，按扫描 JSON
+ *  直读）。只有被声明的参数会出现在父级容器面板上。 */
+function isPromotedParam(p: ParamInfo): boolean {
+    return (p as ParamInfo & { promote?: boolean }).promote === true;
 }
 
 /** applyWidgets 把扫描定义的 widgets 覆盖贴到参数上：控件形态随参数走
@@ -493,7 +500,8 @@ export interface DerivedParamRow {
 }
 
 /** derivedParamsOf 自动推导容器面板上的「内部参数」：遍历直接成员的渲染契约
- *  （与成员卡片配置区同源），列出每个成员的配置参数。改值直写成员自身。 */
+ *  （与成员卡片配置区同源），只列出被 @ui promote 声明的配置参数——未声明的
+ *  一个都不上浮，且只取直接成员（只上浮一层）。改值直写成员自身。 */
 export function derivedParamsOf(nodes: Node[], container: Node): DerivedParamRow[] {
     const children = (container.data ?? {})['children'];
     if (!Array.isArray(children) || children.length === 0) return [];
@@ -505,9 +513,10 @@ export function derivedParamsOf(nodes: Node[], container: Node): DerivedParamRow
         if (!member || nodeKindOf(member) === 'port') continue;
         if ((member.data as { deprecated?: boolean }).deprecated) continue;
         const ui = nodeUIOf(member);
-        if (ui.configs.length === 0) continue;
+        const promoted = ui.configs.filter(isPromotedParam);
+        if (promoted.length === 0) continue;
         const values = paramValues(member);
-        for (const p of ui.configs) {
+        for (const p of promoted) {
             const raw = values[p.name];
             out.push({
                 memberId: member.id,
