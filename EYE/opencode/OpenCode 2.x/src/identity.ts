@@ -3,8 +3,8 @@
 // (hostID_agentPID_<project slot>: one workspace per connection, so the eyeID
 // names the reporting eye by its normalised project id — see projectSlot in
 // identity-instance.ts). eyeStartedAtMs is still REPORTED on the register, it
-// is just no longer part of the eyeID. Ported from
-// _legacy/opencode/src/identity.ts.
+// is just no longer part of the eyeID. Ported from the legacy opencode
+// bridge (removed).
 
 import { randomUUID } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";

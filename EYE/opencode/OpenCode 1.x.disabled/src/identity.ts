@@ -1,7 +1,8 @@
 // Host identity for the OpenCode EYE package: a stable per-host id persisted
 // under ~/.openboss/host-id plus the per-process EYE registration identity
 // (derived the same way center/internal/protocol/protocol.go does:
-// hostID_eyePID_eyeStartedAtMs). Ported from _legacy/opencode/src/identity.ts.
+// hostID_eyePID_eyeStartedAtMs). Ported from the legacy opencode bridge
+// (removed).
 
 import { randomUUID } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";

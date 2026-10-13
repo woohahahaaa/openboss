@@ -5,7 +5,7 @@
 // command.executed…) and those get forwarded as `event.active`, which would
 // immediately resurrect the session so the user never sees the stopped state.
 //
-// Ported from _legacy/opencode/src/stop-suppressor.ts.
+// Ported from the legacy opencode bridge (removed).
 
 export interface StopSuppressor {
   /** Suppress a session indefinitely (until `clear`). */

@@ -5,9 +5,10 @@
 // It is imported only by openboss-EYE.ts — never by the manager, and never by
 // a sub-function.
 //
-// Ported from _legacy/opencode/src/events.ts. We decide which events represent
-// session activity and forward them as EYE→Center events, and which represent
-// the session going idle/stopped. Tool parts whose `tool === "boss_stop"` are
+// Ported from the legacy opencode bridge (removed). We decide which events
+// represent session activity and forward them as EYE→Center events, and
+// which represent the session going idle/stopped. Tool parts whose
+// `tool === "boss_stop"` are
 // skipped — that tool's own boss_stop event is the authoritative stop signal,
 // and we don't want to double-count it as activity.
 

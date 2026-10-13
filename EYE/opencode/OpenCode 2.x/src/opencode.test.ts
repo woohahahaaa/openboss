@@ -1,4 +1,4 @@
-// SdkOpenCodeAdapter tests, ported from _legacy/opencode/src/bridge.test.ts
+// SdkOpenCodeAdapter tests, ported from the legacy opencode bridge (removed)
 // (§resolveSessionTarget + getSession model enrichment): the session-info
 // behaviors EYE must preserve.
 

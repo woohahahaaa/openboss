@@ -1,8 +1,8 @@
 // Thin wrapper around @opencode-ai/sdk for the calls EYE's sub-functions make.
-// Ported from _legacy/opencode/src/opencode.ts with one deliberate change: the
-// get-session-info path enriches the session's model from its most recent user
-// message (the behavior _legacy/opencode's own test suite expects but its
-// getSession doesn't yet provide). listSessions stays cheap (no per-session
+// Ported from the legacy opencode bridge (removed) with one deliberate change:
+// the get-session-info path enriches the session's model from its most recent
+// user message (the behavior the legacy bridge's own test suite expects but
+// its getSession doesn't yet provide). listSessions stays cheap (no per-session
 // round trips) exactly like the plugin.
 //
 // The `throwOnError: true` flag is passed so a non-2xx response surfaces as a

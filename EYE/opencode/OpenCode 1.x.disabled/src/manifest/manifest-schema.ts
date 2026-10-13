@@ -1,7 +1,7 @@
 // TypeScript mirror of center/internal/installer/manifest.go (Manifest,
 // Operation, DetectSpec, RestartSpec). Keep the field names and JSON tags in
-// sync with the Go structs. See _legacy/opencode/manifest.json for a concrete
-// example.
+// sync with the Go structs. See EYE/opencode/OpenCode 2.x/manifest.json for a
+// concrete example.
 
 /** A JSON value as carried by Operation.value (mirror of json.RawMessage). */
 export type JsonValue =

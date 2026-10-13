@@ -3,7 +3,7 @@
 // unified `boss_quiet` event to Center so it can update both the in-memory
 // sheet and the persistent overrides file.
 //
-// Ported from _legacy/opencode/src/tools/boss.ts; the send function is now
+// Ported from the legacy opencode bridge (removed); the send function is now
 // provided by the EYE manager.
 
 import { EVENT, type QuietDetail, type UnifiedEnvelopeInput } from "../protocol.js";
