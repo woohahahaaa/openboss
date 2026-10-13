@@ -15,9 +15,13 @@ package nodelogic
 // TriggerEyeEvent 是「Trigger: Eye Event」触发器容器类型：EYE 事件到达时
 // 点火运行容器内部的工作流（根成员）。事件数据包作为该次运行的上下文包，
 // 交给容器内的 Eye Event Info 节点输出。
-// @name Trigger: Eye Event
 // @role trigger
 // @triggerkind event
+//
+//	@ui {
+//	  "name": "Trigger: Eye Event",
+//	  "description": "TriggerEyeEvent 是「Trigger: Eye Event」触发器容器类型：EYE 事件到达时 点火运行容器内部的工作流（根成员）。事件数据包作为该次运行的上下文包， 交给容器内的 Eye Event Info 节点输出。"
+//	}
 func TriggerEyeEvent() {}
 
 // TriggerTimer 是「Trigger: Timer」触发器容器类型：按容器自己的周期点火，
