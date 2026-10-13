@@ -67,6 +67,8 @@ func TestBuiltinFlowContainerMembershipConsistent(t *testing.T) {
 // the query-error branch (判断首次查询出错 → 记查询出错/累计查询出错 → 重读
 // 查询出错计数 → 判断查询出错次数) must belong to its containers, otherwise the
 // poll-error handling silently stops running on a factory-default canvas.
+// 重读查询出错计数（#40）与重查循环无关：它必须留在查询出错卡里（曾误挂进
+// loop-1，既让卡片图成环、又让循环每轮把它当根成员多跑一遍）。
 func TestBuiltinFlowQueryErrorBranchInsideContainer(t *testing.T) {
 	var doc membershipDoc
 	if err := json.Unmarshal(BuiltinDefaultFlow(), &doc); err != nil {
@@ -85,14 +87,24 @@ func TestBuiltinFlowQueryErrorBranchInsideContainer(t *testing.T) {
 		"center/internal/nodelogic/constant.go#Constant#25",
 		"center/internal/nodelogic/constant.go#Constant#26",
 		"center/internal/nodelogic/condition.go#Condition#24",
+		"center/internal/nodelogic/datatable.go#SessionSheet#40",
 	} {
 		parent := parents[id]
-		if parent == "" || !containsID(children[parent], id) {
-			t.Errorf("%s must be a member of its container (parent %q)", id, parent)
+		if parent != "group-f2-error" || !containsID(children[parent], id) {
+			t.Errorf("%s must be a member of group-f2-error (parent %q)", id, parent)
 		}
 	}
-	if id := "center/internal/nodelogic/datatable.go#SessionSheet#40"; !containsID(children[parents[id]], id) {
-		t.Errorf("%s must be a member of its loop (parent %q)", id, parents[id])
+	// 查询结果分流链（判断查询出错 → 判断查不到 → 判断已归档 → 写查询成功）在
+	// 卡片图上是单向链：判断查询出错 与 判断查不到 同卡，避免 出错卡→查不到卡→
+	// 重查循环→出错卡 的回接环。
+	for _, id := range []string{
+		"center/internal/nodelogic/condition.go#Condition#4",
+		"center/internal/nodelogic/condition.go#Condition#21",
+	} {
+		parent := parents[id]
+		if parent != "group-f2-notfound" || !containsID(children[parent], id) {
+			t.Errorf("%s must be a member of group-f2-notfound (parent %q)", id, parent)
+		}
 	}
 }
 
@@ -165,9 +177,13 @@ func TestBuiltinFlowSweepContainerOrganisation(t *testing.T) {
 }
 
 // TestBuiltinFlowForeachTwoBranchCards: 逐条查证 EYE（foreach-2）按分支收成
-// 6 张卡（查询成功 5 / 查询出错 9 / 查不到 7 / 已归档 5 / 父级归档 4 /
-// 保持 working 3），容器层只留 5 个散节点（进入重查循环 / 重查循环 /
-// 重查结束 / 重查结束写入值 / 重读会话记录）。分支卡片 + 重查循环 = 7 张卡。
+// 6 张卡（查询成功 10 / 查询出错 9 / 查不到 8 / 已归档 3 / 父级归档 2 /
+// 保持 working 3），容器层只留 4 个散节点（进入重查循环 / 重查循环 /
+// 重查结束 / 重查结束写入值）。分支卡片 + 重查循环 = 7 张卡。
+// 卡片边界按「卡片图无环」钉住：成功链（写查询成功 → 读父会话 → 判断父级归档
+// → 重读会话记录 → 判断故障状态）整条留在查询成功卡里；父级归档卡只留
+// parent_archived 写入；归档汇总随查询成功卡走（否则 成功卡↔父级归档卡、
+// 成功卡↔已归档卡 会回接成环）。
 func TestBuiltinFlowForeachTwoBranchCards(t *testing.T) {
 	var doc membershipDoc
 	if err := json.Unmarshal(BuiltinDefaultFlow(), &doc); err != nil {
@@ -188,9 +204,13 @@ func TestBuiltinFlowForeachTwoBranchCards(t *testing.T) {
 			"center/internal/nodelogic/datatable.go#SessionSheet#6",
 			"center/internal/nodelogic/datatable.go#SessionSheet#4",
 			"center/internal/nodelogic/constant.go#Constant#6",
+			"center/internal/nodelogic/datatable.go#SessionSheet#35",
+			"center/internal/nodelogic/condition.go#Condition#20",
+			"center/internal/nodelogic/datatable.go#SessionSheet#37",
+			"center/internal/nodelogic/datatable.go#SessionSheet#31",
+			"center/internal/nodelogic/constant.go#Constant#13",
 		},
 		"group-f2-error": {
-			"center/internal/nodelogic/condition.go#Condition#4",
 			"center/internal/nodelogic/condition.go#Condition#23",
 			"center/internal/nodelogic/datatable.go#SessionSheet#38",
 			"center/internal/nodelogic/datatable.go#SessionSheet#39",
@@ -199,6 +219,7 @@ func TestBuiltinFlowForeachTwoBranchCards(t *testing.T) {
 			"center/internal/nodelogic/constant.go#Constant#25",
 			"center/internal/nodelogic/constant.go#Constant#26",
 			"center/internal/nodelogic/constant.go#Constant#8",
+			"center/internal/nodelogic/datatable.go#SessionSheet#40",
 		},
 		"group-f2-notfound": {
 			"center/internal/nodelogic/datatable.go#SessionSheet#9",
@@ -208,17 +229,14 @@ func TestBuiltinFlowForeachTwoBranchCards(t *testing.T) {
 			"center/internal/nodelogic/condition.go#Condition#21",
 			"center/internal/nodelogic/constant.go#Constant#9",
 			"center/internal/nodelogic/constant.go#Constant#10",
+			"center/internal/nodelogic/condition.go#Condition#4",
 		},
 		"group-f2-archived": {
 			"center/internal/nodelogic/condition.go#Condition#22",
 			"center/internal/nodelogic/datatable.go#SessionSheet#13",
 			"center/internal/nodelogic/constant.go#Constant#12",
-			"center/internal/nodelogic/datatable.go#SessionSheet#31",
-			"center/internal/nodelogic/constant.go#Constant#13",
 		},
 		"group-f2-parent-archived": {
-			"center/internal/nodelogic/datatable.go#SessionSheet#35",
-			"center/internal/nodelogic/condition.go#Condition#20",
 			"center/internal/nodelogic/datatable.go#SessionSheet#36",
 			"center/internal/nodelogic/constant.go#Constant#24",
 		},
@@ -233,11 +251,10 @@ func TestBuiltinFlowForeachTwoBranchCards(t *testing.T) {
 		"loop-1",
 		"center/internal/nodelogic/datatable.go#SessionSheet#12",
 		"center/internal/nodelogic/constant.go#Constant#11",
-		"center/internal/nodelogic/datatable.go#SessionSheet#37",
 	}
 	want := len(branches) + len(loose)
 	if got := len(children["foreach-2"]); got != want {
-		t.Fatalf("foreach-2 直属成员 = %d，want %d（6 张分支卡 + 重查循环 + 5 散节点）", got, want)
+		t.Fatalf("foreach-2 直属成员 = %d，want %d（6 张分支卡 + 重查循环 + 4 散节点）", got, want)
 	}
 	for gid, members := range branches {
 		if byID[gid] != "group" {
@@ -263,8 +280,10 @@ func TestBuiltinFlowForeachTwoBranchCards(t *testing.T) {
 			t.Errorf("%s 应保持散在 foreach-2（parent=%q）", id, parents[id])
 		}
 	}
-	if id := "center/internal/nodelogic/datatable.go#SessionSheet#40"; parents[id] != "loop-1" || !containsID(children["loop-1"], id) {
-		t.Errorf("%s 必须留在重查循环里（parent=%q）", id, parents[id])
+	// 重读查询出错计数必须在查询出错卡里（不是 loop-1）：既让 出错卡→重读→
+	// 出错卡 的回接环消失，也避免 loop-1 每轮把它当根成员多跑一遍。
+	if id := "center/internal/nodelogic/datatable.go#SessionSheet#40"; parents[id] != "group-f2-error" || !containsID(children["group-f2-error"], id) {
+		t.Errorf("%s 必须在查询出错卡里（parent=%q）", id, parents[id])
 	}
 	// 重查循环的聚合输出改写成「成员 → 外部」的直达边（触发器容器输出口的
 	// 语义也走同一套），跨卡连接一律经卡片的 gin:/gout: 端口。

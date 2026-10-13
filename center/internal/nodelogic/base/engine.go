@@ -53,10 +53,13 @@ type flowNodeData struct {
 	// 即跑一轮「循环体」；内部连回容器 = 下一轮；跳出条件/最大循环在容器
 	// 入口判定（复用 Loop 节点实现），跳出时从内置「跳出」口下发。
 	LoopKind bool `json:"loopKind"`
-	// DataPort / BreakPort：端口节点专用标记——循环容器的内置「数据」输入口
-	// 与「跳出」输出口。
-	DataPort  bool `json:"dataPort"`
-	BreakPort bool `json:"breakPort"`
+	// DataPort / BreakPort / RepeatPort：端口节点专用标记——循环容器的内置
+	// 「数据」输入口、「跳出」输出口与「下一轮」输出口。循环体出口接到
+	// 「下一轮」口 = 下一轮（与「target=容器」的回环边同义）；端口只是画布上
+	// 的可视接口，成员 → 端口的内边在边图上不形成环。
+	DataPort   bool `json:"dataPort"`
+	BreakPort  bool `json:"breakPort"`
+	RepeatPort bool `json:"repeatPort"`
 }
 
 // canvasValue 是画布参数值的读取形态：字符串原样；数字/布尔/对象等非字符串
@@ -393,17 +396,112 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 					pending = append(pending, flowEdge{Source: ed.Source, SourceHandle: ed.SourceHandle, Target: inner.Target, TargetHandle: inner.TargetHandle})
 				}
 			}
+		case tok && tgt.Type == "group-output" && tgt.Data.RepeatPort:
+			// 循环容器的「下一轮」输出口：成员 → 该端口的内边改写成
+			// 「成员 → 容器」（与 target=容器的回环边同义）。端口只是画布上的
+			// 可视接口——回边不再指回容器输入口，边图上不会形成环。
+			if owner, ok := all[tgt.Data.PortOf]; ok && owner.isLoop() {
+				addEdge(flowEdge{Source: ed.Source, SourceHandle: ed.SourceHandle, Target: owner.ID, TargetHandle: "in:data"})
+			}
 		default:
 			addEdge(ed)
 		}
 	}
-	// 硬校验：非法自循环链路（环上的边）直接拒绝构建、不上链执行。loop 的
-	// 「下一轮」是引擎内部机制、不体现为边，所以边图上出现的任何环都是非法的
-	// （loop 输出接回上游、跨组回接、节点自环）——与前端标红同一套口径。
+	// 硬校验：非法自循环链路（环上的边）直接拒绝构建、不上链执行。两套口径：
+	//   · 画布原图（findRawCycle）：与前端标红同一口径（全部节点/边）——分支
+	//     卡片之间的跨卡回接在原图上就是环，执行图解析后却看不见；
+	//   · 执行图（findCycle）：跨组边解析成成员直达边后的真实执行路径。
+	// 两套都过，才允许构建。
+	if cycle := findRawCycle(doc); len(cycle) > 0 {
+		return nil, fmt.Errorf("%w：%s", ErrCycle, strings.Join(cycle, " → "))
+	}
 	if cycle := e.findCycle(); len(cycle) > 0 {
 		return nil, fmt.Errorf("%w：%s", ErrCycle, strings.Join(cycle, " → "))
 	}
 	return e, nil
+}
+
+// findRawCycle 在画布原图上找环（与前端 cycle-check 同一口径：全部节点、全部
+// 边，已废弃节点不参与；编组卡片与端口节点都是图上的普通节点）。执行图会把
+// 跨组边解析成成员直达边，卡片之间的结构性环只在原图上可见——前端标红的
+// 就是这些环，引擎在这里对齐同一判定。
+func findRawCycle(doc flowDoc) []string {
+	const (
+		white = 0
+		gray  = 1
+		black = 2
+	)
+	alive := make(map[string]flowNode, len(doc.Nodes))
+	for _, n := range doc.Nodes {
+		if n.Data.Deprecated {
+			continue
+		}
+		alive[n.ID] = n
+	}
+	adj := make(map[string][]string, len(alive))
+	for _, ed := range doc.Edges {
+		if _, ok := alive[ed.Source]; !ok {
+			continue
+		}
+		if _, ok := alive[ed.Target]; !ok {
+			continue
+		}
+		adj[ed.Source] = append(adj[ed.Source], ed.Target)
+	}
+	color := make(map[string]int, len(alive))
+	var stack []string
+	var cycle []string
+	var dfs func(id string) bool
+	dfs = func(id string) bool {
+		color[id] = gray
+		stack = append(stack, id)
+		for _, w := range adj[id] {
+			switch color[w] {
+			case gray:
+				for i := len(stack) - 1; i >= 0; i-- {
+					if stack[i] == w {
+						cycle = append(append([]string{}, stack[i:]...), w)
+						return true
+					}
+				}
+			case white:
+				if dfs(w) {
+					return true
+				}
+			}
+		}
+		stack = stack[:len(stack)-1]
+		color[id] = black
+		return false
+	}
+	for id := range alive {
+		if color[id] == white && dfs(id) {
+			labels := make([]string, 0, len(cycle))
+			for _, cid := range cycle {
+				labels = append(labels, rawLabel(alive[cid]))
+			}
+			return labels
+		}
+	}
+	return nil
+}
+
+// rawLabel：画布原图上的可读标签——编组/端口节点没有 data.node，用自定义
+// 标题/初始标题/归属兜底，保证报错信息里环上的节点看得懂。
+func rawLabel(n flowNode) string {
+	if l := n.label(); l != "" {
+		return l
+	}
+	if n.Data.CustomTitle != "" {
+		return n.Data.CustomTitle
+	}
+	if n.Data.Title != "" {
+		return n.Data.Title
+	}
+	if n.Data.PortOf != "" {
+		return n.Data.PortOf + " 端口"
+	}
+	return n.ID
 }
 
 // findCycle 在可执行图上找环（DFS 三色标记）；返回环上节点的可读标签

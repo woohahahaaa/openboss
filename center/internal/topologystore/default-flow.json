@@ -237,7 +237,7 @@
           "queryError"
         ],
         "customTitle": "判断查询出错",
-        "parent": "group-f2-error"
+        "parent": "group-f2-notfound"
       }
     },
     {
@@ -4672,7 +4672,7 @@
           "matchFields": "sessionID"
         },
         "customTitle": "归档汇总",
-        "parent": "group-f2-archived"
+        "parent": "group-f2-success"
       }
     },
     {
@@ -6010,7 +6010,7 @@
           "value": "{\"SessionName\":\"{item.title}\",\"Model\":\"{item.model}\",\"Project\":\"{item.project}\",\"NotFoundStreak\":\"0\",\"NotFoundStreakAt\":\"0\",\"PollErrorStreak\":\"0\",\"PollErrorStreakAt\":\"0\"}"
         },
         "customTitle": "归档汇总写入值",
-        "parent": "group-f2-archived"
+        "parent": "group-f2-success"
       }
     },
     {
@@ -6811,8 +6811,7 @@
           "center/internal/nodelogic/condition.go#Condition#19",
           "center/internal/nodelogic/datatable.go#SessionSheet#33",
           "center/internal/nodelogic/datatable.go#SessionSheet#34",
-          "center/internal/nodelogic/constant.go#Constant#23",
-          "center/internal/nodelogic/datatable.go#SessionSheet#40"
+          "center/internal/nodelogic/constant.go#Constant#23"
         ],
         "loopKind": true,
         "values": {
@@ -6963,7 +6962,8 @@
       "data": {
         "portOf": "loop-2",
         "dir": "out",
-        "label": "Condition 透传·other"
+        "label": "Condition 透传·other",
+        "repeatPort": true
       }
     },
     {
@@ -7366,8 +7366,7 @@
           "center/internal/nodelogic/datatable.go#SessionSheet#21",
           "loop-1",
           "center/internal/nodelogic/datatable.go#SessionSheet#12",
-          "center/internal/nodelogic/constant.go#Constant#11",
-          "center/internal/nodelogic/datatable.go#SessionSheet#37"
+          "center/internal/nodelogic/constant.go#Constant#11"
         ],
         "arrayField": "",
         "parent": "trigger-timer-30"
@@ -7502,7 +7501,7 @@
           "newValues": ""
         },
         "customTitle": "读父会话",
-        "parent": "group-f2-parent-archived",
+        "parent": "group-f2-success",
         "deprecated": false
       }
     },
@@ -7548,7 +7547,7 @@
           "parentArchived"
         ],
         "customTitle": "判断父级归档",
-        "parent": "group-f2-parent-archived",
+        "parent": "group-f2-success",
         "deprecated": false
       }
     },
@@ -7835,7 +7834,7 @@
           "newValues": ""
         },
         "customTitle": "重读会话记录",
-        "parent": "foreach-2",
+        "parent": "group-f2-success",
         "deprecated": false
       }
     },
@@ -8466,7 +8465,7 @@
           "newValues": ""
         },
         "customTitle": "重读查询出错计数",
-        "parent": "loop-1"
+        "parent": "group-f2-error"
       }
     },
     {
@@ -9582,7 +9581,12 @@
           "center/internal/nodelogic/datatable.go#SessionSheet#5",
           "center/internal/nodelogic/datatable.go#SessionSheet#6",
           "center/internal/nodelogic/datatable.go#SessionSheet#4",
-          "center/internal/nodelogic/constant.go#Constant#6"
+          "center/internal/nodelogic/constant.go#Constant#6",
+          "center/internal/nodelogic/datatable.go#SessionSheet#35",
+          "center/internal/nodelogic/condition.go#Condition#20",
+          "center/internal/nodelogic/datatable.go#SessionSheet#37",
+          "center/internal/nodelogic/datatable.go#SessionSheet#31",
+          "center/internal/nodelogic/constant.go#Constant#13"
         ],
         "parent": "foreach-2"
       }
@@ -9597,7 +9601,6 @@
       "data": {
         "title": "查询出错",
         "children": [
-          "center/internal/nodelogic/condition.go#Condition#4",
           "center/internal/nodelogic/condition.go#Condition#23",
           "center/internal/nodelogic/datatable.go#SessionSheet#38",
           "center/internal/nodelogic/datatable.go#SessionSheet#39",
@@ -9605,7 +9608,8 @@
           "center/internal/nodelogic/datatable.go#SessionSheet#7",
           "center/internal/nodelogic/constant.go#Constant#25",
           "center/internal/nodelogic/constant.go#Constant#26",
-          "center/internal/nodelogic/constant.go#Constant#8"
+          "center/internal/nodelogic/constant.go#Constant#8",
+          "center/internal/nodelogic/datatable.go#SessionSheet#40"
         ],
         "parent": "foreach-2"
       }
@@ -9626,7 +9630,8 @@
           "center/internal/nodelogic/datatable.go#SessionSheet#11",
           "center/internal/nodelogic/condition.go#Condition#21",
           "center/internal/nodelogic/constant.go#Constant#9",
-          "center/internal/nodelogic/constant.go#Constant#10"
+          "center/internal/nodelogic/constant.go#Constant#10",
+          "center/internal/nodelogic/condition.go#Condition#4"
         ],
         "parent": "foreach-2"
       }
@@ -9643,9 +9648,7 @@
         "children": [
           "center/internal/nodelogic/condition.go#Condition#22",
           "center/internal/nodelogic/datatable.go#SessionSheet#13",
-          "center/internal/nodelogic/constant.go#Constant#12",
-          "center/internal/nodelogic/datatable.go#SessionSheet#31",
-          "center/internal/nodelogic/constant.go#Constant#13"
+          "center/internal/nodelogic/constant.go#Constant#12"
         ],
         "parent": "foreach-2"
       }
@@ -9660,8 +9663,6 @@
       "data": {
         "title": "父级归档",
         "children": [
-          "center/internal/nodelogic/datatable.go#SessionSheet#35",
-          "center/internal/nodelogic/condition.go#Condition#20",
           "center/internal/nodelogic/datatable.go#SessionSheet#36",
           "center/internal/nodelogic/constant.go#Constant#24"
         ],
@@ -9683,32 +9684,6 @@
           "center/internal/nodelogic/constant.go#Constant#7"
         ],
         "parent": "foreach-2"
-      }
-    },
-    {
-      "id": "port-out-group-f2-success-201",
-      "type": "group-output",
-      "position": {
-        "x": 800,
-        "y": 40.0
-      },
-      "data": {
-        "portOf": "group-f2-success",
-        "dir": "out",
-        "label": "data"
-      }
-    },
-    {
-      "id": "port-in-group-f2-parent-archived-202",
-      "type": "group-input",
-      "position": {
-        "x": 420,
-        "y": 664.0
-      },
-      "data": {
-        "portOf": "group-f2-parent-archived",
-        "dir": "in",
-        "label": "data"
       }
     },
     {
@@ -9777,19 +9752,6 @@
       }
     },
     {
-      "id": "port-in-group-f2-archived-208",
-      "type": "group-input",
-      "position": {
-        "x": 1180,
-        "y": 560.0
-      },
-      "data": {
-        "portOf": "group-f2-archived",
-        "dir": "in",
-        "label": "data"
-      }
-    },
-    {
       "id": "port-out-group-f2-keep-working-209",
       "type": "group-output",
       "position": {
@@ -9842,71 +9804,6 @@
       }
     },
     {
-      "id": "port-in-group-f2-error-213",
-      "type": "group-input",
-      "position": {
-        "x": 420,
-        "y": 768.0
-      },
-      "data": {
-        "portOf": "group-f2-error",
-        "dir": "in",
-        "label": "data"
-      }
-    },
-    {
-      "id": "port-out-group-f2-parent-archived-214",
-      "type": "group-output",
-      "position": {
-        "x": 1180,
-        "y": 40.0
-      },
-      "data": {
-        "portOf": "group-f2-parent-archived",
-        "dir": "out",
-        "label": "other"
-      }
-    },
-    {
-      "id": "port-in-group-f2-success-215",
-      "type": "group-input",
-      "position": {
-        "x": 420,
-        "y": 1158.0
-      },
-      "data": {
-        "portOf": "group-f2-success",
-        "dir": "in",
-        "label": "data"
-      }
-    },
-    {
-      "id": "port-out-group-f2-error-216",
-      "type": "group-output",
-      "position": {
-        "x": 800,
-        "y": 1002.0
-      },
-      "data": {
-        "portOf": "group-f2-error",
-        "dir": "out",
-        "label": "other"
-      }
-    },
-    {
-      "id": "port-in-group-f2-notfound-217",
-      "type": "group-input",
-      "position": {
-        "x": 420,
-        "y": 924.0
-      },
-      "data": {
-        "portOf": "group-f2-notfound",
-        "dir": "in",
-        "label": "data"
-      }
-    },
-    {
       "id": "port-out-group-f2-notfound-218",
       "type": "group-output",
       "position": {
@@ -9946,32 +9843,6 @@
       }
     },
     {
-      "id": "port-out-group-f2-error-221",
-      "type": "group-output",
-      "position": {
-        "x": 1940,
-        "y": 716.0
-      },
-      "data": {
-        "portOf": "group-f2-error",
-        "dir": "out",
-        "label": "data"
-      }
-    },
-    {
-      "id": "port-out-group-f2-error-222",
-      "type": "group-output",
-      "position": {
-        "x": 1940,
-        "y": 820.0
-      },
-      "data": {
-        "portOf": "group-f2-error",
-        "dir": "out",
-        "label": "data"
-      }
-    },
-    {
       "id": "port-out-group-f2-error-223",
       "type": "group-output",
       "position": {
@@ -9993,19 +9864,6 @@
       },
       "data": {
         "portOf": "group-f2-keep-working",
-        "dir": "in",
-        "label": "data"
-      }
-    },
-    {
-      "id": "port-in-group-f2-error-225",
-      "type": "group-input",
-      "position": {
-        "x": 420,
-        "y": 1184.0
-      },
-      "data": {
-        "portOf": "group-f2-error",
         "dir": "in",
         "label": "data"
       }
@@ -10202,6 +10060,98 @@
         "label": "等待遍历的数组",
         "builtinArray": true
       }
+    },
+    {
+      "id": "port-out-group-f2-success-227",
+      "type": "group-output",
+      "position": {
+        "x": 800,
+        "y": 40.0
+      },
+      "data": {
+        "portOf": "group-f2-success",
+        "dir": "out",
+        "label": "parentArchived"
+      }
+    },
+    {
+      "id": "port-in-group-f2-parent-archived-228",
+      "type": "group-input",
+      "position": {
+        "x": 420,
+        "y": 664.0
+      },
+      "data": {
+        "portOf": "group-f2-parent-archived",
+        "dir": "in",
+        "label": "data"
+      }
+    },
+    {
+      "id": "port-out-group-f2-archived-229",
+      "type": "group-output",
+      "position": {
+        "x": 1180,
+        "y": 560.0
+      },
+      "data": {
+        "portOf": "group-f2-archived",
+        "dir": "out",
+        "label": "data"
+      }
+    },
+    {
+      "id": "port-in-group-f2-success-230",
+      "type": "group-input",
+      "position": {
+        "x": 420,
+        "y": 1158.0
+      },
+      "data": {
+        "portOf": "group-f2-success",
+        "dir": "in",
+        "label": "data"
+      }
+    },
+    {
+      "id": "port-out-group-f2-notfound-231",
+      "type": "group-output",
+      "position": {
+        "x": 420,
+        "y": 924.0
+      },
+      "data": {
+        "portOf": "group-f2-notfound",
+        "dir": "out",
+        "label": "queryError"
+      }
+    },
+    {
+      "id": "port-in-group-f2-notfound-232",
+      "type": "group-input",
+      "position": {
+        "x": 420,
+        "y": 768.0
+      },
+      "data": {
+        "portOf": "group-f2-notfound",
+        "dir": "in",
+        "label": "data"
+      }
+    },
+    {
+      "id": "port-out-loop-1-233",
+      "type": "group-output",
+      "position": {
+        "x": 1560,
+        "y": 1132.0
+      },
+      "data": {
+        "portOf": "loop-1",
+        "dir": "out",
+        "label": "下一轮",
+        "repeatPort": true
+      }
     }
   ],
   "edges": [
@@ -10291,17 +10241,17 @@
     },
     {
       "id": "d15",
-      "source": "center/internal/nodelogic/condition.go#Condition#4",
-      "target": "center/internal/nodelogic/datatable.go#SessionSheet#7",
-      "sourceHandle": "out:queryError",
-      "targetHandle": "in:data"
+      "source": "group-f2-notfound",
+      "target": "group-f2-error",
+      "sourceHandle": "gout:port-out-group-f2-notfound-231",
+      "targetHandle": "gin:port-in-group-f2-error-206"
     },
     {
       "id": "d18",
-      "source": "group-f2-success",
-      "target": "group-f2-parent-archived",
-      "sourceHandle": "gout:port-out-group-f2-success-201",
-      "targetHandle": "gin:port-in-group-f2-parent-archived-202"
+      "source": "center/internal/nodelogic/datatable.go#SessionSheet#4",
+      "target": "center/internal/nodelogic/datatable.go#SessionSheet#35",
+      "sourceHandle": "out",
+      "targetHandle": "in:data"
     },
     {
       "id": "d19",
@@ -10428,13 +10378,6 @@
       "target": "center/internal/nodelogic/datatable.go#SessionSheet#34",
       "sourceHandle": "out",
       "targetHandle": "in:data"
-    },
-    {
-      "id": "d37",
-      "source": "center/internal/nodelogic/datatable.go#SessionSheet#34",
-      "target": "loop-1",
-      "sourceHandle": "out",
-      "targetHandle": "gin:port-in-loop-1-1"
     },
     {
       "id": "d39",
@@ -10612,13 +10555,6 @@
       "targetHandle": "gin:port-in-group-default-9-23"
     },
     {
-      "id": "d64",
-      "source": "center/internal/nodelogic/condition.go#Condition#18",
-      "target": "loop-2",
-      "sourceHandle": "out:other",
-      "targetHandle": "gin:port-in-loop-2-6"
-    },
-    {
       "id": "d65",
       "source": "center/internal/nodelogic/condition.go#Condition",
       "target": "group-default-1",
@@ -10760,17 +10696,17 @@
     },
     {
       "id": "d87",
-      "source": "group-f2-success",
-      "target": "group-f2-archived",
-      "sourceHandle": "gout:port-out-group-f2-success-201",
-      "targetHandle": "gin:port-in-group-f2-archived-208"
-    },
-    {
-      "id": "d88",
-      "source": "center/internal/nodelogic/datatable.go#SessionSheet#13",
+      "source": "center/internal/nodelogic/datatable.go#SessionSheet#4",
       "target": "center/internal/nodelogic/datatable.go#SessionSheet#31",
       "sourceHandle": "out",
       "targetHandle": "in:data"
+    },
+    {
+      "id": "d88",
+      "source": "group-f2-archived",
+      "target": "group-f2-success",
+      "sourceHandle": "gout:port-out-group-f2-archived-229",
+      "targetHandle": "gin:port-in-group-f2-success-230"
     },
     {
       "id": "d89",
@@ -11097,9 +11033,9 @@
     {
       "id": "pe134",
       "source": "port-in-foreach-2-25",
-      "target": "group-f2-error",
+      "target": "group-f2-notfound",
       "sourceHandle": "o",
-      "targetHandle": "gin:port-in-group-f2-error-213"
+      "targetHandle": "gin:port-in-group-f2-notfound-232"
     },
     {
       "id": "d110",
@@ -11110,16 +11046,16 @@
     },
     {
       "id": "d111",
-      "source": "center/internal/nodelogic/condition.go#Condition#20",
-      "target": "center/internal/nodelogic/datatable.go#SessionSheet#36",
-      "sourceHandle": "out:parentArchived",
-      "targetHandle": "in:data"
+      "source": "group-f2-success",
+      "target": "group-f2-parent-archived",
+      "sourceHandle": "gout:port-out-group-f2-success-227",
+      "targetHandle": "gin:port-in-group-f2-parent-archived-228"
     },
     {
       "id": "d112",
-      "source": "group-f2-parent-archived",
+      "source": "center/internal/nodelogic/condition.go#Condition#20",
       "target": "center/internal/nodelogic/datatable.go#SessionSheet#37",
-      "sourceHandle": "gout:port-out-group-f2-parent-archived-214",
+      "sourceHandle": "out:other",
       "targetHandle": "in:data"
     },
     {
@@ -11132,16 +11068,16 @@
     {
       "id": "d114",
       "source": "center/internal/nodelogic/datatable.go#SessionSheet#37",
-      "target": "group-f2-success",
+      "target": "center/internal/nodelogic/condition.go#Condition#5",
       "sourceHandle": "out",
-      "targetHandle": "gin:port-in-group-f2-success-215"
+      "targetHandle": "in:data"
     },
     {
       "id": "d115",
-      "source": "group-f2-error",
-      "target": "group-f2-notfound",
-      "sourceHandle": "gout:port-out-group-f2-error-216",
-      "targetHandle": "gin:port-in-group-f2-notfound-217"
+      "source": "center/internal/nodelogic/condition.go#Condition#4",
+      "target": "center/internal/nodelogic/condition.go#Condition#21",
+      "sourceHandle": "out:other",
+      "targetHandle": "in:data"
     },
     {
       "id": "d116",
@@ -11201,15 +11137,15 @@
     },
     {
       "id": "d124",
-      "source": "group-f2-error",
-      "sourceHandle": "gout:port-out-group-f2-error-221",
+      "source": "center/internal/nodelogic/datatable.go#SessionSheet#38",
+      "sourceHandle": "out",
       "target": "center/internal/nodelogic/datatable.go#SessionSheet#40",
       "targetHandle": "in:data"
     },
     {
       "id": "d125",
-      "source": "group-f2-error",
-      "sourceHandle": "gout:port-out-group-f2-error-222",
+      "source": "center/internal/nodelogic/datatable.go#SessionSheet#39",
+      "sourceHandle": "out",
       "target": "center/internal/nodelogic/datatable.go#SessionSheet#40",
       "targetHandle": "in:data"
     },
@@ -11224,8 +11160,8 @@
       "id": "d127",
       "source": "center/internal/nodelogic/datatable.go#SessionSheet#40",
       "sourceHandle": "out",
-      "target": "group-f2-error",
-      "targetHandle": "gin:port-in-group-f2-error-225"
+      "target": "center/internal/nodelogic/condition.go#Condition#24",
+      "targetHandle": "in:data"
     },
     {
       "id": "d128",
@@ -11361,20 +11297,6 @@
       "targetHandle": "in:value:0:0"
     },
     {
-      "id": "pe500",
-      "source": "center/internal/nodelogic/datatable.go#SessionSheet#4",
-      "target": "port-out-group-f2-success-201",
-      "sourceHandle": "out",
-      "targetHandle": "i"
-    },
-    {
-      "id": "pe501",
-      "source": "port-in-group-f2-parent-archived-202",
-      "target": "center/internal/nodelogic/datatable.go#SessionSheet#35",
-      "sourceHandle": "o",
-      "targetHandle": "in:data"
-    },
-    {
       "id": "pe502",
       "source": "center/internal/nodelogic/datatable.go#SessionSheet#10",
       "target": "port-out-group-f2-notfound-203",
@@ -11410,13 +11332,6 @@
       "targetHandle": "in:data"
     },
     {
-      "id": "pe507",
-      "source": "port-in-group-f2-archived-208",
-      "target": "center/internal/nodelogic/datatable.go#SessionSheet#31",
-      "sourceHandle": "o",
-      "targetHandle": "in:data"
-    },
-    {
       "id": "pe508",
       "source": "center/internal/nodelogic/constant.go#Constant#7",
       "target": "port-out-group-f2-keep-working-209",
@@ -11445,41 +11360,6 @@
       "targetHandle": "in:writeValues"
     },
     {
-      "id": "pe512",
-      "source": "port-in-group-f2-error-213",
-      "target": "center/internal/nodelogic/condition.go#Condition#4",
-      "sourceHandle": "o",
-      "targetHandle": "in:data"
-    },
-    {
-      "id": "pe513",
-      "source": "center/internal/nodelogic/condition.go#Condition#20",
-      "target": "port-out-group-f2-parent-archived-214",
-      "sourceHandle": "out:other",
-      "targetHandle": "i"
-    },
-    {
-      "id": "pe514",
-      "source": "port-in-group-f2-success-215",
-      "target": "center/internal/nodelogic/condition.go#Condition#5",
-      "sourceHandle": "o",
-      "targetHandle": "in:data"
-    },
-    {
-      "id": "pe515",
-      "source": "center/internal/nodelogic/condition.go#Condition#4",
-      "target": "port-out-group-f2-error-216",
-      "sourceHandle": "out:other",
-      "targetHandle": "i"
-    },
-    {
-      "id": "pe516",
-      "source": "port-in-group-f2-notfound-217",
-      "target": "center/internal/nodelogic/condition.go#Condition#21",
-      "sourceHandle": "o",
-      "targetHandle": "in:data"
-    },
-    {
       "id": "pe517",
       "source": "center/internal/nodelogic/condition.go#Condition#21",
       "target": "port-out-group-f2-notfound-218",
@@ -11501,20 +11381,6 @@
       "targetHandle": "i"
     },
     {
-      "id": "pe520",
-      "source": "center/internal/nodelogic/datatable.go#SessionSheet#38",
-      "target": "port-out-group-f2-error-221",
-      "sourceHandle": "out",
-      "targetHandle": "i"
-    },
-    {
-      "id": "pe521",
-      "source": "center/internal/nodelogic/datatable.go#SessionSheet#39",
-      "target": "port-out-group-f2-error-222",
-      "sourceHandle": "out",
-      "targetHandle": "i"
-    },
-    {
       "id": "pe522",
       "source": "center/internal/nodelogic/condition.go#Condition#24",
       "target": "port-out-group-f2-error-223",
@@ -11525,13 +11391,6 @@
       "id": "pe523",
       "source": "port-in-group-f2-keep-working-224",
       "target": "center/internal/nodelogic/condition.go#Condition#6",
-      "sourceHandle": "o",
-      "targetHandle": "in:data"
-    },
-    {
-      "id": "pe524",
-      "source": "port-in-group-f2-error-225",
-      "target": "center/internal/nodelogic/condition.go#Condition#24",
       "sourceHandle": "o",
       "targetHandle": "in:data"
     },
@@ -11548,6 +11407,55 @@
       "target": "center/internal/nodelogic/condition.go#Condition#26",
       "sourceHandle": "o",
       "targetHandle": "in:data"
+    },
+    {
+      "id": "pe526",
+      "source": "center/internal/nodelogic/condition.go#Condition#20",
+      "sourceHandle": "out:parentArchived",
+      "target": "port-out-group-f2-success-227",
+      "targetHandle": "i"
+    },
+    {
+      "id": "pe527",
+      "source": "port-in-group-f2-parent-archived-228",
+      "sourceHandle": "o",
+      "target": "center/internal/nodelogic/datatable.go#SessionSheet#36",
+      "targetHandle": "in:data"
+    },
+    {
+      "id": "pe528",
+      "source": "center/internal/nodelogic/datatable.go#SessionSheet#13",
+      "sourceHandle": "out",
+      "target": "port-out-group-f2-archived-229",
+      "targetHandle": "i"
+    },
+    {
+      "id": "pe529",
+      "source": "port-in-group-f2-success-230",
+      "sourceHandle": "o",
+      "target": "center/internal/nodelogic/datatable.go#SessionSheet#31",
+      "targetHandle": "in:data"
+    },
+    {
+      "id": "pe530",
+      "source": "center/internal/nodelogic/condition.go#Condition#4",
+      "sourceHandle": "out:queryError",
+      "target": "port-out-group-f2-notfound-231",
+      "targetHandle": "i"
+    },
+    {
+      "id": "pe531",
+      "source": "port-in-group-f2-notfound-232",
+      "sourceHandle": "o",
+      "target": "center/internal/nodelogic/condition.go#Condition#4",
+      "targetHandle": "in:data"
+    },
+    {
+      "id": "pe532",
+      "source": "center/internal/nodelogic/datatable.go#SessionSheet#34",
+      "sourceHandle": "out",
+      "target": "port-out-loop-1-233",
+      "targetHandle": "i"
     }
   ]
 }
