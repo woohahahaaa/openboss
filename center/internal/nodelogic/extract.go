@@ -3,11 +3,18 @@ package nodelogic
 import "strings"
 
 // Extract：从 JSON 取指定字段值。
-// - @in data：上游输出的整包 JSON（如 EyeEvent 的整包消息）
-//   - @config field=eventType：要提取的字段，支持点路径
-//   - @config defaultValue=：字段不存在时使用的值
 //
 // 输出 JSON：value / field
+//
+//	@ui {
+//	  "name": "Extract",
+//	  "description": "Extract：从 JSON 取指定字段值。",
+//	  "params": [
+//	    {"name":"data","type":"map[string]any","hasDefault":false,"defaultText":"","role":"in","help":"上游输出的整包 JSON（如 EyeEvent 的整包消息）"},
+//	    {"name":"field","type":"string","hasDefault":true,"defaultText":"eventType","role":"config","help":"要提取的字段，支持点路径"},
+//	    {"name":"defaultValue","type":"string","hasDefault":false,"defaultText":"","role":"config","help":"字段不存在时使用的值"}
+//	  ]
+//	}
 func Extract(data map[string]any, field string, defaultValue string) map[string]any {
 	out := map[string]any{"field": field}
 	extract := func(node map[string]any, path string) (any, bool) {

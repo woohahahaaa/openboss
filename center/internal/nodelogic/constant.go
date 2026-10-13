@@ -8,11 +8,17 @@ import (
 
 // Constant：直接填值，作为数据源连到下游节点的外接输入口（每次执行前先求值，
 // 不挂在主链上）。
-//   - @config valueType=auto：值类型：auto 自动识别 / string 文本 / number 数值 / bool 布尔 / json JSON 对象
-//     @options valueType=auto|string|number|bool|json
-//   - @config value=：值文本
 //
 // 输出 JSON：value（值；json 类型为原文，并额外带 values：解析后的对象）
+//
+//	@ui {
+//	  "name": "Constant",
+//	  "description": "Constant：直接填值，作为数据源连到下游节点的外接输入口（每次执行前先求值， 不挂在主链上）。",
+//	  "params": [
+//	    {"name":"valueType","type":"string","hasDefault":true,"defaultText":"auto","role":"config","help":"值类型：auto 自动识别 / string 文本 / number 数值 / bool 布尔 / json JSON 对象","enum":["auto","string","number","bool","json"]},
+//	    {"name":"value","type":"string","hasDefault":false,"defaultText":"","role":"config","help":"值文本"}
+//	  ]
+//	}
 func Constant(valueType string, value string) map[string]any {
 	switch strings.TrimSpace(valueType) {
 	case "string":

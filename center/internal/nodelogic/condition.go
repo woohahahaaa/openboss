@@ -23,10 +23,17 @@ type condRule struct {
 }
 
 // Condition：规则逐条匹配，命中即透传整包（否则走 other 出口）。
-//   - @in data：上游 JSON（如 Session Sheet 记录）
-//   - @config rules=：JSON 数组 [{"name":"quietReached","match":"all","conds":[{"field":"LastActivityAgo","op":">=","value":""}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty
 //
 // 输出 JSON：<规则名> → 命中时整包 / 未命中 nil；matched → 命中的规则名；other → 全部未命中时整包
+//
+//	@ui {
+//	  "name": "Condition",
+//	  "description": "Condition：规则逐条匹配，命中即透传整包（否则走 other 出口）。",
+//	  "params": [
+//	    {"name":"data","type":"map[string]any","hasDefault":false,"defaultText":"","role":"in","help":"上游 JSON（如 Session Sheet 记录）"},
+//	    {"name":"rules","type":"string","hasDefault":false,"defaultText":"","role":"config","help":"JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"}
+//	  ]
+//	}
 func Condition(data map[string]any, rules string) map[string]any {
 	out := map[string]any{"other": data, "matched": "other"}
 	var parsed []condRule
