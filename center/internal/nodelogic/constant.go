@@ -17,8 +17,7 @@ import (
 //	  "params": [
 //	    {"name":"valueType","type":"string","hasDefault":true,"defaultText":"auto","role":"config","help":"值类型：auto 自动识别 / string 文本 / number 数值 / bool 布尔 / json JSON 对象","enum":["auto","string","number","bool","json"]},
 //	    {"name":"value","type":"string","hasDefault":false,"defaultText":"","role":"config","help":"值文本"}
-//	  ],
-//	  "promote": ["value"]
+//	  ]
 //	}
 func Constant(valueType string, value string) map[string]any {
 	switch strings.TrimSpace(valueType) {
