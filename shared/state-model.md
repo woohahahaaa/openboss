@@ -1,110 +1,132 @@
 # OpenBoss Session Sheet State Model
 
-Canonical statement of the rule **Go never compares state names**: the drawn node
-flow owns the lifecycle label, Center acts only on the class property beside it.
+Canonical statement of the rule **Go never compares state names**: the drawn
+node flow owns the lifecycle. The state vocabulary, the colour and the
+anti-revive countdown live only in canvas data; Go stores the row as written
+and executes the flow, deriving nothing from a label.
 
 ## The lifecycle fields
 
 | field | writer | meaning | readers |
 |---|---|---|---|
-| `state` | canvas only | the lifecycle label shown to the user (`working`, `stopped`, …) | display, canvas conditions |
-| `stateColor` | canvas only | dot colour, written alongside the state; never derived by Go | sheet page, logs |
-| `stateClass` | canvas only | the classification Go may act on: `active` / `waiting` / `terminal` | quiet eligibility, child liveness |
-| `freezing` | canvas only | anti-revive countdown in seconds; `> 0` = agent activity must not revive the session | canvas only — Go never reads it |
+| `State` | canvas write values | the lifecycle label shown to the user (`working`, `stopped`, …); free text — the canvas may rename or add labels at will | display, canvas conditions |
+| `StateColor` | canvas write values | dot colour, written alongside the state; never derived by Go | sheet page, logs; the web UI takes palette green as "live" |
+| `Freezing` | canvas write values | anti-revive countdown in seconds; `> 0` = agent activity must not revive the session | canvas conditions, the quiet-deadline gates |
 
-`state` is free text: the canvas may rename or add labels at will. The canvas
-writes the three lifecycle fields together, in one write-node value.
+Every write is a canvas write value — the `<state> 写入值` constants feeding
+`Session Sheet` nodes — executed by the node engine. No Go-side lifecycle
+vocabulary is left: `stateClass`/`StateClass`, `IsLiveChild` and the old
+`Frozen` boolean were deleted together with the Go state writers. A legacy
+`stateClass` key on a persisted row is ignored and disappears on the next save.
 
-## State classes
+## The state vocabulary
 
-| class | meaning | state names today | Go reads it for |
-|---|---|---|---|
-| `active` | running; participates in quiet/reminder timing | `working` | quiet-deadline eligibility |
-| `waiting` | a parent whose children are still running | `subsession_working` | a child still counts as live for freezing |
-| `terminal` | finished | `stopped`, `remind_failed`, `system_error`, `deleted`, `archived`, `parent_archived` | nothing in Go — the class is canvas-only: it arms the flow's terminal-grace eviction |
-| *(empty)* | no class: neither active, live-child nor terminal | `sick` (in neither frozen list) | nothing |
-
-The canvas always writes one of the three for the states it manages; empty is a
-migration artefact, not a fourth class. `sick` stops its clock and carries no
-class today — give it one when the flow next touches it.
+All state names live on the canvas. Today's factory flow writes `working`,
+`subsession_working`, `stopped`, `sick`, `remind_failed`, `deleted`,
+`archived`, `parent_archived` and `system_error` from its write constants, and
+its conditions compare against the same names (values like
+`working;subsession_working`). Renaming or adding states is a canvas-only
+edit; nothing in Go hardcodes a label.
 
 ## Anti-revive freezing
 
-`freezing` is the canvas-owned anti-revive countdown, carried on the same
+`Freezing` is the canvas-owned anti-revive countdown, carried on the same
 `Session Sheet` record. The four write constants that stop/pause a session —
 `stopped 写入值`, `兜底停止写入值`, `sick 写入值`, `remind_failed 写入值` —
 arm it with `"Freezing":"5"` inside the same JSON value that writes
-`State`/`StateClass`/`EndAt`. The 5-second window is a canvas literal: edit it
-on the constant, no Go change.
+`State`/`StateColor`/`EndAt`. The 5-second window is a canvas literal: edit it
+on the constants, no Go change.
 
-While `freezing > 0`:
+The 1s `入口 4：冷冻倒计时` scope arm turns the field into a pure countdown:
+`判断是否冷冻` (fires while `Freezing > 0`) runs `冷冻递减`, whose write value
+`{"Freezing":"-1"}` decrements the field every tick; the condition stops firing
+at 0, so the countdown clamps there. Go keeps no hold state and no revive
+bookkeeping of its own.
+
+While `Freezing > 0`:
 
 - agent-side activity (`agent_tool_call`, `agent_text_output`) is dropped by
-  the entry-1 condition `判断是否冷冻` — the session is not revived;
-- a real user message (`user_text_input`) still revives it: the entry-1 event
-  split routes user messages straight to the revive path, past the freeze
-  check;
+  the entry-1 gate `判断是否冷冻（入口门）` — the session is not revived;
+- a real user message (`user_text_input`) takes the `判断是否用户消息` branch,
+  which routes straight to the revive path, past the freeze gate;
 - host delete / idle / abort signals are unaffected (they never run through
   the revive chain).
 
-The 1s sweep chain (`判断是否冷冻` → the `冷冻递减` write node with value
-`{"Freezing":"-1"}`) decrements the field every tick; the condition only fires
-while it is `> 0`, so the countdown clamps at 0 and stops writing there.
+Both quiet-deadline conditions (`判断静默达标`, `判断静默截止`) read
+`Freezing = 0`, so a freezing session cannot be reminded or failed by the
+deadline; the next non-frozen sweep tick picks it up.
 
-The v2 anti-revive gate no longer inspects state names: the former Go check
-(`activeEventSuppressed`, which compared `State` against
-`stopped`/`sick`/`remind_failed`) is gone. Freezing is an explicit canvas
-field rather than a name convention, so renaming or adding states cannot
-re-enable an accidental revival.
+## Trigger scopes — the workflow root
+
+Every executable branch hangs off a trigger container (`Trigger Scope`), and
+the engine recognises triggers by role (`role = trigger` with
+`triggerKind = timer | event`), never by name. There are two kinds:
+
+- **`Trigger: Eye Event`** fires when an EYE event arrives; the event package
+  is the run context of that fire and only its `Eye Event Info` member inside
+  the container can read it (other members get an empty package).
+- **`Trigger: Timer`** fires on the container's own period — the
+  `periodSeconds` config on the container card (`values.periodSeconds`, 1s/30s
+  in the factory flow) — and delivers no business fields; the fire itself is
+  the execution signal.
+
+A trigger container *is* the workflow root: a fire runs its direct root
+members. Nodes outside every trigger container never execute — the UI marks
+them red with 「不在触发器内，不会执行」. The old standalone Timer / EyeEvent
+placeable node types are gone from the palette (the engine keeps an internal
+name fallback only for pre-trigger saves).
+
+## Feature markers and stale-canvas rebuild
+
+A saved canvas declares the lifecycle branches it carries in a top-level
+`features` array. Four markers are required, with identical literals on both
+sides (`center/internal/topologystore/stale.go` ↔
+`web/src/components/node/layout.ts`):
+
+- `deleted-branch` — session_deleted → deleted branch;
+- `freeze-countdown` — the `Freezing` decrement sweep;
+- `deadline-trigger` — the quiet-deadline reminder gate;
+- `trigger-scopes` — workflows rooted in trigger containers; a canvas without
+  them would run nothing.
+
+Save gate: an incoming canvas missing any marker is rejected (422,
+「画布缺少必需模块：…（请刷新页面以载入新版画布）」). Load gate: a stored
+canvas missing any marker is backed up first (the whole prior file to
+`<path>.bak-<YYYYMMDD-HHMMSS>`, numeric suffix on collision) and then rebuilt
+from the embedded factory default; the user's 「设为默认拓扑」 snapshot is
+cleared so the factory default takes over. A failed backup aborts the rebuild
+rather than destroying data, and a successful rebuild is persisted immediately,
+so it does not churn on later loads.
+
+A `features` list is used instead of another layout-version bump because today's
+stale and good saves can share `layoutV`; a later canvas capability appends a
+marker here instead of churning the version.
 
 ## Ownership
 
-1. **The canvas decides** `state`, `stateColor` and `stateClass`
-   (`center/internal/topologystore/default-flow.json` plus
-   `center/internal/nodelogic/**`). Users may rename or add states freely, as
-   long as the write node writes the class next to the state.
-2. **Go never compares a state name.** Center reads `stateClass` (via the sheet
-   helper) for exactly two things: quiet-deadline eligibility (`active`) and
-   whether a child is still live for freezing (`active`/`waiting`). Cleanup is
-   deliberately not one of them: Center has no notion of which states are
-   "finished", so no state name — and no class — decides what cleanup removes.
+1. **The canvas decides** `State`, `StateColor` and `Freezing`, and every
+   transition between states. Users may rename or add states freely; the
+   engine only executes the drawn write values.
+2. **Go never compares a state name** and holds no class table. It dispatches
+   events into the canvas (activity, `session_deleted`, reminder outcomes,
+   poll results) — the canvas decides what they write.
 3. **Cleanup is two things only.** (a) The user's single header action — clear
    all sessions of the selected agent (empty agent = every agent) — removes
    every row of that agent, running sessions included, because it only drops
    data and never touches lifecycle state. (b) The canvas's own terminal-grace
-   eviction: a `terminal`-class row with no activity for the grace seconds is
-   evicted by the flow. Both the flow's state list and its grace seconds are
-   editable constants on the canvas.
-4. **Reminders/quiet timing**: the drawn flow decides when a session becomes
-   eligible; Go only schedules the timer from the class property.
+   eviction: `判断终态宽限` deletes a row whose state is in the editable
+   `终态状态清单` and whose idle time exceeds the editable `终态宽限秒数`.
+4. **Reminders/quiet timing**: the drawn deadline gates decide when a session
+   becomes eligible; both read `Freezing = 0`.
 
 ## Adding or renaming a state
 
-1. Edit the write node in the flow — the `<state> 写入值` constant feeding the
-   `Session Sheet` write nodes — so it writes `State`, `StateColor` and
-   `StateClass` in one JSON value.
-2. Keep the class in sync: renaming `working` to anything else still writes
-   `"StateClass":"active"`.
-3. Update the flow's editable constants: the state list constant
-   (`查询请求常量`) and the grace seconds used by `判断终态宽限`.
-4. Carry the same default into `center/internal/nodelogic/**` (the flow is
-   generated from those node defaults plus the canvas) — no change in Go.
-
-## Class backfill
-
-Go holds no session-state vocabulary: it never derives a class from a state
-name — the name→class mapping that used to live in Go was deleted together
-with the Go-side state writers. An empty `stateClass` therefore only means "the
-canvas has not stamped this row yet": a row persisted before the class field
-existed, or a row the sweep has not reached.
-
-The canvas's 1-second sweep backfills such a row from its own state lists — the
-`类别回填` chain (`判断类别未设` → `判断状态类别` →
-`回填终态类别` / `回填在跑类别` / `回填等待类别`), fed by the editable
-`终态状态清单` / `在跑状态清单` / `等待状态清单` constants and the matching
-`类别写入值` write values. A state that is in no list (`sick`, or a renamed
-state the lists have not been taught) keeps an empty class until the flow is
-given a list entry for it; the next write of that row puts the class beside the
-state as usual.
+1. Edit the write constants in the flow — the `<state> 写入值` constants
+   feeding the `Session Sheet` write nodes; there is no class to keep in sync
+   and no Go change to make.
+2. Teach the canvas the new name wherever it is matched: condition values
+   (e.g. `working;subsession_working`) and, for terminal states, the
+   `终态状态清单` constant.
+3. Nothing is carried into Go — the engine reads only the drawn flow.
 
 This file is the canonical statement of "Go never compares state names".
