@@ -67,7 +67,7 @@ function AddNodeMenu({
                     容器卡片（Timer / Eye Event）。 */}
                 {triggers.length > 0 && (
                     <div className="border-b border-border p-1.5">
-                        <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-sky-600">
+                        <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                             触发器（工作流的根 · 固定置顶）
                         </div>
                         <div className="flex flex-col gap-1">
@@ -79,11 +79,11 @@ function AddNodeMenu({
                                         onAddTrigger(t);
                                         onClose();
                                     }}
-                                    className="flex min-h-8 w-full items-center gap-2 rounded-sm border border-solid border-sky-400/50 bg-sky-500/5 px-2 text-sm transition-colors hover:bg-sky-500/15"
+                                    className="flex min-h-8 w-full items-center gap-2 rounded-sm border border-solid border-border bg-card px-2 text-sm transition-colors hover:bg-muted"
                                     title={t.description}
                                 >
-                                    <span className="font-mono text-xs text-sky-700">{t.name}</span>
-                                    <span className="ml-auto shrink-0 rounded bg-sky-500/15 px-1 py-px font-mono text-[9px] text-sky-700">
+                                    <span className="font-mono text-xs text-foreground/80">{t.name}</span>
+                                    <span className="ml-auto shrink-0 rounded bg-muted px-1 py-px font-mono text-[9px] text-muted-foreground">
                                         {t.triggerKind === 'timer' ? '周期' : '事件'}
                                     </span>
                                 </button>
