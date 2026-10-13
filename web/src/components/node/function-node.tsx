@@ -123,8 +123,9 @@ export function ParentProvidedValue() {
     );
 }
 
-/** 配置控件本体：bool → 开关行，数字 → 数字输入，联合类型 → 下拉，json → 文本域，
- *  其余 → 文本。编组面板的「暴露参数」区块复用同一套控件（见 group.tsx）。 */
+/** 配置控件本体（控件形态由 widgetOf 从参数声明推导）：bool → 开关行，数字 →
+ *  数字输入，联合类型 → 下拉，json → 文本域，其余 → 文本。函数卡片配置区与
+ *  容器面板的「内部参数」区块复用同一套控件（见 group.tsx）。 */
 export function ConfigControl({
     param,
     value,
@@ -471,7 +472,7 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
                             className={cn('min-w-0 flex-1 cursor-text truncate px-1 font-mono text-sm nodrag', shotTitle && 'search-flash')}
                             onDoubleClick={(e) => {
                                 e.stopPropagation();
-                                setDraftTitle(data.customTitle ?? node.name);
+                                setDraftTitle(data.customTitle ?? ui.defaultTitle);
                                 setEditingTitle(true);
                             }}
                             title={
@@ -480,7 +481,7 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
                                     : node.description
                             }
                         >
-                            {data.customTitle?.trim() || node.name}
+                            {ui.title}
                         </CardTitle>
                     )}
                     <button

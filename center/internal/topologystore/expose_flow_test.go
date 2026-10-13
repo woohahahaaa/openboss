@@ -1,5 +1,5 @@
 // 编组参数提升（Promote / Expose to Parent）端到端：出厂画布上「1s 扫表链」
-// 把两个常量（终态宽限秒数 / 冷冻递减写入值）提升到容器面板上——
+// 把一个常量（终态宽限秒数）提升到容器面板上——
 //
 //	容器 data.exposed[]        面板上的暴露项（值的唯一归属地）
 //	内部常量 data.values.value {"$expose":"e1"}（链接对象，执行期才解析）
@@ -23,17 +23,17 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
 )
 
-// exposeSweepFlow 出厂画布上的提升点：1s 扫表容器 foreach-1 面板上的两条
-// 暴露参数（终态宽限秒数 / 冷冻递减写入值）。子会话活跃状态清单曾也是其中
-// 一条，现已改为卡片自己的画布值（见 TestBuiltinFlowChildCheckStatesDrivePromotion）。
+// exposeSweepFlow 出厂画布上的提升点：1s 扫表容器 foreach-1 面板上的暴露
+// 参数（终态宽限秒数）。子会话活跃状态清单曾也是其中一条，现已改为卡片自己
+// 的画布值（见 TestBuiltinFlowChildCheckStatesDrivePromotion）；冷冻递减写入值
+// 随「冷冻·解冻」卡删除，改由入口 4 的常量直接携带。
 const (
 	exposeSweepContainer = "foreach-1"
 	exposeGraceID        = "e1"
-	exposeFreezeID       = "e2"
 )
 
-// TestBuiltinFlowExposesSweepTunables 出厂画布确实把两个扫表常量提升到了
-// 容器面板上，且链接完整性校验干净（悬空/类型/循环提升全无）。
+// TestBuiltinFlowExposesSweepTunables 出厂画布确实把扫表常量提升到了容器
+// 面板上，且链接完整性校验干净（悬空/类型/循环提升全无）。
 func TestBuiltinFlowExposesSweepTunables(t *testing.T) {
 	var doc struct {
 		Nodes []struct {
@@ -61,7 +61,7 @@ func TestBuiltinFlowExposesSweepTunables(t *testing.T) {
 	for i, n := range doc.Nodes {
 		byID[n.ID] = i
 	}
-	// 面板：两条暴露参数，值与出厂值一致。
+	// 面板：暴露参数，值与出厂值一致。
 	ci, ok := byID[exposeSweepContainer]
 	if !ok {
 		t.Fatalf("出厂画布缺少容器 %s", exposeSweepContainer)
@@ -73,13 +73,9 @@ func TestBuiltinFlowExposesSweepTunables(t *testing.T) {
 	if got := exposed[exposeGraceID]; got != "300|终态宽限秒数|number" {
 		t.Fatalf("终态宽限秒数暴露项 = %q", got)
 	}
-	if got := exposed[exposeFreezeID]; got != `{"Freezing":"-1"}|冷冻递减写入值|json` {
-		t.Fatalf("冷冻递减写入值暴露项 = %q", got)
-	}
 	// 内部常量：值确实换成了链接对象（不是字面量副本）。
 	for _, tc := range []struct{ node, id string }{
 		{"center/internal/nodelogic/constant.go#Constant#29", exposeGraceID},
-		{"center/internal/nodelogic/constant.go#Constant#30", exposeFreezeID},
 	} {
 		ni, ok := byID[tc.node]
 		if !ok {
@@ -149,34 +145,6 @@ func TestBuiltinFlowExposedGraceDrivesEviction(t *testing.T) {
 	runSweepOnce(t, withExposedValue(t, BuiltinDefaultFlow(), exposeSweepContainer, exposeGraceID, "1000"))
 	if _, ok := sh.Find("C"); !ok {
 		t.Fatal("面板宽限改成 1000 后，静默 400s 的行被误删")
-	}
-}
-
-// TestBuiltinFlowExposedFreezeWriteDrivesSweep 冷冻递减写入值由容器面板提供：
-// 出厂面板值 {"Freezing":"-1"} → 每拍自减 1；面板改成 {"Freezing":"7"} →
-// 冷冻中的会话被写成 7（写入值取自面板，不是内部常量）。
-func TestBuiltinFlowExposedFreezeWriteDrivesSweep(t *testing.T) {
-	sh := newGraceSheet(t)
-	for _, id := range []string{"Z", "Y"} {
-		sh.EnsureNodeForHost("opencode", "h1", id, nil)
-		base.EditSheet(base.SheetOption{
-			Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: id,
-			WriteField: "State", NewValue: "working", Mode: "writeThenRead",
-		})
-		base.EditSheet(base.SheetOption{
-			Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: id,
-			WriteField: "Freezing", NewValue: "3", Mode: "writeThenRead",
-		})
-	}
-	// 出厂面板值：-1 自减。
-	runSweepOnce(t, BuiltinDefaultFlow())
-	if n, _ := sh.Find("Z"); n.Freezing != 2 {
-		t.Fatalf("出厂面板值下 freezing = %d, want 2", n.Freezing)
-	}
-	// 面板改成绝对值 7：同一份画布只差面板值。
-	runSweepOnce(t, withExposedValue(t, BuiltinDefaultFlow(), exposeSweepContainer, exposeFreezeID, `{"Freezing":"7"}`))
-	if n, _ := sh.Find("Y"); n.Freezing != 7 {
-		t.Fatalf("面板写入值下 freezing = %d, want 7", n.Freezing)
 	}
 }
 

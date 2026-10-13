@@ -86,18 +86,11 @@ type Node struct {
 	EndAt int64 `json:"endAt" group:"生命周期" desc:"终结时刻（stopped/sick/remind_failed）" kind:"epoch"`
 	// Freezing is the anti-revive countdown (seconds) armed by the canvas when
 	// it stops/pauses a session: while it is > 0, agent-side activity (tool
-	// calls, text output) must not revive the session. The canvas's 1s sweep
-	// decrements it to 0. Go never reads it — the gate is a canvas condition —
-	// but it is persisted so the countdown survives a restart.
+	// calls, text output) must not revive the session. The canvas's 1s
+	// 「冷冻倒计时」entrance decrements it to 0. Go never reads it — the gate
+	// is a canvas condition — but it is persisted so the countdown survives a
+	// restart.
 	Freezing int `json:"freezing" group:"生命周期" desc:"反复活冷冻剩余秒数（0=未冷冻）" kind:"num"`
-	// Frozen marks a parent whose own clock is suspended: it has at least one
-	// child still in Normal state (working or recently active). Frozen
-	// parents are exempt from quiet-clock accumulation and reminder
-	// evaluation; their children are processed normally. Written by the
-	// canvas (1s sweep 冻结判定 chain: a child whose configured state list
-	// matches, or a frozen child, propagates up). Serialised so every field
-	// reaches the sheet page.
-	Frozen bool `json:"frozen" group:"生命周期" desc:"有运行中子会话时父节点被冻结" kind:"bool"`
 	// QuietSeconds is the idle threshold after which a reminder is due.
 	QuietSeconds int `json:"quietSeconds" group:"监工提醒" desc:"安静多久后触发提醒（秒）" kind:"num"`
 	// LastValidAt is the unix-seconds timestamp of the last confirmed activity.
@@ -889,9 +882,9 @@ const FileName = "sheet.json"
 // ---------------------------------------------------------------------------
 // Persistence (restart-survival): Save writes the node forest to a JSON file,
 // LoadInto replaces the current forest from it. The Node struct is the
-// persisted schema — Parent is skipped by its json:"-" tag. Every field,
-// including the canvas-written Frozen flag, is restored verbatim; the canvas's
-// 1s sweep recomputes Frozen on the next tick. Atomic write via tmp+rename.
+// persisted schema — Parent is skipped by its json:"-" tag. Every field is
+// restored verbatim; the canvas owns every later change, there is no load-time
+// derivation. Atomic write via tmp+rename.
 // ---------------------------------------------------------------------------
 
 // Save writes the flat forest (every node once, tree links in

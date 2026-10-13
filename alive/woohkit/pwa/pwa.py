@@ -34,6 +34,10 @@ FAVICON_SRC = 256
 MASKABLE_SIZE = 512
 MASKABLE_SAFE = 0.8  # 内容占边长比例（形状由系统按安全区裁）
 
+# any 图标的默认圆角：苹果 macOS 大图标的比例（185.4 / 824 ≈ 22.5%，iOS 是
+# 22.37%）。正圆弧逼近——苹果真机是"连续圆角"，差别在几个像素；0 = 直角。
+DEFAULT_ROUND = 22.5
+
 STATIC_CANDIDATES = ("web/public", "public", "app/public", "frontend/public", "static")
 
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
@@ -200,7 +204,7 @@ def effective(root, cfg):
         "app_id": app_id,
         "dir": find_dir(root, cfg),
         "logo": cfg.get("logo"),
-        "round": float(cfg.get("round") or 0),
+        "round": float(cfg["round"]) if "round" in cfg else DEFAULT_ROUND,
         "title": title,
         "short": cfg.get("short") or title,
         "desc": cfg.get("desc") or "",
@@ -342,9 +346,10 @@ def fmt_round(pct):
 USAGE = """\
 用法：./alive/pwa.sh <命令>（不加参数就是这份帮助）
 
-  换图标    logo <图片> [--round 10%]
+  换图标    logo <图片> [--round 22.5]
             从这张图切全套尺寸（192 / 512 / maskable-512 / apple-touch-180 /
-            favicon.ico）；圆角是“边长百分比”（0-50，只切 any 图标），省略则沿用。
+            favicon.ico）；圆角是“边长百分比”（0-50，只切 any 图标），默认 22.5%
+            —— 苹果 macOS / iOS 图标的比例，0 = 直角。
             zip 也行；项目外的图会自动拷进项目的 assets/logo.png 当源图。
   换标题    title <名字> [--short <短名>]
             manifest 的 name / short_name（短名默认同标题）。

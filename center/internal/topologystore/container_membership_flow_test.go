@@ -109,42 +109,14 @@ func containsID(list []string, id string) bool {
 //
 // 用户在画布上手工编排的规矩：一条内聚的链路必须装进自己的组卡片里，容器
 // 只留少量散节点（宽限链那种「一条边一个节点」的碎片），不要把一长串节点平
-// 铺在容器里。这个测试把两块新链路（冷冻·解冻 / 默认状态回填）钉在组里，同时
-// 保证 foreach-1 直属成员数量不再回涨、foreach-2 保持「按分支收成 6 张卡 +
-// 5 个散节点」的编排（见 TestBuiltinFlowForeachTwoBranchCards）。
-
-const (
-	sweepFreezeGroup = "group-default-11"
-	sweepStateGroup  = "group-default-13"
-)
-
-var sweepNewGroups = map[string][]string{
-	sweepFreezeGroup: {
-		"center/internal/nodelogic/condition.go#Condition#26",
-		"center/internal/nodelogic/datatable.go#SessionSheet#42",
-		"center/internal/nodelogic/constant.go#Constant#30",
-		"center/internal/nodelogic/childcheck.go#ChildCheck",
-		"center/internal/nodelogic/condition.go#Condition#30",
-		"center/internal/nodelogic/childcheck.go#ChildCheck#1",
-		"center/internal/nodelogic/condition.go#Condition#31",
-		"center/internal/nodelogic/condition.go#Condition#32",
-		"center/internal/nodelogic/condition.go#Condition#33",
-		"center/internal/nodelogic/datatable.go#SessionSheet#48",
-		"center/internal/nodelogic/datatable.go#SessionSheet#49",
-		"center/internal/nodelogic/constant.go#Constant#37",
-		"center/internal/nodelogic/constant.go#Constant#38",
-		"center/internal/nodelogic/constant.go#Constant#39",
-	},
-	sweepStateGroup: {
-		"center/internal/nodelogic/condition.go#Condition#35",
-		"center/internal/nodelogic/constant.go#Constant#40",
-		"center/internal/nodelogic/datatable.go#SessionSheet#50",
-	},
-}
+// 铺在容器里。这个测试保证 foreach-1 直属成员数量不再回涨（曾经的
+// 冷冻·解冻 / 默认状态回填两张卡已按简化删除），同时保证 foreach-2 保持
+// 「按分支收成 6 张卡 + 5 个散节点」的编排（见 TestBuiltinFlowForeachTwoBranchCards）。
 
 // TestBuiltinFlowSweepContainerOrganisation: 逐条巡检会话（foreach-1）的直属
-// 成员必须保持「卡片 + 少量散节点」的编排——两条新链路各自装进组卡片，容器
-// 直属成员 ≤ 13；一长串节点平铺回容器（界面上一眼乱）会在这里被拦下。
+// 成员必须保持「卡片 + 少量散节点」的编排——直属成员 ≤ 13；一长串节点平铺
+// 回容器（界面上一眼乱）会在这里被拦下。已删除的两张卡（冷冻·解冻 /
+// 默认状态回填）不得回归。
 func TestBuiltinFlowSweepContainerOrganisation(t *testing.T) {
 	var doc membershipDoc
 	if err := json.Unmarshal(BuiltinDefaultFlow(), &doc); err != nil {
@@ -161,31 +133,19 @@ func TestBuiltinFlowSweepContainerOrganisation(t *testing.T) {
 	if len(children["foreach-1"]) > 13 {
 		t.Fatalf("foreach-1 直属成员 = %d，超过 13：链路又被平铺进容器了", len(children["foreach-1"]))
 	}
-	for gid, members := range sweepNewGroups {
-		if byID[gid] != "group" {
-			t.Errorf("%s 必须是组卡片（type=%q）", gid, byID[gid])
-		}
-		if parents[gid] != "foreach-1" {
-			t.Errorf("%s 必须在 foreach-1 里（parent=%q）", gid, parents[gid])
-		}
-		if !containsID(children["foreach-1"], gid) {
-			t.Errorf("%s 未列进 foreach-1.children", gid)
-		}
-		got := children[gid]
-		if len(got) != len(members) {
-			t.Errorf("%s 成员数 = %d，want %d", gid, len(got), len(members))
-		}
-		for _, m := range members {
-			if parents[m] != gid {
-				t.Errorf("%s 的 parent = %q，want %q（链路节点必须装进组卡片）", m, parents[m], gid)
-			}
-			if !containsID(got, m) {
-				t.Errorf("%s 未列进 %s.children", m, gid)
-			}
+	for _, gone := range []string{"group-default-11", "group-default-13"} {
+		if byID[gone] != "" || containsID(children["foreach-1"], gone) {
+			t.Errorf("已删除的卡片 %s 仍在画布上", gone)
 		}
 	}
-	// 容器里只留宽限链那 6 个散节点（外加 7 张卡片）：判断终态宽限 +
-	// 删除过期会话 + 重读会话记录（宽限）+ 终态状态清单 + 停止状态 + 终态宽限秒数。
+	// 卡片：Subsession Check / 静默提醒 / 进度提醒 / 提醒结果处理 + 补发重试。
+	for _, gid := range []string{"group-default-6", "group-default-7", "group-default-8", "group-default-9", "loop-2"} {
+		if parents[gid] != "foreach-1" || !containsID(children["foreach-1"], gid) {
+			t.Errorf("%s 必须在 foreach-1 里（parent=%q）", gid, parents[gid])
+		}
+	}
+	// 容器里只留宽限链那 6 个散节点：判断终态宽限 + 删除过期会话 +
+	// 重读会话记录（宽限）+ 终态状态清单 + 停止状态 + 终态宽限秒数。
 	loose := []string{
 		"center/internal/nodelogic/condition.go#Condition#8",
 		"center/internal/nodelogic/datatable.go#SessionSheet#15",
@@ -199,8 +159,8 @@ func TestBuiltinFlowSweepContainerOrganisation(t *testing.T) {
 			t.Errorf("%s 应当保持散在 foreach-1（parent=%q）", id, parents[id])
 		}
 	}
-	if got := len(children["foreach-1"]); got != 13 {
-		t.Errorf("foreach-1 直属成员 = %d，want 13（7 卡片 + 6 散节点）", got)
+	if got := len(children["foreach-1"]); got != 11 {
+		t.Errorf("foreach-1 直属成员 = %d，want 11（5 卡片 + 6 散节点）", got)
 	}
 }
 
@@ -319,10 +279,10 @@ func TestBuiltinFlowForeachTwoBranchCards(t *testing.T) {
 	}
 }
 
-// TestBuiltinFlowTriggerScopes 钉住出厂画布的触发器容器：三个入口编组迁移成
-// Trigger: Eye Event / Trigger: Timer(30) / Trigger: Timer(1) 容器；角色信息
-// （role/triggerKind/periodParam）随扫描定义挂在容器 data.node 上，引擎按角色
-// 识别、不认名字；老的可放置触发节点已从画布消失。
+// TestBuiltinFlowTriggerScopes 钉住出厂画布的触发器容器：四个入口编组迁移成
+// Trigger: Eye Event / Trigger: Timer(30) / Trigger: Timer(1) ×2（会话巡检 +
+// 冷冻倒计时）容器；角色信息（role/triggerKind/periodParam）随扫描定义挂在
+// 容器 data.node 上，引擎按角色识别、不认名字；老的可放置触发节点已从画布消失。
 func TestBuiltinFlowTriggerScopes(t *testing.T) {
 	var doc struct {
 		Nodes []struct {
@@ -364,6 +324,7 @@ func TestBuiltinFlowTriggerScopes(t *testing.T) {
 		{"trigger-eye-1", "event", "", 8},
 		{"trigger-timer-30", "timer", "30", 5},
 		{"trigger-timer-1", "timer", "1", 2},
+		{"trigger-timer-freeze", "timer", "1", 2},
 	}
 	for _, want := range scopes {
 		i, ok := byID[want.id]
@@ -417,11 +378,11 @@ func TestBuiltinFlowTriggerScopes(t *testing.T) {
 }
 
 // TestBuiltinFlowChildCheckParameterWiring pins the child-check cards on the
-// factory canvas: the merged Subsession Check card (group-default-6) now holds
-// a ChildCheck instance — ...#ChildCheck#2 — whose states/field are plain
-// canvas values, and all three ChildCheck instances speak the same state-name
-// vocabulary: 检查子会话 and 检查活跃类别子 judge by State against
-// working;subsession_working, while 检查冷冻子 keeps its Frozen probe.
+// factory canvas: the merged Subsession Check card (group-default-6) holds a
+// ChildCheck instance — ...#ChildCheck#2 — whose states/field are plain canvas
+// values (检查子会话 judges by State against working;subsession_working).
+// (The 检查冷冻子 / 检查活跃类别子 instances went away with the Frozen
+// boolean and the 冷冻·解冻 card.)
 func TestBuiltinFlowChildCheckParameterWiring(t *testing.T) {
 	var doc struct {
 		Nodes []struct {
@@ -477,8 +438,6 @@ func TestBuiltinFlowChildCheckParameterWiring(t *testing.T) {
 		}
 	}
 	checkValues(mergedID, "working;subsession_working", "State")
-	checkValues("center/internal/nodelogic/childcheck.go#ChildCheck", "working;subsession_working", "State")
-	checkValues("center/internal/nodelogic/childcheck.go#ChildCheck#1", "true", "Frozen")
 
 	// The factory canvas must still load: link check clean (no dangling /
 	// type-mismatch / cycle), engine builds.

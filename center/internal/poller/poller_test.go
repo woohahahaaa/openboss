@@ -101,8 +101,8 @@ func TestPollOnceWalksEveryNodeThroughCanvas(t *testing.T) {
 }
 
 // TestPollOnceCanvasTakeoverDoesNotTouchDerivedFields asserts the poller no
-// longer runs any built-in reconciliation: the parent's State and Frozen stay
-// exactly as the canvas left them (the drawn flow owns both).
+// longer runs any built-in reconciliation: the parent's State stays exactly as
+// the canvas left it (the drawn flow owns it).
 func TestPollOnceCanvasTakeoverDoesNotTouchDerivedFields(t *testing.T) {
 	const fixedNow int64 = 1_000_000
 	s := sheet.New(5, nil)
@@ -125,14 +125,12 @@ func TestPollOnceCanvasTakeoverDoesNotTouchDerivedFields(t *testing.T) {
 	if parent.State != "working" {
 		t.Fatalf("pollOnce must leave parent state to the canvas, got %q", parent.State)
 	}
-	if parent.Frozen {
-		t.Fatal("pollOnce must not recompute Frozen any more; the canvas 1s sweep owns it")
-	}
 }
 
 // TestPollOnceLeavesActivityClocksAlone pins the canvas takeover: pollOnce
 // never moves LastValidAt itself (the canvas chain stamps activity), not even
-// for a frozen parent whose idle age has crossed the quiet threshold.
+// for a session the canvas has just armed the anti-revive countdown on and
+// whose idle age has crossed the quiet threshold.
 func TestPollOnceLeavesActivityClocksAlone(t *testing.T) {
 	const fixedNow int64 = 1_000_000
 	s := sheet.New(5, nil)
@@ -142,16 +140,13 @@ func TestPollOnceLeavesActivityClocksAlone(t *testing.T) {
 		n.QuietSeconds = 300
 	}
 	seedActive(s, "child", []string{"parent"}, fixedNow+10)
-	// The canvas owns Frozen now; simulate its write so the poller test proves
-	// the value survives a poll cycle untouched.
+	// The canvas owns Freezing now; simulate its write so the poller test
+	// proves the value survives a poll cycle untouched.
 	if n, _ := s.Find("parent"); n != nil {
-		n.Frozen = true
-	}
-	parent, _ := s.Find("parent")
-	if !parent.Frozen {
-		t.Fatal("precondition: parent should be frozen")
+		n.Freezing = 5
 	}
 	s.SetLastActivityAt("parent", fixedNow-300)
+	parent, _ := s.Find("parent")
 
 	enq := &fakeEnqueuer{}
 	p := New(s, &fakeEye{connected: true}, PollerCfg{PollIntervalSec: 30, ReminderLimit: 10, StopGraceMin: 5}, nil, enq, nil)

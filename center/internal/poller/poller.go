@@ -112,7 +112,7 @@ func (p *Poller) NowSec() int64 {
 // Poller drives the periodic existence-check loop. Construct with New, then
 // call Run in a dedicated goroutine; it returns when ctx is cancelled. The
 // quiet deadline is not computed here any more: the canvas's 1s sweep chain
-// carries the deadline trigger (LastActivityAgo >= QuietSeconds ∧ ¬Frozen ∧
+// carries the deadline trigger (LastActivityAgo >= QuietSeconds ∧ Freezing = 0 ∧
 // count below the limit) and its cooldown gate, so a quiet session is reminded
 // by the next sweep tick.
 type Poller struct {
@@ -235,8 +235,9 @@ func (p *Poller) pollOnce(ctx context.Context) {
 		return
 	}
 
-	// The canvas owns State, StateColor and the derived Frozen flag (its 1s
-	// sweep carries the 类别回填 / 冻结判定 chains); the poller never writes them.
+	// The canvas owns State, StateColor and the Freezing countdown (its 1s
+	// sweep carries the freeze-countdown / reminder / grace-eviction chains);
+	// the poller never writes them.
 	snapshot := p.sheet.Snapshot()
 	if len(snapshot) == 0 {
 		return
@@ -297,7 +298,7 @@ func (p *Poller) EvaluateSession(sessionID string) {
 // WalkAndEnqueue performs a depth-first walk: children first, then the node.
 // At each node it hands the session to the canvas evaluator, which owns the
 // reminder gate and grace eviction (there is no hardcoded decision left).
-// Frozen nodes are still walked — the canvas decides what to do with them.
+// Every node is walked — the canvas decides what to do with it.
 //
 // Exported so callers (e.g. tests) can walk a snapshot clone they
 // already hold and observe the walker's in-place mutations directly. The poller

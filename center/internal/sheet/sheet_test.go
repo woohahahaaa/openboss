@@ -36,10 +36,9 @@ func TestEnsureNodeForHostCreatesRootWithDefaultQuiet(t *testing.T) {
 	}
 }
 
-// TestNonWorkingNodeStaysOnSheetAndDoesNotFreezeParent: a terminal-classed
-// child stays on the sheet and carries no liveness — its parent's Frozen flag
-// (owned by the canvas) is not set by any Go-side reconciliation.
-func TestNonWorkingNodeStaysOnSheetAndDoesNotFreezeParent(t *testing.T) {
+// TestNonWorkingNodeStaysOnSheet: a terminal-classed child stays on the sheet
+// and carries no liveness — no Go-side reconciliation touches the parent.
+func TestNonWorkingNodeStaysOnSheet(t *testing.T) {
 	// Given
 	s := New(5, nil)
 	s.SetNowFn(func() int64 { return 2000 })
@@ -48,12 +47,11 @@ func TestNonWorkingNodeStaysOnSheetAndDoesNotFreezeParent(t *testing.T) {
 	writeState(s, "child", "deleted", 0, 0)
 
 	// Then
-	parent, _ := s.Find("parent")
+	if _, ok := s.Find("parent"); !ok {
+		t.Fatal("parent must stay on the sheet")
+	}
 	if child, ok := s.Find("child"); !ok || child.State != "deleted" {
 		t.Fatalf("deleted child must stay on the sheet: %+v", child)
-	}
-	if parent.Frozen {
-		t.Fatal("deleted child must not freeze parent")
 	}
 }
 
@@ -323,11 +321,6 @@ func TestSaveLoadIntoRoundTrip(t *testing.T) {
 	// deleted, the canvas owns state changes after load.
 	if mid.State != "stopped" {
 		t.Fatalf("mid after load = state:%q, want the persisted %q", mid.State, "stopped")
-	}
-	// Frozen is restored as persisted (the canvas's 1s sweep recomputes it);
-	// the load path no longer derives it from the tree.
-	if mid.Frozen {
-		t.Fatalf("load must restore Frozen verbatim (false), got true")
 	}
 	if len(root.Children) != 1 || root.Children[0].SessionID != "mid" {
 		t.Fatalf("children tree not restored: %+v", root.Children)

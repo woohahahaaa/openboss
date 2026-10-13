@@ -95,7 +95,6 @@ var fieldSetters = map[string]func(n *sheet.Node, v string) bool{
 	"PollErrorStreak":   intSetter(func(n *sheet.Node) *int { return &n.PollErrorStreak }),
 	"PollErrorStreakAt": i64Setter(func(n *sheet.Node) *int64 { return &n.PollErrorStreakAt }),
 	"QuietSeconds":      intSetter(func(n *sheet.Node) *int { return &n.QuietSeconds }),
-	"Frozen":            boolSetter(func(n *sheet.Node) *bool { return &n.Frozen }),
 	// 会话事实字段：标题 / 模型 / 项目由节点流程按事件或查询结果刷新。
 	"SessionName":       strPtrSetter(func(n *sheet.Node) *string { return &n.SessionName }),
 	"Model":             strPtrSetter(func(n *sheet.Node) *string { return &n.Model }),
@@ -145,7 +144,6 @@ var fieldClearers = map[string]func(n *sheet.Node){
 	"PollErrorStreak":    func(n *sheet.Node) { n.PollErrorStreak = 0 },
 	"PollErrorStreakAt":  func(n *sheet.Node) { n.PollErrorStreakAt = 0 },
 	"QuietSeconds":       func(n *sheet.Node) { n.QuietSeconds = 0 },
-	"Frozen":             func(n *sheet.Node) { n.Frozen = false },
 	"SessionName":        func(n *sheet.Node) { n.SessionName = "" },
 	"Model":              func(n *sheet.Node) { n.Model = "" },
 	"Project":            func(n *sheet.Node) { n.Project = "" },
@@ -247,17 +245,6 @@ func strPtrSetter(f func(*sheet.Node) *string) func(*sheet.Node, string) bool {
 	}
 }
 
-func boolSetter(f func(*sheet.Node) *bool) func(*sheet.Node, string) bool {
-	return func(n *sheet.Node, v string) bool {
-		p := f(n)
-		if p == nil {
-			return false
-		}
-		*p = v == "true" || v == "1"
-		return true
-	}
-}
-
 func piSetter(f func(*sheet.Node) **int) func(*sheet.Node, string) bool {
 	return func(n *sheet.Node, v string) bool {
 		i, err := strconv.Atoi(strings.TrimSpace(v))
@@ -329,7 +316,6 @@ func SnapshotNode(n *sheet.Node) map[string]any {
 		"PollErrorStreak":    n.PollErrorStreak,
 		"PollErrorStreakAt":  n.PollErrorStreakAt,
 		"QuietSeconds":       n.QuietSeconds,
-		"Frozen":             n.Frozen,
 		"ProgressReportedAt": n.ProgressReportedAt,
 		"ProgressRemindedAt": n.ProgressRemindedAt,
 	}

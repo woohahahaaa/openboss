@@ -215,30 +215,34 @@ const edgeSeq = useRef(0);
     const historyRef = useRef<Array<{ nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> }>>([]);
     const redoRef = useRef<Array<{ nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> }>>([]);
     const [historyState, setHistoryState] = useState({ undo: 0, redo: 0 });
-    const syncHistory = () => {
+    // syncHistory / snapshotNow / commitHistory 都是稳定身份（useCallback([])）：
+    // 它们只读 ref 与 setState，不依赖渲染期闭包。setFlowApi 那个 effect 的依赖
+    // 链（clearAll → commitHistory）必须稳定——否则 effect 每渲染都跑、每渲染
+    // 都 setFlowApi 新对象，形成更新死循环（React 报 Maximum update depth）。
+    const syncHistory = useCallback(() => {
         setHistoryState({ undo: historyRef.current.length, redo: redoRef.current.length });
-    };
+    }, []);
     // 纯数据快照：JSON 序列化天然剥离 data 里的函数回调（onConfigChange 等）。
     // 读 ref 而非闭包 state，避免 memo 节点持旧回调导致快照内容是旧画布。
-    const snapshotNow = () => {
+    const snapshotNow = useCallback(() => {
         return JSON.parse(
             JSON.stringify({
                 nodes: nodesRef.current.map((n) => ({ id: n.id, type: n.type, position: n.position, data: n.data })),
                 edges: edgesRef.current.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle, targetHandle: e.targetHandle })),
             }),
         ) as { nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> };
-    };
+    }, []);
     // 实例 id 可能带 #1/#2 后缀（同函数多个实例）；匹配扫描定义时剥离后缀。
     const findScanned = (nid: string): ScannedNode | undefined => {
         const base = nid.replace(/#\d+$/, '');
         return scanned.find((s) => s.id === base);
     };
-    const commitHistory = () => {
+    const commitHistory = useCallback(() => {
         historyRef.current.push(snapshotNow());
         if (historyRef.current.length > MAX_HISTORY) historyRef.current.shift();
         redoRef.current = [];
         syncHistory();
-    };
+    }, [snapshotNow, syncHistory]);
     // 配置编辑/重命名的撤销记账：文本框每敲一键就是一次 setConfig，逐次
     // commitHistory 会把 100 条历史塞满中间态。改用「编辑突发」记账：突发里
     // 第一次修改前先存快照（= 改动前状态），1.2s 无后续修改即结束突发——

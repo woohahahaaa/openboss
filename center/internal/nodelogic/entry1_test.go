@@ -272,7 +272,7 @@ func Test子会话状态判断SheetConfigDrivesCount(t *testing.T) {
 	rt.State = "removed"
 	fz, _ := sh.Find("frozenChild")
 	fz.State = "working"
-	fz.Frozen = true
+	fz.Freezing = 5
 
 	data := map[string]any{"sessionID": "P", "agent": "opencode", "host": "h1"}
 	out := ChildCheck(data, "running", "State")
@@ -288,10 +288,10 @@ func Test子会话状态判断SheetConfigDrivesCount(t *testing.T) {
 	if out["count"] != 1 {
 		t.Fatalf("blank field must fall back to State: %v", out["count"])
 	}
-	// A non-state field can be compared too (frozen-child check wiring).
-	out = ChildCheck(data, "true", "Frozen")
+	// A non-state field can be compared too (e.g. the anti-revive countdown).
+	out = ChildCheck(data, "5", "Freezing")
 	if out["count"] != 1 {
-		t.Fatalf("field=Frozen list=true count = %v, want 1", out["count"])
+		t.Fatalf("field=Freezing list=5 count = %v, want 1", out["count"])
 	}
 	// Empty list = zero hits (no hardcoded fallback).
 	out = ChildCheck(data, "", "State")

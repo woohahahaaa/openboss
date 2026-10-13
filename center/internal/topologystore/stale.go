@@ -1,10 +1,10 @@
 // Stale-canvas safeguard: the browser canvas owns a set of lifecycle branches
-// (deleted分流 / Frozen 计算 / 静默截止触发) that Go no longer falls back to.
+// (deleted分流 / 冷冻倒计时 / 静默截止触发) that Go no longer falls back to.
 // A canvas stored by a build that predates those branches would silently stop
-// maintaining the deleted/frozen flags and never fire the quiet-deadline
-// reminder — so every canvas saved from now on declares the branches it
-// carries (`features`), and a stored canvas missing any required one is backed
-// up and rebuilt from the embedded factory default on load.
+// maintaining the deleted flag and the freeze countdown and never fire the
+// quiet-deadline reminder — so every canvas saved from now on declares the
+// branches it carries (`features`), and a stored canvas missing any required
+// one is backed up and rebuilt from the embedded factory default on load.
 //
 // trigger-scopes plugs into the same mechanism: the engine now recognizes
 // triggers by role (触发器容器 Trigger: Timer / Trigger: Eye Event) and the

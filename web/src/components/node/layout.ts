@@ -20,8 +20,8 @@
 export const LAYOUT_VERSION = 82;
 
 /** isCompatibleLayoutV 旧档兼容判定（无操作迁移器）：当前版本与上一版都直接
- *  接受——上一版只差「暴露参数 / 触发器」这类缺省即兼容的新字段，无需改写
- *  任何数据；更旧的画布仍按老规矩丢弃重铺默认图（结构可能已不兼容）。 */
+ *  接受——上一版只差「参数收敛 / 触发器容器」这类缺省即兼容的新字段，无需
+ *  改写任何数据；更旧的画布仍按老规矩丢弃重铺默认图（结构可能已不兼容）。 */
 export function isCompatibleLayoutV(v: unknown): boolean {
     return typeof v === 'number' && v <= LAYOUT_VERSION && v >= LAYOUT_VERSION - 1;
 }

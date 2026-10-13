@@ -1,6 +1,6 @@
 // 静默截止触发（1s 扫表链）端到端：Go 侧的 quiet-deadline 定时器与其唤醒
 // 通道已删除，触发条件搬到画布上——
-// 「判断静默截止」读 LastActivityAgo >= QuietSeconds、Frozen=false、
+// 「判断静默截止」读 LastActivityAgo >= QuietSeconds、Freezing = 0、
 // ReminderedCount < 上限，命中后进入既有的静默提醒门（判断静默达标）与发送
 // 节点。发送节点只有一条入边，同一拍不会双发。
 package topologystore
@@ -38,7 +38,7 @@ func TestBuiltinFlowSweepDeadlineTrigger(t *testing.T) {
 	t.Cleanup(func() { base.SetRuntime(nil) })
 
 	now := time.Now().Unix()
-	seed := func(id, state string, quiet, lastValid, count int64, frozen bool) {
+	seed := func(id, state string, quiet, lastValid, count, freezing int64) {
 		sh.EnsureNodeForHost("opencode", "h1", id, nil)
 		base.EditSheet(base.SheetOption{
 			Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: id,
@@ -46,23 +46,24 @@ func TestBuiltinFlowSweepDeadlineTrigger(t *testing.T) {
 			NewValue:   state + ";" + strconv.FormatInt(quiet, 10) + ";" + strconv.FormatInt(lastValid, 10) + ";" + strconv.FormatInt(count, 10) + ";0",
 			Mode:       "writeThenRead",
 		})
-		if frozen {
+		if freezing > 0 {
 			if n, _ := sh.Find(id); n != nil {
-				n.Frozen = true
+				n.Freezing = int(freezing)
 			}
 		}
 	}
 	// Quiet active leaf: the deadline has passed → reminded by this sweep.
-	seed("quiet", "working", 5, now-100, 0, false)
-	// Frozen parent with a live child: never reminded while frozen.
-	seed("frozen", "working", 5, now-100, 0, true)
+	seed("quiet", "working", 5, now-100, 0, 0)
+	// Frozen parent with a live child: never reminded while the anti-revive
+	// countdown is armed.
+	seed("frozen", "working", 5, now-100, 0, 5)
 	sh.EnsureNodeForHost("opencode", "h1", "frozenChild", []string{"frozen"})
 	base.EditSheet(base.SheetOption{
 		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "frozenChild",
 		WriteField: "State", NewValue: "working", Mode: "writeThenRead",
 	})
 	// Terminal session with an overdue clock: exempt.
-	seed("stopped", "stopped", 5, now-100, 0, false)
+	seed("stopped", "stopped", 5, now-100, 0, 0)
 
 	runSweepOnce(t, BuiltinDefaultFlow())
 

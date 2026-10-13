@@ -58,7 +58,7 @@ func TestEntry3ChainReminders(t *testing.T) {
 	mk("E", "State;LastValidAt", fmt.Sprintf("error;%d", now-400))
 	mk("F", "State;ProgressRemindedAt", fmt.Sprintf("working;%d", now-700))
 	mk("G", "State;ProgressPercent;ProgressRemindedAt", fmt.Sprintf("working;100;%d", now-700))
-	mk("H", "State;QuietSeconds;LastValidAt;ReminderedCount;LastRemindedAt;Frozen", fmt.Sprintf("working;5;%d;0;0;true", now-100))
+	mk("H", "State;QuietSeconds;LastValidAt;ReminderedCount;LastRemindedAt;Freezing", fmt.Sprintf("working;5;%d;0;0;5", now-100))
 	mk("J", "State", "subsession_working")
 
 	eng, err := base.NewEngine([]byte(entry3TestFlow()), NodeRunner)
@@ -339,7 +339,7 @@ func e3EvictRules() string {
 }
 
 func e3QuietRules() string {
-	return `[{"name":"quietReached","match":"all","conds":[{"field":"State","op":"=","value":"working"},{"field":"Frozen","op":"=","value":"false"},{"field":"QuietSeconds","op":">","value":"0"},{"field":"LastActivityAgo","op":">=","value":""},{"field":"ReminderedCount","op":"<","value":"10"},{"field":"sinceLastRemindSec","op":">=","value":""}]}]`
+	return `[{"name":"quietReached","match":"all","conds":[{"field":"State","op":"=","value":"working"},{"field":"Freezing","op":"=","value":"0"},{"field":"QuietSeconds","op":">","value":"0"},{"field":"LastActivityAgo","op":">=","value":""},{"field":"ReminderedCount","op":"<","value":"10"},{"field":"sinceLastRemindSec","op":">=","value":""}]}]`
 }
 
 func e3OkRules() string {

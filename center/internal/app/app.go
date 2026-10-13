@@ -459,11 +459,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	}
 	// Stale-canvas safeguard: the feature marker is the only mechanism that
 	// handles an old canvas now. A canvas saved by a build that predates the
-	// current lifecycle branches (deleted分流 / Frozen / 静默截止触发)
+	// current lifecycle branches (deleted分流 / 冷冻倒计时 / 静默截止触发)
 	// is backed up and rebuilt from the factory default on load — otherwise
-	// the deleted/frozen flags would silently stop being maintained and the
-	// quiet-deadline reminder would never fire. Each rebuild keeps its own log
-	// line (with the backup path) plus a one-line count.
+	// the deleted flag and the freeze countdown would silently stop being
+	// maintained and the quiet-deadline reminder would never fire. Each
+	// rebuild keeps its own log line (with the backup path) plus a one-line
+	// count.
 	logStaleCanvasRebuilds(topoStore.StaleCanvasNotes(), topoStore.StaleCanvasRebuildErr(), logf)
 
 	// 4d. Global monitoring switch. When off, Center stops the poll cycle and
