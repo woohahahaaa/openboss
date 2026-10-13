@@ -32,10 +32,16 @@ func subsessionCheck(sh *sheet.Sheet, sessionID, agent, host string) []string {
 
 // ClearProgress：把一条会话的 4 个进度字段全部清零（stop / 100% / 0 秒的
 // 收尾动作）。数据包原样透传，供下游子会话判断继续使用。
-// @name Clear Progress
-// - @in data：上游整包 JSON（取 sessionID 定位会话）
 //
 // 输出 JSON：上游原字段 + cleared
+//
+//	@ui {
+//	  "name": "Clear Progress",
+//	  "description": "ClearProgress：把一条会话的 4 个进度字段全部清零（stop / 100% / 0 秒的 收尾动作）。数据包原样透传，供下游子会话判断继续使用。",
+//	  "params": [
+//	    {"name":"data","type":"map[string]any","hasDefault":false,"defaultText":"","role":"in","help":"上游整包 JSON（取 sessionID 定位会话）"}
+//	  ]
+//	}
 func ClearProgress(data map[string]any) map[string]any {
 	out := map[string]any{}
 	for k, v := range data {
