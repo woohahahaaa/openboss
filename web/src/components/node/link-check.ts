@@ -18,12 +18,23 @@ export function valueText(v: ParamValue | undefined): string {
     return typeof v === 'string' ? v : '';
 }
 
-/** nodeLabelOf 节点卡片显示名（自定义名优先；编组/容器回落标题，函数节点回落节点名）。 */
+/** withNickname 读节点 data 的迁移兜底：旧存档只有历史键 customTitle 时，
+ *  把值搬到 nickname（空/空白则不写该键），并丢掉历史键；已有 nickname 的
+ *  原样返回（历史键一并清掉）。只读入参，返回原对象或迁移后的新对象。 */
+export function withNickname(data: Record<string, unknown>): Record<string, unknown> {
+    if (!('customTitle' in data)) return data;
+    const { customTitle, ...rest } = data;
+    if ('nickname' in rest) return rest;
+    const legacy = typeof customTitle === 'string' ? customTitle.trim() : '';
+    return legacy ? { ...rest, nickname: legacy } : rest;
+}
+
+/** nodeLabelOf 节点卡片显示名（昵称优先；编组/容器回落标题，函数节点回落节点名）。 */
 export function nodeLabelOf(n: Node | undefined): string {
     if (!n) return '';
     const d = (n.data ?? {}) as NodeData;
-    const custom = typeof d.customTitle === 'string' ? d.customTitle.trim() : '';
-    if (custom) return custom;
+    const nickname = typeof d.nickname === 'string' ? d.nickname.trim() : '';
+    if (nickname) return nickname;
     if (n.type === 'foreach') return d.loopKind ? 'Loop' : 'Foreach';
     if (n.type === 'group') return (typeof d.title === 'string' && d.title) || n.id;
     if (n.type === 'trigger') return (typeof d.title === 'string' && d.title) || n.id;

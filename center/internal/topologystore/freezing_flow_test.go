@@ -124,13 +124,13 @@ type freezeDoc struct {
 		ID   string `json:"id"`
 		Type string `json:"type"`
 		Data struct {
-			CustomTitle string                     `json:"customTitle"`
-			Title       string                     `json:"title"`
-			Parent      string                     `json:"parent"`
-			Children    []string                   `json:"children"`
-			ArrayField  string                     `json:"arrayField"`
-			Values      map[string]json.RawMessage `json:"values"`
-			Node        struct {
+			Nickname   string                     `json:"nickname"`
+			Title      string                     `json:"title"`
+			Parent     string                     `json:"parent"`
+			Children   []string                   `json:"children"`
+			ArrayField string                     `json:"arrayField"`
+			Values     map[string]json.RawMessage `json:"values"`
+			Node       struct {
 				Role        string `json:"role"`
 				TriggerKind string `json:"triggerKind"`
 			} `json:"node"`
@@ -186,8 +186,8 @@ func TestBuiltinFlowFreezeCountdownEntrance(t *testing.T) {
 	if tn.Type != "foreach" || tn.Data.Node.Role != "trigger" || tn.Data.Node.TriggerKind != "timer" {
 		t.Fatalf("%s 不是 Trigger: Timer 容器：type=%q role=%q kind=%q", trigger, tn.Type, tn.Data.Node.Role, tn.Data.Node.TriggerKind)
 	}
-	if tn.Data.CustomTitle != "入口 4：冷冻倒计时" {
-		t.Fatalf("冷冻倒计时触发容器的 customTitle = %q", tn.Data.CustomTitle)
+	if tn.Data.Nickname != "入口 4：冷冻倒计时" {
+		t.Fatalf("冷冻倒计时触发容器的 nickname = %q", tn.Data.Nickname)
 	}
 	if got := str(ti, "periodSeconds"); got != "1" {
 		t.Fatalf("冷冻倒计时触发容器的 periodSeconds = %q, want 1", got)
@@ -208,8 +208,8 @@ func TestBuiltinFlowFreezeCountdownEntrance(t *testing.T) {
 	if cn.Type != "foreach" || cn.Data.Parent != trigger {
 		t.Fatalf("foreach-3 type=%q parent=%q，want foreach / %s", cn.Type, cn.Data.Parent, trigger)
 	}
-	if cn.Data.CustomTitle != "逐行冷冻递减" {
-		t.Fatalf("foreach-3 customTitle = %q", cn.Data.CustomTitle)
+	if cn.Data.Nickname != "逐行冷冻递减" {
+		t.Fatalf("foreach-3 nickname = %q", cn.Data.Nickname)
 	}
 	if got := strings.Join(cn.Data.Children, ","); got != c26+","+ss42+","+co30 {
 		t.Fatalf("foreach-3 成员 = %s", got)
@@ -285,8 +285,8 @@ func TestBuiltinFlowHasNoFrozenBranch(t *testing.T) {
 		"活跃子状态清单": true, "冻结写入值": true, "解冻写入值": true, "冷冻·解冻": true,
 	}
 	for _, n := range doc.Nodes {
-		if banned[n.Data.CustomTitle] || banned[n.Data.Title] {
-			t.Fatalf("已删除的 Frozen 分支节点仍在画布上：%s（%q）", n.ID, n.Data.CustomTitle)
+		if banned[n.Data.Nickname] || banned[n.Data.Title] {
+			t.Fatalf("已删除的 Frozen 分支节点仍在画布上：%s（%q）", n.ID, n.Data.Nickname)
 		}
 	}
 	if raw := string(BuiltinDefaultFlow()); strings.Contains(raw, "Frozen") {

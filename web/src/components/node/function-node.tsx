@@ -40,8 +40,8 @@ export interface FunctionNodeData {
     /** Session Sheet 专用：读取 / 写入 / 删除 显式模式（由「操作」配置驱动，引擎与卡片共用）。 */
     sheetMode?: 'read' | 'write' | 'delete';
     onSetSheetMode?: (mode: 'read' | 'write' | 'delete') => void;
-    /** 用户自定义显示名（双击标题改名；只改显示，node.name 不动）。 */
-    customTitle?: string;
+    /** 用户自定义名称（双击标题改名；只改显示，node.name 不动；清空写空串回落默认名）。 */
+    nickname?: string;
     onRename?: (title: string) => void;
     /** 通用节点（扫描定义 role=generic）：加一行自定义输入（写进定义快照并落盘）。 */
     onAddInputRow?: () => void;
@@ -108,7 +108,7 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
     const spotlightKeys = useSpotlightKeys(id);
     const shot = (key: string) => Boolean(spotlightKeys?.includes(key));
     const shotValue = (key: string) => shot(`value:${key}`);
-    const shotTitle = shot('name') || shot('title') || shot('customTitle');
+    const shotTitle = shot('name') || shot('title') || shot('nickname');
     // 废弃节点（对应函数已删除）：data.deprecated 由画布按最新扫描结果维护。
     const deprecated = Boolean((data as { deprecated?: boolean }).deprecated);
     // 红描边：祖先链里没有触发器容器（结构由画布推导下发，见 flow-canvas）。
@@ -327,11 +327,11 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
                             className={cn('min-w-0 flex-1 cursor-text truncate px-1 font-mono text-sm nodrag', shotTitle && 'search-flash')}
                             onDoubleClick={(e) => {
                                 e.stopPropagation();
-                                setDraftTitle(data.customTitle ?? ui.defaultTitle);
+                                setDraftTitle(data.nickname ?? ui.defaultTitle);
                                 setEditingTitle(true);
                             }}
                             title={
-                                data.customTitle?.trim()
+                                data.nickname?.trim()
                                     ? `${node.name}${node.description ? '：' + node.description : ''}`
                                     : node.description
                             }

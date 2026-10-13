@@ -145,14 +145,14 @@ describe('inTriggerScope', () => {
 });
 
 describe('nodeUIOf', () => {
-    it('函数节点从 data.node 快照推导契约，customTitle 覆盖标题', () => {
+    it('函数节点从 data.node 快照推导契约，nickname 覆盖标题', () => {
         const def = fnDef({
             params: [
                 param('valueType', 'string', { hasDefault: true, defaultText: 'auto', role: 'config' }),
                 param('value', 'any', { role: 'in' }),
             ],
         });
-        const ui = nodeUIOf(node('function', 'f1', { node: def, customTitle: '  我的常量  ' }));
+        const ui = nodeUIOf(node('function', 'f1', { node: def, nickname: '  我的常量  ' }));
 
         expect(ui.kind).toBe('function');
         expect(ui.title).toBe('我的常量');
@@ -163,6 +163,11 @@ describe('nodeUIOf', () => {
         expect(ui.inlineConfigs.map((p) => p.name)).toEqual(['valueType']);
         expect(ui.outputs).toEqual([{ handle: 'out', label: '常量值', type: '' }]);
         expect(ui.outputSectionLabel).toBe('输出');
+    });
+
+    it('nickname 为空串时标题回落默认名', () => {
+        const ui = nodeUIOf(node('function', 'f1', { node: fnDef({ name: 'Constant' }), nickname: '' }));
+        expect(ui.title).toBe('Constant');
     });
 
     it('用户追加的输入行按声明回流进 inputs/configs', () => {
@@ -310,7 +315,7 @@ describe('derivedParamsOf', () => {
                 ],
             }),
             values: { states: 'stopped' },
-            customTitle: '检查子会话',
+            nickname: '检查子会话',
         });
         const plain = node('function', 'plain-1', {
             node: fnDef({ name: 'Constant', params: [param('value', 'string', { role: 'config' })] }),

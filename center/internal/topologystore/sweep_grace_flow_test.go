@@ -21,8 +21,8 @@ func TestBuiltinFlowSweepGraceLiteral(t *testing.T) {
 		Nodes []struct {
 			ID   string `json:"id"`
 			Data struct {
-				CustomTitle string                     `json:"customTitle"`
-				Values      map[string]json.RawMessage `json:"values"`
+				Nickname string                     `json:"nickname"`
+				Values   map[string]json.RawMessage `json:"values"`
 			} `json:"data"`
 		} `json:"nodes"`
 	}
@@ -45,7 +45,7 @@ func TestBuiltinFlowSweepGraceLiteral(t *testing.T) {
 	if value != "300" {
 		t.Fatalf("%s 的 value = %q, want 300", sweepGraceConstant, value)
 	}
-	if got := doc.Nodes[ni].Data.CustomTitle; got != "终态宽限秒数" {
+	if got := doc.Nodes[ni].Data.Nickname; got != "终态宽限秒数" {
 		t.Fatalf("常量标题 = %q, want 终态宽限秒数", got)
 	}
 	if _, err := base.NewEngine(flow, nodelogic.NodeRunner); err != nil {

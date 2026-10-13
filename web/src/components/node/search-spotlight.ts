@@ -4,7 +4,7 @@ import { createContext, useContext } from 'react';
  * 搜索跳转时的「命中字段」高亮状态（放在 context 里，不进节点 data，
  * 避免把瞬时高亮持久化到画布存档）：
  *  · nodeId：命中的节点；
- *  · keys：命中字段 key —— 'name' / 'title' / 'customTitle' / 'label' /
+ *  · keys：命中字段 key —— 'name' / 'title' / 'nickname' / 'label' /
  *    'customLabel' / 'arrayField' / `value:<参数名>`；
  *  · seq：每次跳转刷新，用于重挂动画（连点同一节点也能重新闪）。
  * 卡片按 key 给对应字段/区块加 .search-flash（5 秒后淡出，见 index.css）。

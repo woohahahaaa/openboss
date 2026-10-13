@@ -171,7 +171,7 @@ func withTerminalStateAdded(t *testing.T, flow []byte, state string) []byte {
 		if data == nil {
 			continue
 		}
-		if data["customTitle"] != "终态状态清单" {
+		if data["nickname"] != "终态状态清单" {
 			continue
 		}
 		values, _ := data["values"].(map[string]any)

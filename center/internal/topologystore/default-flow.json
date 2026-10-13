@@ -56,7 +56,7 @@
           "reminderSick",
           "remindFailed"
         ],
-        "customTitle": "事件类型分流",
+        "nickname": "事件类型分流",
         "parent": "trigger-eye-1"
       }
     },
@@ -101,7 +101,7 @@
         "routeHandles": [
           "frozen"
         ],
-        "customTitle": "判断是否冷冻（入口门）",
+        "nickname": "判断是否冷冻（入口门）",
         "parent": "group-default-0"
       }
     },
@@ -146,7 +146,7 @@
         "routeHandles": [
           "hasChild"
         ],
-        "customTitle": "判断是否有活跃子",
+        "nickname": "判断是否有活跃子",
         "parent": "group-default-0"
       }
     },
@@ -191,7 +191,7 @@
         "routeHandles": [
           "stop"
         ],
-        "customTitle": "判断进度是否完成",
+        "nickname": "判断进度是否完成",
         "parent": "group-default-2"
       }
     },
@@ -236,7 +236,7 @@
         "routeHandles": [
           "queryError"
         ],
-        "customTitle": "判断查询出错",
+        "nickname": "判断查询出错",
         "parent": "group-f2-notfound"
       }
     },
@@ -281,7 +281,7 @@
         "routeHandles": [
           "faultState"
         ],
-        "customTitle": "判断故障状态",
+        "nickname": "判断故障状态",
         "parent": "group-f2-success"
       }
     },
@@ -326,7 +326,7 @@
         "routeHandles": [
           "isWorking"
         ],
-        "customTitle": "判断是否工作中",
+        "nickname": "判断是否工作中",
         "parent": "group-f2-keep-working"
       }
     },
@@ -371,7 +371,7 @@
         "routeHandles": [
           "firstTime"
         ],
-        "customTitle": "判断首次查不到",
+        "nickname": "判断首次查不到",
         "parent": "group-f2-notfound"
       }
     },
@@ -417,7 +417,7 @@
           "terminalGraceExceeded",
           "stoppedGraceExceeded"
         ],
-        "customTitle": "判断终态宽限",
+        "nickname": "判断终态宽限",
         "parent": "foreach-1"
       }
     },
@@ -462,7 +462,7 @@
         "routeHandles": [
           "quietReached"
         ],
-        "customTitle": "判断静默达标",
+        "nickname": "判断静默达标",
         "parent": "group-default-7"
       }
     },
@@ -507,7 +507,7 @@
         "routeHandles": [
           "success"
         ],
-        "customTitle": "判断发送结果",
+        "nickname": "判断发送结果",
         "parent": "group-default-7"
       }
     },
@@ -552,7 +552,7 @@
         "routeHandles": [
           "maxReached"
         ],
-        "customTitle": "判断提醒上限",
+        "nickname": "判断提醒上限",
         "parent": "group-default-9"
       }
     },
@@ -600,7 +600,7 @@
           "intervalDue",
           "remindUnset"
         ],
-        "customTitle": "判断进度提醒",
+        "nickname": "判断进度提醒",
         "parent": "group-default-8"
       }
     },
@@ -645,7 +645,7 @@
         "routeHandles": [
           "success"
         ],
-        "customTitle": "判断进度发送结果",
+        "nickname": "判断进度发送结果",
         "parent": "group-default-8"
       }
     },
@@ -690,7 +690,7 @@
         "routeHandles": [
           "quietUnset"
         ],
-        "customTitle": "判断静默未设",
+        "nickname": "判断静默未设",
         "parent": "group-default-7"
       }
     },
@@ -735,7 +735,7 @@
         "routeHandles": [
           "hasChild"
         ],
-        "customTitle": "是否有活跃子",
+        "nickname": "是否有活跃子",
         "parent": "group-default-6"
       }
     },
@@ -780,7 +780,7 @@
         "routeHandles": [
           "isSub"
         ],
-        "customTitle": "是否 sub 状态",
+        "nickname": "是否 sub 状态",
         "parent": "group-default-6"
       }
     },
@@ -825,7 +825,7 @@
         "routeHandles": [
           "tooManyFailures"
         ],
-        "customTitle": "判断失败次数",
+        "nickname": "判断失败次数",
         "parent": "group-default-9"
       }
     },
@@ -870,7 +870,7 @@
         "routeHandles": [
           "success"
         ],
-        "customTitle": "判断补发结果",
+        "nickname": "判断补发结果",
         "parent": "loop-2"
       }
     },
@@ -902,7 +902,7 @@
           "reportsDebug": false
         },
         "values": {},
-        "customTitle": "回调 boss quiet",
+        "nickname": "回调 boss quiet",
         "parent": "group-default-1"
       }
     },
@@ -934,7 +934,7 @@
           "reportsDebug": false
         },
         "values": {},
-        "customTitle": "回调 boss progress",
+        "nickname": "回调 boss progress",
         "parent": "group-default-1"
       }
     },
@@ -1052,7 +1052,7 @@
           "op": "read",
           "writeFields": ""
         },
-        "customTitle": "读会话记录",
+        "nickname": "读会话记录",
         "parent": "group-default-0"
       }
     },
@@ -1170,7 +1170,7 @@
           "op": "read",
           "writeFields": ""
         },
-        "customTitle": "读会话记录（复活前）",
+        "nickname": "读会话记录（复活前）",
         "parent": "group-default-0"
       }
     },
@@ -1287,7 +1287,7 @@
           "op": "write",
           "createIfMissing": "true"
         },
-        "customTitle": "复活为 working",
+        "nickname": "复活为 working",
         "parent": "group-default-0"
       }
     },
@@ -1404,7 +1404,7 @@
           "outputMode": "all",
           "matchFields": "sessionID;agent;host;State"
         },
-        "customTitle": "写 EYE 查询记录",
+        "nickname": "写 EYE 查询记录",
         "parent": "trigger-timer-30"
       }
     },
@@ -1522,7 +1522,7 @@
           "op": "read",
           "writeFields": ""
         },
-        "customTitle": "写查询成功",
+        "nickname": "写查询成功",
         "parent": "group-f2-success"
       }
     },
@@ -1638,7 +1638,7 @@
           "matchFields": "sessionID",
           "op": "write"
         },
-        "customTitle": "标记故障",
+        "nickname": "标记故障",
         "parent": "group-f2-success"
       }
     },
@@ -1754,7 +1754,7 @@
           "matchFields": "sessionID",
           "op": "write"
         },
-        "customTitle": "刷新 working",
+        "nickname": "刷新 working",
         "parent": "group-f2-success"
       }
     },
@@ -1872,7 +1872,7 @@
           "op": "read",
           "writeFields": ""
         },
-        "customTitle": "写查询出错",
+        "nickname": "写查询出错",
         "parent": "group-f2-error"
       }
     },
@@ -1988,7 +1988,7 @@
           "matchFields": "sessionID",
           "op": "write"
         },
-        "customTitle": "保持 working",
+        "nickname": "保持 working",
         "parent": "group-f2-keep-working"
       }
     },
@@ -2106,7 +2106,7 @@
           "op": "read",
           "writeFields": ""
         },
-        "customTitle": "写查不到",
+        "nickname": "写查不到",
         "parent": "group-f2-notfound"
       }
     },
@@ -2222,7 +2222,7 @@
           "matchFields": "sessionID",
           "op": "write"
         },
-        "customTitle": "记查不到次数",
+        "nickname": "记查不到次数",
         "parent": "group-f2-notfound"
       }
     },
@@ -2338,7 +2338,7 @@
           "matchFields": "sessionID",
           "op": "write"
         },
-        "customTitle": "累计查不到",
+        "nickname": "累计查不到",
         "parent": "group-f2-notfound"
       }
     },
@@ -2454,7 +2454,7 @@
           "matchFields": "sessionID",
           "op": "write"
         },
-        "customTitle": "重查结束",
+        "nickname": "重查结束",
         "parent": "foreach-2"
       }
     },
@@ -2570,7 +2570,7 @@
           "matchFields": "item.sessionID",
           "op": "write"
         },
-        "customTitle": "写已归档",
+        "nickname": "写已归档",
         "parent": "group-f2-archived"
       }
     },
@@ -2689,7 +2689,7 @@
           "outputMode": "all",
           "writeFields": ""
         },
-        "customTitle": "读取全部会话",
+        "nickname": "读取全部会话",
         "parent": "trigger-timer-1"
       }
     },
@@ -2807,7 +2807,7 @@
           "op": "delete",
           "writeFields": ""
         },
-        "customTitle": "删除过期会话",
+        "nickname": "删除过期会话",
         "parent": "foreach-1"
       }
     },
@@ -2923,7 +2923,7 @@
           "matchFields": "sessionID",
           "op": "write"
         },
-        "customTitle": "记提醒成功",
+        "nickname": "记提醒成功",
         "parent": "group-default-9"
       }
     },
@@ -3039,7 +3039,7 @@
           "matchFields": "sessionID",
           "op": "write"
         },
-        "customTitle": "标记 sick",
+        "nickname": "标记 sick",
         "parent": "group-default-9"
       }
     },
@@ -3155,7 +3155,7 @@
           "matchFields": "sessionID",
           "op": "write"
         },
-        "customTitle": "标记 subsession_working",
+        "nickname": "标记 subsession_working",
         "parent": "group-default-6"
       }
     },
@@ -3271,7 +3271,7 @@
           "matchFields": "sessionID",
           "op": "write"
         },
-        "customTitle": "记进度提醒",
+        "nickname": "记进度提醒",
         "parent": "group-default-8"
       }
     },
@@ -3388,7 +3388,7 @@
           "op": "write",
           "createIfMissing": "true"
         },
-        "customTitle": "停止并清进度",
+        "nickname": "停止并清进度",
         "parent": "group-default-2"
       }
     },
@@ -3506,7 +3506,7 @@
           "writeFields": "",
           "newValues": ""
         },
-        "customTitle": "进入重查循环",
+        "nickname": "进入重查循环",
         "parent": "foreach-2"
       }
     },
@@ -3624,7 +3624,7 @@
           "writeFields": "",
           "newValues": ""
         },
-        "customTitle": "读取提醒计数",
+        "nickname": "读取提醒计数",
         "parent": "group-default-9"
       }
     },
@@ -3740,7 +3740,7 @@
           "matchFields": "sessionID",
           "op": "write"
         },
-        "customTitle": "设默认静默 300 秒",
+        "nickname": "设默认静默 300 秒",
         "parent": "group-default-7"
       }
     },
@@ -3857,7 +3857,7 @@
           "matchFields": "sessionID",
           "createIfMissing": "true"
         },
-        "customTitle": "写会话状态",
+        "nickname": "写会话状态",
         "parent": "group-default-1"
       }
     },
@@ -3973,7 +3973,7 @@
           "matchFields": "sessionID",
           "op": "write"
         },
-        "customTitle": "退回 working",
+        "nickname": "退回 working",
         "parent": "group-default-6"
       }
     },
@@ -4089,7 +4089,7 @@
           "matchFields": "sessionID",
           "op": "write"
         },
-        "customTitle": "写进度回调记录",
+        "nickname": "写进度回调记录",
         "parent": "group-default-1"
       }
     },
@@ -4205,7 +4205,7 @@
           "op": "write",
           "matchFields": "sessionID"
         },
-        "customTitle": "记补发失败",
+        "nickname": "记补发失败",
         "parent": "group-default-9"
       }
     },
@@ -4323,7 +4323,7 @@
           "writeFields": "",
           "newValues": ""
         },
-        "customTitle": "读取失败计数",
+        "nickname": "读取失败计数",
         "parent": "group-default-9"
       }
     },
@@ -4439,7 +4439,7 @@
           "op": "write",
           "matchFields": "sessionID"
         },
-        "customTitle": "标记 remind_failed",
+        "nickname": "标记 remind_failed",
         "parent": "group-default-9"
       }
     },
@@ -4555,7 +4555,7 @@
           "op": "write",
           "matchFields": "sessionID"
         },
-        "customTitle": "写会话信息",
+        "nickname": "写会话信息",
         "parent": "trigger-eye-1"
       }
     },
@@ -4671,7 +4671,7 @@
           "op": "write",
           "matchFields": "sessionID"
         },
-        "customTitle": "归档汇总",
+        "nickname": "归档汇总",
         "parent": "group-f2-success"
       }
     },
@@ -4722,7 +4722,7 @@
           "states": "working;subsession_working",
           "field": "State"
         },
-        "customTitle": "检查子会话",
+        "nickname": "检查子会话",
         "parent": "group-default-6"
       }
     },
@@ -4771,7 +4771,7 @@
         "values": {
           "value": "working;subsession_working;stopped;system_error;sick;remind_failed;deleted;archived;parent_archived"
         },
-        "customTitle": "查询请求常量",
+        "nickname": "查询请求常量",
         "parent": "trigger-timer-30"
       }
     },
@@ -4821,7 +4821,7 @@
         "values": {
           "field": "State"
         },
-        "customTitle": "拼 EYE 查询请求",
+        "nickname": "拼 EYE 查询请求",
         "parent": "trigger-timer-30"
       }
     },
@@ -4881,7 +4881,7 @@
         "values": {
           "sessionFields": "sessionID;agent;host"
         },
-        "customTitle": "查询 EYE 数据",
+        "nickname": "查询 EYE 数据",
         "parent": "trigger-timer-30"
       }
     },
@@ -4942,7 +4942,7 @@
           "arrayField": "sessionID",
           "sessionFields": "sessionID;agent;host"
         },
-        "customTitle": "重查 EYE",
+        "nickname": "重查 EYE",
         "parent": "loop-1"
       }
     },
@@ -4984,7 +4984,7 @@
         "values": {
           "delaySeconds": "3"
         },
-        "customTitle": "重查前等待",
+        "nickname": "重查前等待",
         "parent": "loop-1"
       }
     },
@@ -5026,7 +5026,7 @@
         "values": {
           "delaySeconds": "5"
         },
-        "customTitle": "补发前等待",
+        "nickname": "补发前等待",
         "parent": "loop-2"
       }
     },
@@ -5077,7 +5077,7 @@
           "defaultValue": "",
           "field": "QuietSeconds"
         },
-        "customTitle": "取静默阈值",
+        "nickname": "取静默阈值",
         "parent": "group-default-7"
       }
     },
@@ -5132,7 +5132,7 @@
         "values": {
           "remindSource": "supervisor"
         },
-        "customTitle": "发送静默提醒",
+        "nickname": "发送静默提醒",
         "parent": "group-default-7"
       }
     },
@@ -5187,7 +5187,7 @@
         "values": {
           "remindSource": "progress"
         },
-        "customTitle": "发送进度提醒",
+        "nickname": "发送进度提醒",
         "parent": "group-default-8"
       }
     },
@@ -5242,7 +5242,7 @@
         "values": {
           "remindSource": "supervisor"
         },
-        "customTitle": "补发提醒",
+        "nickname": "补发提醒",
         "parent": "loop-2"
       }
     },
@@ -5292,7 +5292,7 @@
           "value": "{\"State\":\"working\",\"StateColor\":\"#4cc157\"}",
           "valueType": "json"
         },
-        "customTitle": "新建会话默认值",
+        "nickname": "新建会话默认值",
         "parent": "group-default-1"
       }
     },
@@ -5409,7 +5409,7 @@
           "op": "write",
           "createIfMissing": "true"
         },
-        "customTitle": "兜底停止并清进度",
+        "nickname": "兜底停止并清进度",
         "parent": "group-default-8"
       }
     },
@@ -5459,7 +5459,7 @@
           "valueType": "json",
           "value": "{\"State\":\"working\",\"LastValidAt\":\"now\",\"ReminderedCount\":\"0\",\"StateColor\":\"#4cc157\",\"SessionName\":\"{sessionName}\",\"Model\":\"{model}\",\"ParentSessionID\":\"{reportedParentSessionID}\",\"RemindFailedCount\":\"0\"}"
         },
-        "customTitle": "working 写入值",
+        "nickname": "working 写入值",
         "parent": "group-default-0"
       }
     },
@@ -5509,7 +5509,7 @@
           "valueType": "json",
           "value": "{\"State\":\"stopped\",\"EndAt\":\"now\",\"Freezing\":\"5\",\"StateColor\":\"#f07900\",\"ProgressPercent\":null,\"RemainingSeconds\":null,\"ProgressReportedAt\":null,\"ProgressRemindedAt\":null}"
         },
-        "customTitle": "stopped 写入值",
+        "nickname": "stopped 写入值",
         "parent": "group-default-2"
       }
     },
@@ -5559,7 +5559,7 @@
           "valueType": "json",
           "value": "{\"State\":\"working\",\"StateColor\":\"#4cc157\"}"
         },
-        "customTitle": "回调写入值",
+        "nickname": "回调写入值",
         "parent": "group-default-1"
       }
     },
@@ -5609,7 +5609,7 @@
           "valueType": "json",
           "value": "{\"SessionName\":\"{sessionName}\"}"
         },
-        "customTitle": "会话信息写入值",
+        "nickname": "会话信息写入值",
         "parent": "trigger-eye-1"
       }
     },
@@ -5659,7 +5659,7 @@
           "valueType": "json",
           "value": "{\"State\":\"working\",\"NotFoundStreak\":\"0\",\"NotFoundStreakAt\":\"0\",\"StateColor\":\"#4cc157\",\"PollErrorStreak\":\"0\",\"PollErrorStreakAt\":\"0\"}"
         },
-        "customTitle": "故障写入值",
+        "nickname": "故障写入值",
         "parent": "group-f2-success"
       }
     },
@@ -5709,7 +5709,7 @@
           "valueType": "json",
           "value": "{\"NotFoundStreak\":\"0\",\"NotFoundStreakAt\":\"0\",\"PollErrorStreak\":\"0\",\"PollErrorStreakAt\":\"0\"}"
         },
-        "customTitle": "保持 working 写入值",
+        "nickname": "保持 working 写入值",
         "parent": "group-f2-keep-working"
       }
     },
@@ -5759,7 +5759,7 @@
           "valueType": "json",
           "value": "{\"State\":\"system_error\",\"StateColor\":\"#868686\"}"
         },
-        "customTitle": "出错后 working 写入值",
+        "nickname": "出错后 working 写入值",
         "parent": "group-f2-error"
       }
     },
@@ -5809,7 +5809,7 @@
           "valueType": "json",
           "value": "{\"NotFoundStreak\":\"+1\",\"NotFoundStreakAt\":\"now\"}"
         },
-        "customTitle": "首次查不到写入值",
+        "nickname": "首次查不到写入值",
         "parent": "group-f2-notfound"
       }
     },
@@ -5859,7 +5859,7 @@
           "valueType": "json",
           "value": "{\"NotFoundStreak\":\"+1\"}"
         },
-        "customTitle": "累计查不到写入值",
+        "nickname": "累计查不到写入值",
         "parent": "group-f2-notfound"
       }
     },
@@ -5909,7 +5909,7 @@
           "valueType": "json",
           "value": "{\"State\":\"deleted\",\"StateColor\":\"#868686\"}"
         },
-        "customTitle": "重查结束写入值",
+        "nickname": "重查结束写入值",
         "parent": "foreach-2"
       }
     },
@@ -5959,7 +5959,7 @@
           "valueType": "json",
           "value": "{\"State\":\"archived\",\"StateColor\":\"#868686\"}"
         },
-        "customTitle": "归档写入值",
+        "nickname": "归档写入值",
         "parent": "group-f2-archived"
       }
     },
@@ -6009,7 +6009,7 @@
           "valueType": "json",
           "value": "{\"SessionName\":\"{item.title}\",\"Model\":\"{item.model}\",\"Project\":\"{item.project}\",\"NotFoundStreak\":\"0\",\"NotFoundStreakAt\":\"0\",\"PollErrorStreak\":\"0\",\"PollErrorStreakAt\":\"0\"}"
         },
-        "customTitle": "归档汇总写入值",
+        "nickname": "归档汇总写入值",
         "parent": "group-f2-success"
       }
     },
@@ -6059,7 +6059,7 @@
           "valueType": "json",
           "value": "{\"ReminderedCount\":\"+1\",\"LastRemindedAt\":\"now\",\"StateColor\":\"#f4514f\",\"RemindFailedCount\":\"0\"}"
         },
-        "customTitle": "提醒成功写入值",
+        "nickname": "提醒成功写入值",
         "parent": "group-default-9"
       }
     },
@@ -6109,7 +6109,7 @@
           "valueType": "json",
           "value": "{\"State\":\"sick\",\"EndAt\":\"now\",\"Freezing\":\"5\",\"StateColor\":\"#f07900\"}"
         },
-        "customTitle": "sick 写入值",
+        "nickname": "sick 写入值",
         "parent": "group-default-9"
       }
     },
@@ -6159,7 +6159,7 @@
           "valueType": "json",
           "value": "{\"State\":\"subsession_working\",\"StateColor\":\"#4cc157\"}"
         },
-        "customTitle": "subsession 写入值",
+        "nickname": "subsession 写入值",
         "parent": "group-default-6"
       }
     },
@@ -6209,7 +6209,7 @@
           "valueType": "json",
           "value": "{\"ProgressRemindedAt\":\"now\"}"
         },
-        "customTitle": "进度提醒写入值",
+        "nickname": "进度提醒写入值",
         "parent": "group-default-8"
       }
     },
@@ -6259,7 +6259,7 @@
           "valueType": "json",
           "value": "{\"QuietSeconds\":\"300\"}"
         },
-        "customTitle": "静默默认值",
+        "nickname": "静默默认值",
         "parent": "group-default-7"
       }
     },
@@ -6309,7 +6309,7 @@
           "valueType": "json",
           "value": "{\"State\":\"working\",\"StateColor\":\"#4cc157\"}"
         },
-        "customTitle": "working 写入值（退回）",
+        "nickname": "working 写入值（退回）",
         "parent": "group-default-6"
       }
     },
@@ -6359,7 +6359,7 @@
           "valueType": "json",
           "value": "{\"RemindFailedCount\":\"+1\"}"
         },
-        "customTitle": "失败计数写入值",
+        "nickname": "失败计数写入值",
         "parent": "group-default-9"
       }
     },
@@ -6409,7 +6409,7 @@
           "valueType": "json",
           "value": "{\"State\":\"remind_failed\",\"EndAt\":\"now\",\"Freezing\":\"5\",\"StateColor\":\"#f07900\"}"
         },
-        "customTitle": "remind_failed 写入值",
+        "nickname": "remind_failed 写入值",
         "parent": "group-default-9"
       }
     },
@@ -6459,7 +6459,7 @@
           "valueType": "json",
           "value": "{\"State\":\"stopped\",\"EndAt\":\"now\",\"Freezing\":\"5\",\"StateColor\":\"#f07900\",\"ProgressPercent\":null,\"RemainingSeconds\":null,\"ProgressReportedAt\":null,\"ProgressRemindedAt\":null}"
         },
-        "customTitle": "兜底停止写入值",
+        "nickname": "兜底停止写入值",
         "parent": "group-default-8"
       }
     },
@@ -6507,7 +6507,7 @@
           "queryError",
           "archived"
         ],
-        "customTitle": "重查结果分流",
+        "nickname": "重查结果分流",
         "parent": "loop-1"
       }
     },
@@ -6623,7 +6623,7 @@
           "op": "write",
           "matchFields": "sessionID"
         },
-        "customTitle": "记重查失败",
+        "nickname": "记重查失败",
         "parent": "loop-1"
       }
     },
@@ -6741,7 +6741,7 @@
           "writeFields": "",
           "newValues": ""
         },
-        "customTitle": "回环下一轮",
+        "nickname": "回环下一轮",
         "parent": "loop-1"
       }
     },
@@ -6791,7 +6791,7 @@
           "valueType": "json",
           "value": "{\"NotFoundStreak\":\"+1\"}"
         },
-        "customTitle": "查不到次数写入值",
+        "nickname": "查不到次数写入值",
         "parent": "loop-1"
       }
     },
@@ -6804,7 +6804,7 @@
       },
       "data": {
         "title": "Loop",
-        "customTitle": "重查循环",
+        "nickname": "重查循环",
         "children": [
           "center/internal/nodelogic/delay.go#Delay",
           "center/internal/nodelogic/eyequery.go#QueryEye#1",
@@ -6897,7 +6897,7 @@
       },
       "data": {
         "title": "Loop",
-        "customTitle": "补发重试",
+        "nickname": "补发重试",
         "children": [
           "center/internal/nodelogic/delay.go#Delay#1",
           "center/internal/nodelogic/executor.go#SendReminder#2",
@@ -7314,7 +7314,7 @@
       },
       "data": {
         "title": "Foreach",
-        "customTitle": "逐条巡检会话",
+        "nickname": "逐条巡检会话",
         "children": [
           "group-default-6",
           "center/internal/nodelogic/condition.go#Condition#8",
@@ -7355,7 +7355,7 @@
       },
       "data": {
         "title": "Foreach",
-        "customTitle": "逐条查证 EYE",
+        "nickname": "逐条查证 EYE",
         "children": [
           "group-f2-success",
           "group-f2-error",
@@ -7500,7 +7500,7 @@
           "writeFields": "",
           "newValues": ""
         },
-        "customTitle": "读父会话",
+        "nickname": "读父会话",
         "parent": "group-f2-success",
         "deprecated": false
       }
@@ -7546,7 +7546,7 @@
         "routeHandles": [
           "parentArchived"
         ],
-        "customTitle": "判断父级归档",
+        "nickname": "判断父级归档",
         "parent": "group-f2-success",
         "deprecated": false
       }
@@ -7663,7 +7663,7 @@
           "matchFields": "item.sessionID",
           "op": "write"
         },
-        "customTitle": "写 parent_archived",
+        "nickname": "写 parent_archived",
         "parent": "group-f2-parent-archived",
         "deprecated": false
       }
@@ -7714,7 +7714,7 @@
           "valueType": "json",
           "value": "{\"State\":\"parent_archived\",\"StateColor\":\"#868686\"}"
         },
-        "customTitle": "parent_archived 写入值",
+        "nickname": "parent_archived 写入值",
         "parent": "group-f2-parent-archived",
         "deprecated": false
       }
@@ -7833,7 +7833,7 @@
           "writeFields": "",
           "newValues": ""
         },
-        "customTitle": "重读会话记录",
+        "nickname": "重读会话记录",
         "parent": "group-f2-success",
         "deprecated": false
       }
@@ -7879,7 +7879,7 @@
         "routeHandles": [
           "notFound"
         ],
-        "customTitle": "判断查不到",
+        "nickname": "判断查不到",
         "parent": "group-f2-notfound"
       }
     },
@@ -7924,7 +7924,7 @@
         "routeHandles": [
           "archived"
         ],
-        "customTitle": "判断已归档",
+        "nickname": "判断已归档",
         "parent": "group-f2-archived"
       }
     },
@@ -8040,7 +8040,7 @@
           "matchFields": "sessionID",
           "op": "write"
         },
-        "customTitle": "记查询出错",
+        "nickname": "记查询出错",
         "parent": "group-f2-error"
       }
     },
@@ -8156,7 +8156,7 @@
           "matchFields": "sessionID",
           "op": "write"
         },
-        "customTitle": "累计查询出错",
+        "nickname": "累计查询出错",
         "parent": "group-f2-error"
       }
     },
@@ -8201,7 +8201,7 @@
         "routeHandles": [
           "firstTime"
         ],
-        "customTitle": "判断首次查询出错",
+        "nickname": "判断首次查询出错",
         "parent": "group-f2-error"
       }
     },
@@ -8246,7 +8246,7 @@
         "routeHandles": [
           "firstTime"
         ],
-        "customTitle": "判断查询出错次数",
+        "nickname": "判断查询出错次数",
         "parent": "group-f2-error"
       }
     },
@@ -8296,7 +8296,7 @@
           "valueType": "json",
           "value": "{\"PollErrorStreak\":\"+1\",\"PollErrorStreakAt\":\"now\"}"
         },
-        "customTitle": "首次查询出错写入值",
+        "nickname": "首次查询出错写入值",
         "parent": "group-f2-error"
       }
     },
@@ -8346,7 +8346,7 @@
           "valueType": "json",
           "value": "{\"PollErrorStreak\":\"+1\"}"
         },
-        "customTitle": "累计查询出错写入值",
+        "nickname": "累计查询出错写入值",
         "parent": "group-f2-error"
       }
     },
@@ -8464,7 +8464,7 @@
           "writeFields": "",
           "newValues": ""
         },
-        "customTitle": "重读查询出错计数",
+        "nickname": "重读查询出错计数",
         "parent": "group-f2-error"
       }
     },
@@ -8582,7 +8582,7 @@
           "writeFields": "",
           "newValues": ""
         },
-        "customTitle": "重读会话记录（宽限）",
+        "nickname": "重读会话记录（宽限）",
         "parent": "foreach-1"
       }
     },
@@ -8632,7 +8632,7 @@
           "valueType": "string",
           "value": "system_error;deleted;archived;parent_archived"
         },
-        "customTitle": "终态状态清单",
+        "nickname": "终态状态清单",
         "parent": "foreach-1"
       }
     },
@@ -8682,7 +8682,7 @@
           "valueType": "string",
           "value": "stopped"
         },
-        "customTitle": "停止状态",
+        "nickname": "停止状态",
         "parent": "foreach-1"
       }
     },
@@ -8732,7 +8732,7 @@
           "valueType": "number",
           "value": "300"
         },
-        "customTitle": "终态宽限秒数",
+        "nickname": "终态宽限秒数",
         "parent": "foreach-1"
       }
     },
@@ -8777,7 +8777,7 @@
         "routeHandles": [
           "user"
         ],
-        "customTitle": "判断是否用户消息",
+        "nickname": "判断是否用户消息",
         "parent": "group-default-0"
       }
     },
@@ -8822,7 +8822,7 @@
         "routeHandles": [
           "frozen"
         ],
-        "customTitle": "判断是否冷冻",
+        "nickname": "判断是否冷冻",
         "parent": "foreach-3"
       }
     },
@@ -8872,7 +8872,7 @@
           "valueType": "json",
           "value": "{\"Freezing\":\"-1\"}"
         },
-        "customTitle": "冷冻递减写入值",
+        "nickname": "冷冻递减写入值",
         "parent": "foreach-3"
       }
     },
@@ -8991,7 +8991,7 @@
           "writeFields": "",
           "newValues": ""
         },
-        "customTitle": "冷冻递减",
+        "nickname": "冷冻递减",
         "parent": "foreach-3"
       }
     },
@@ -9109,7 +9109,7 @@
           "op": "read",
           "writeFields": ""
         },
-        "customTitle": "读会话记录（boss 停止前）",
+        "nickname": "读会话记录（boss 停止前）",
         "parent": "group-default-2"
       }
     },
@@ -9154,7 +9154,7 @@
         "routeHandles": [
           "sick"
         ],
-        "customTitle": "判断是否 sick",
+        "nickname": "判断是否 sick",
         "parent": "group-default-2"
       }
     },
@@ -9300,7 +9300,7 @@
           "matchFields": "sessionID",
           "op": "write"
         },
-        "customTitle": "标记 deleted",
+        "nickname": "标记 deleted",
         "parent": "group-default-10"
       }
     },
@@ -9350,7 +9350,7 @@
           "valueType": "json",
           "value": "{\"State\":\"deleted\",\"StateColor\":\"#868686\"}"
         },
-        "customTitle": "deleted 写入值",
+        "nickname": "deleted 写入值",
         "parent": "group-default-10"
       }
     },
@@ -9421,7 +9421,7 @@
         "routeHandles": [
           "deadlinePassed"
         ],
-        "customTitle": "判断静默截止",
+        "nickname": "判断静默截止",
         "parent": "group-default-7"
       }
     },
@@ -9444,7 +9444,7 @@
           "reportsDebug": false
         },
         "values": {},
-        "customTitle": "接收 EYE 事件",
+        "nickname": "接收 EYE 事件",
         "parent": "trigger-eye-1"
       }
     },
@@ -9457,7 +9457,7 @@
       },
       "data": {
         "title": "Trigger: Eye Event",
-        "customTitle": "入口 1：EYE 活动",
+        "nickname": "入口 1：EYE 活动",
         "node": {
           "id": "center/internal/nodelogic/triggerscope.go#TriggerEyeEvent",
           "name": "Trigger: Eye Event",
@@ -9491,7 +9491,7 @@
       },
       "data": {
         "title": "Trigger: Timer",
-        "customTitle": "入口 2：Center 轮询 EYE",
+        "nickname": "入口 2：Center 轮询 EYE",
         "node": {
           "id": "center/internal/nodelogic/triggerscope.go#TriggerTimer",
           "name": "Trigger: Timer",
@@ -9535,7 +9535,7 @@
       },
       "data": {
         "title": "Trigger: Timer",
-        "customTitle": "入口 3：Center 轮询 Session Sheet",
+        "nickname": "入口 3：Center 轮询 Session Sheet",
         "node": {
           "id": "center/internal/nodelogic/triggerscope.go#TriggerTimer",
           "name": "Trigger: Timer",
@@ -9983,7 +9983,7 @@
           "outputMode": "all",
           "writeFields": ""
         },
-        "customTitle": "读取全部会话",
+        "nickname": "读取全部会话",
         "parent": "trigger-timer-freeze"
       }
     },
@@ -9996,7 +9996,7 @@
       },
       "data": {
         "title": "Trigger: Timer",
-        "customTitle": "入口 4：冷冻倒计时",
+        "nickname": "入口 4：冷冻倒计时",
         "node": {
           "id": "center/internal/nodelogic/triggerscope.go#TriggerTimer",
           "name": "Trigger: Timer",
@@ -10037,7 +10037,7 @@
       },
       "data": {
         "title": "Foreach",
-        "customTitle": "逐行冷冻递减",
+        "nickname": "逐行冷冻递减",
         "children": [
           "center/internal/nodelogic/condition.go#Condition#26",
           "center/internal/nodelogic/datatable.go#SessionSheet#42",

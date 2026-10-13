@@ -30,7 +30,7 @@ import { condExternalHandles, condRuleNames } from '@/components/node/route-edit
 import { FLOW_FEATURES, hasRequiredCanvasFeatures, isCompatibleLayoutV, LAYOUT_VERSION } from '@/components/node/layout';
 import { edgeTypeMismatch } from '@/components/node/port-types';
 import { detectCycleEdgeIds } from '@/components/node/cycle-check';
-import { paramValues, valueText, type ParamValue } from '@/components/node/link-check';
+import { paramValues, valueText, withNickname, type ParamValue } from '@/components/node/link-check';
 import {
     addGroupRow,
     groupRowsOf,
@@ -112,9 +112,9 @@ function instancePath(nodes: Node[], id: string): string {
     let cur = byId.get(id);
     while (cur && !seen.has(cur.id)) {
         seen.add(cur.id);
-        const d = cur.data as { title?: string; node?: { name?: string; role?: string }; triggerKind?: string; parent?: string; customTitle?: string; loopKind?: boolean };
+        const d = cur.data as { title?: string; node?: { name?: string; role?: string }; triggerKind?: string; parent?: string; nickname?: string; loopKind?: boolean };
         const raw = normalizeInstanceId(cur.id);
-        const custom = d.customTitle?.trim();
+        const custom = d.nickname?.trim();
         if (cur.type === 'group') {
             segs.unshift(`${custom || d.title || raw}（${raw}）`);
         } else if (cur.type === 'foreach' || cur.type === 'trigger') {
@@ -293,7 +293,7 @@ const edgeSeq = useRef(0);
     const hydrateNodes = (snap: { nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> }) => {
         layoutVRef.current = LAYOUT_VERSION;
         const rebuilt = snap.nodes.map((n) => {
-            const d = (n.data ?? {}) as Record<string, unknown>;
+            const d = withNickname((n.data ?? {}) as Record<string, unknown>);
             if (n.type === 'function') {
                 const savedNode = d.node as ScannedNode | undefined;
                 const fid = n.id as string;
@@ -488,7 +488,7 @@ const edgeSeq = useRef(0);
             const data = JSON.stringify({
                 layoutV: layoutVRef.current,
                 features: FLOW_FEATURES,
-                nodes: fresh.map((n) => ({ id: n.id, type: n.type, position: n.position, data: n.data })),
+                nodes: fresh.map((n) => ({ id: n.id, type: n.type, position: n.position, data: withNickname((n.data ?? {}) as Record<string, unknown>) })),
                 edges: es.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle, targetHandle: e.targetHandle })),
             });
             fetch(FLOW_URL, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: data })
@@ -512,7 +512,8 @@ const edgeSeq = useRef(0);
             id: n.id,
             type: n.type,
             position: n.position,
-            data: n.data,
+            // 旧存档迁移：历史的 customTitle 在加载时并入 nickname（见 withNickname）。
+            data: withNickname((n.data ?? {}) as Record<string, unknown>),
         }) as Node),
         edges: data.edges.map((e: Record<string, unknown>) => ({ ...e }) as Edge),
     });
@@ -945,8 +946,8 @@ const edgeSeq = useRef(0);
         const byId = new Map(nodes.map((n) => [n.id, n]));
         return focusStack.map((fid) => {
             const n = byId.get(fid);
-            const d = (n?.data ?? {}) as unknown as { title?: string; customTitle?: string; loopKind?: boolean };
-            const custom = d.customTitle?.trim();
+            const d = (n?.data ?? {}) as unknown as { title?: string; nickname?: string; loopKind?: boolean };
+            const custom = d.nickname?.trim();
             if (custom) return custom;
             if (n && isTriggerContainer(n)) return nodeUIOf(n).defaultTitle;
             if (n?.type === 'foreach') return d.loopKind ? 'Loop' : 'Foreach';
@@ -1223,9 +1224,9 @@ const edgeSeq = useRef(0);
         );
     };
 
-    // 任意节点自定义显示名（函数节点 / foreach / loop / 触发器容器）：存
-    // data.customTitle，只改显示不动 node.name——引擎分派、端口推导、默认图
-    // 约定都照旧。空名 = 恢复默认名（清掉 customTitle）。
+    // 任意节点自定义名称（函数节点 / foreach / loop / 触发器容器）：存
+    // data.nickname，只改显示不动 node.name——引擎分派、端口推导、默认图
+    // 约定都照旧。清空提交写空串（显示回落默认名）。
     const renameNodeTitle = useCallback((id: string, title: string) => {
         if (lockedFocusRef.current || isLockedById(id)) return;
         const clean = title.trim();
@@ -1234,8 +1235,7 @@ const edgeSeq = useRef(0);
             prev.map((n) => {
                 if (n.id !== id || (n.type !== 'function' && n.type !== 'foreach' && n.type !== 'trigger')) return n;
                 const data = { ...n.data };
-                if (clean) data.customTitle = clean;
-                else delete data.customTitle;
+                data.nickname = clean;
                 return { ...n, data };
             }),
         );
@@ -1703,7 +1703,7 @@ const edgeSeq = useRef(0);
         return e?.targetHandle?.startsWith('in:') ? e.targetHandle.slice(3) : undefined;
     };
 
-    // 编组改名：写 data.customTitle（初始标题 data.title 保留不动，清空即回初始名）。
+    // 编组改名：写 data.nickname（初始标题 data.title 保留不动，清空写空串即回初始名）。
     const renameGroup = useCallback((gid: string, title: string) => {
         if (lockedFocusRef.current || isLockedById(gid)) return;
         const clean = title.trim();
@@ -1712,8 +1712,7 @@ const edgeSeq = useRef(0);
             prev.map((n) => {
                 if (n.id !== gid || n.type !== 'group') return n;
                 const data = { ...n.data };
-                if (clean) data.customTitle = clean;
-                else delete data.customTitle;
+                data.nickname = clean;
                 return { ...n, data };
             }),
         );
@@ -1797,8 +1796,8 @@ const edgeSeq = useRef(0);
         let maxN = 0;
         for (const n of nodesRef.current) {
             if (n.type !== 'group') continue;
-            const d = n.data as { customTitle?: string; title?: string };
-            const m = /^Group (\d+)$/.exec(d.customTitle?.trim() || d.title || '');
+            const d = n.data as { nickname?: string; title?: string };
+            const m = /^Group (\d+)$/.exec(d.nickname?.trim() || d.title || '');
             if (m) maxN = Math.max(maxN, Number(m[1]));
         }
         return `Group ${maxN + 1}`;
@@ -2730,13 +2729,13 @@ const edgeSeq = useRef(0);
     const lastPaneDragRef = useRef(false);
 
     // ===== 节点搜索（右上角抽屉）=====
-    // 匹配字段：本名（node.name / data.title / 端口 label）、自定义名
-    // （data.customTitle / customLabel）、用户填写的所有配置字符（data.values /
+    // 匹配字段：本名（node.name / data.title / 端口 label）、昵称
+    // （data.nickname / customLabel）、用户填写的所有配置字符（data.values /
     // 容器 arrayField）。范围二选一：当前层级（含子层级） / 全局。
     type SearchNodeData = {
         node?: { name?: string };
         title?: string;
-        customTitle?: string;
+        nickname?: string;
         label?: string;
         customLabel?: string;
         arrayField?: unknown;
@@ -2748,7 +2747,7 @@ const edgeSeq = useRef(0);
     const searchDisplayName = (n: Node | undefined): string => {
         if (!n) return '';
         const d = searchDataOf(n);
-        return d.customTitle?.trim() || d.node?.name || d.title || d.customLabel?.trim() || d.label || n.id;
+        return d.nickname?.trim() || d.node?.name || d.title || d.customLabel?.trim() || d.label || n.id;
     };
     const searchHits = useMemo(() => {
         if (!searchOpen) return [];
@@ -2782,7 +2781,7 @@ const edgeSeq = useRef(0);
             };
             push('name', '名称', d.node?.name);
             push('title', '标题', d.title);
-            push('customTitle', '自定义名', d.customTitle);
+            push('nickname', '自定义名', d.nickname);
             push('label', '端口', d.label);
             push('customLabel', '端口名', d.customLabel);
             push('arrayField', '数组字段', d.arrayField);
@@ -2796,7 +2795,7 @@ const edgeSeq = useRef(0);
                 const idx = f.text.toLowerCase().indexOf(q);
                 if (idx < 0) continue;
                 matches.push({ key: f.key, label: f.label, text: f.text, idx });
-                const s = f.key === 'name' || f.key === 'title' || f.key === 'customTitle' ? (idx === 0 ? 0 : 1) : 2;
+                const s = f.key === 'name' || f.key === 'title' || f.key === 'nickname' ? (idx === 0 ? 0 : 1) : 2;
                 if (s < score) score = s;
             }
             if (matches.length === 0) continue;

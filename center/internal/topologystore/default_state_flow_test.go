@@ -74,9 +74,9 @@ func TestBuiltinFlowHasNoDefaultStateBranch(t *testing.T) {
 		Nodes []struct {
 			ID   string `json:"id"`
 			Data struct {
-				CustomTitle string                     `json:"customTitle"`
-				Title       string                     `json:"title"`
-				Values      map[string]json.RawMessage `json:"values"`
+				Nickname string                     `json:"nickname"`
+				Title    string                     `json:"title"`
+				Values   map[string]json.RawMessage `json:"values"`
 			} `json:"data"`
 		} `json:"nodes"`
 		Edges []struct {
@@ -89,8 +89,8 @@ func TestBuiltinFlowHasNoDefaultStateBranch(t *testing.T) {
 	}
 	banned := map[string]bool{"判断状态为空": true, "默认状态写入值": true, "回填默认状态": true, "默认状态回填": true}
 	for _, n := range doc.Nodes {
-		if banned[n.Data.CustomTitle] || banned[n.Data.Title] {
-			t.Fatalf("默认状态回填分支的节点仍在画布上：%s（%q）", n.ID, n.Data.CustomTitle)
+		if banned[n.Data.Nickname] || banned[n.Data.Title] {
+			t.Fatalf("默认状态回填分支的节点仍在画布上：%s（%q）", n.ID, n.Data.Nickname)
 		}
 	}
 	// The branch's route handle would survive on any leftover edge/condition.

@@ -102,8 +102,8 @@ func TestBuiltinFlowDeadlineFeedsSharedReminderGate(t *testing.T) {
 		Nodes []struct {
 			ID   string `json:"id"`
 			Data struct {
-				CustomTitle string `json:"customTitle"`
-				Parent      string `json:"parent"`
+				Nickname string `json:"nickname"`
+				Parent   string `json:"parent"`
 			} `json:"data"`
 		} `json:"nodes"`
 		Edges []struct {

@@ -24,13 +24,13 @@ type cycleDoc struct {
 		ID   string `json:"id"`
 		Type string `json:"type"`
 		Data struct {
-			Deprecated  bool     `json:"deprecated"`
-			PortOf      string   `json:"portOf"`
-			RepeatPort  bool     `json:"repeatPort"`
-			BreakPort   bool     `json:"breakPort"`
-			CustomTitle string   `json:"customTitle"`
-			Children    []string `json:"children"`
-			Parent      string   `json:"parent"`
+			Deprecated bool     `json:"deprecated"`
+			PortOf     string   `json:"portOf"`
+			RepeatPort bool     `json:"repeatPort"`
+			BreakPort  bool     `json:"breakPort"`
+			Nickname   string   `json:"nickname"`
+			Children   []string `json:"children"`
+			Parent     string   `json:"parent"`
 		} `json:"data"`
 	} `json:"nodes"`
 	Edges []struct {

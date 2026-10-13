@@ -28,8 +28,8 @@ import { useSpotlightKeys } from '@/components/node/search-spotlight';
 
 export interface ForeachData {
     title: string;
-    /** 用户自定义显示名（双击标题改名；只改显示，默认标题不动）。 */
-    customTitle?: string;
+    /** 用户自定义名称（双击标题改名；只改显示，默认标题不动；清空写空串回落默认名）。 */
+    nickname?: string;
     children: string[];
     /** 端口 slot（与编组同源，由组内端口节点实时派生；内置数组口也在这里，
      *  用 builtinArray 标记）。 */
@@ -90,7 +90,7 @@ export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) 
     // 或数组字段 → 都在头部闪。
     const spotlightKeys = useSpotlightKeys(id);
     const shotTitle = Boolean(
-        spotlightKeys?.some((k) => k === 'name' || k === 'title' || k === 'customTitle' || k === 'arrayField'),
+        spotlightKeys?.some((k) => k === 'name' || k === 'title' || k === 'nickname' || k === 'arrayField'),
     );
     const ui = nodeUIOf({ type: 'foreach', data });
     // 初始名（清空自定义名后回落的默认名）：循环容器 = Loop，foreach 容器 = foreach。
@@ -153,10 +153,10 @@ export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) 
                             className={cn('min-w-0 flex-1 cursor-text truncate px-1 text-left font-mono text-sm nodrag', shotTitle && 'search-flash')}
                             onDoubleClick={(e) => {
                                 e.stopPropagation();
-                                setDraftTitle(data.customTitle ?? initialTitle);
+                                setDraftTitle(data.nickname ?? initialTitle);
                                 setEditingTitle(true);
                             }}
-                            title={data.customTitle?.trim() ? `${initialTitle}（双击重命名）` : '双击重命名'}
+                            title={data.nickname?.trim() ? `${initialTitle}（双击重命名）` : '双击重命名'}
                         >
                             {ui.title}
                         </CardTitle>

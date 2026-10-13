@@ -416,7 +416,7 @@ export function scanUIOf(def: FunctionNode | undefined): NodeUI {
 /** containerUIOf 容器类节点的渲染契约（组 / foreach / 循环容器 / 触发器容器）。 */
 function containerUIOf(n: NodeLike): NodeUI {
     const d = (n.data ?? {}) as Record<string, unknown>;
-    const custom = typeof d.customTitle === 'string' ? d.customTitle.trim() : '';
+    const nickname = typeof d.nickname === 'string' ? d.nickname.trim() : '';
     const kind = nodeKindOf(n);
     const loop = Boolean(d.loopKind);
     const node = d.node as FunctionNode | undefined;
@@ -443,7 +443,7 @@ function containerUIOf(n: NodeLike): NodeUI {
     const outputs: NodeUIOutput[] = [];
     return {
         kind,
-        title: custom || defaultTitle,
+        title: nickname || defaultTitle,
         defaultTitle,
         name,
         description: node?.description,
@@ -474,7 +474,7 @@ export function nodeUIOf(n: NodeLike): NodeUI {
         ui.extraParams = extraParamsOf(n);
         return ui;
     }
-    const d = (n.data ?? {}) as { node?: FunctionNode; customTitle?: string };
+    const d = (n.data ?? {}) as { node?: FunctionNode; nickname?: string };
     const ui = scanUIOf(d.node);
     const extra = extraParamsOf(n);
     ui.extraParams = extra;
@@ -484,8 +484,8 @@ export function nodeUIOf(n: NodeLike): NodeUI {
         ui.configs = [...ui.configs, ...extra.filter(isConfigParamOf)];
         ui.inlineConfigs = [...ui.inlineConfigs, ...extra.filter(isConfigParamOf)];
     }
-    const custom = typeof d.customTitle === 'string' ? d.customTitle.trim() : '';
-    ui.title = custom || ui.defaultTitle;
+    const nickname = typeof d.nickname === 'string' ? d.nickname.trim() : '';
+    ui.title = nickname || ui.defaultTitle;
     return ui;
 }
 

@@ -27,10 +27,10 @@ type flowNodeData struct {
 		TriggerKind string `json:"triggerKind"`
 		PeriodParam string `json:"periodParam"`
 	} `json:"node"`
-	Title       string   `json:"title"`
-	CustomTitle string   `json:"customTitle"`
-	Children    []string `json:"children"`
-	ArrayField  string   `json:"arrayField"`
+	Title      string   `json:"title"`
+	Nickname   string   `json:"nickname"`
+	Children   []string `json:"children"`
+	ArrayField string   `json:"arrayField"`
 	// Role / TriggerKind / PeriodParam：容器 data 上直接携带的角色字段
 	// （与 data.node 上的同名扫描字段二选一，引擎两处都认——前端把扫描定义
 	// 挂在 data.node 上是主形态）。
@@ -492,8 +492,8 @@ func rawLabel(n flowNode) string {
 	if l := n.label(); l != "" {
 		return l
 	}
-	if n.Data.CustomTitle != "" {
-		return n.Data.CustomTitle
+	if n.Data.Nickname != "" {
+		return n.Data.Nickname
 	}
 	if n.Data.Title != "" {
 		return n.Data.Title

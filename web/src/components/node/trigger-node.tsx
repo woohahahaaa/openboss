@@ -33,8 +33,8 @@ import { useSpotlightKeys } from '@/components/node/search-spotlight';
 export interface TriggerData {
     /** 默认标题（触发器类型的显示名，如 Trigger: Timer）。 */
     title: string;
-    /** 用户自定义显示名（双击标题改名；只改显示，默认标题不动）。 */
-    customTitle?: string;
+    /** 用户自定义名称（双击标题改名；只改显示，默认标题不动；清空写空串回落默认名）。 */
+    nickname?: string;
     children: string[];
     /** 端口 slot（与编组同源，由容器内端口节点实时派生）。 */
     slots?: { inputs: GroupSlot[]; outputs: GroupSlot[] };
@@ -91,7 +91,7 @@ function TriggerHandle({ type, id }: { type: 'target' | 'source'; id: string }) 
 
 export function TriggerNode({ data, selected, id }: NodeProps<TriggerFlowNode>) {
     const spotlightKeys = useSpotlightKeys(id);
-    const shotTitle = Boolean(spotlightKeys?.some((k) => k === 'name' || k === 'title' || k === 'customTitle'));
+    const shotTitle = Boolean(spotlightKeys?.some((k) => k === 'name' || k === 'title' || k === 'nickname'));
     const [editingTitle, setEditingTitle] = useState(false);
     const [draftTitle, setDraftTitle] = useState('');
     const cancelTitleRef = useRef(false);
@@ -149,10 +149,10 @@ export function TriggerNode({ data, selected, id }: NodeProps<TriggerFlowNode>) 
                             className={cn('min-w-0 flex-1 cursor-text truncate px-1 text-left font-mono text-sm nodrag', shotTitle && 'search-flash')}
                             onDoubleClick={(e) => {
                                 e.stopPropagation();
-                                setDraftTitle(data.customTitle ?? ui.defaultTitle);
+                                setDraftTitle(data.nickname ?? ui.defaultTitle);
                                 setEditingTitle(true);
                             }}
-                            title={data.customTitle?.trim() ? `${ui.defaultTitle}（双击重命名）` : '双击重命名'}
+                            title={data.nickname?.trim() ? `${ui.defaultTitle}（双击重命名）` : '双击重命名'}
                         >
                             {ui.title}
                         </CardTitle>

@@ -301,7 +301,7 @@ func TestBuiltinFlowForeachTwoBranchCards(t *testing.T) {
 // TestBuiltinFlowTriggerScopes 钉住出厂画布的触发器容器：四个入口编组迁移成
 // Trigger: Eye Event / Trigger: Timer(30) / Trigger: Timer(1) ×2（会话巡检 +
 // 冷冻倒计时）容器；角色信息（role/triggerKind/periodParam）随扫描定义挂在
-// 容器 data.node 上，引擎按角色识别、不认名字；四个容器的 customTitle 按
+// 容器 data.node 上，引擎按角色识别、不认名字；四个容器的 nickname 按
 // 「入口 N」风格钉住；老的可放置触发节点已从画布消失。
 func TestBuiltinFlowTriggerScopes(t *testing.T) {
 	var doc struct {
@@ -310,7 +310,7 @@ func TestBuiltinFlowTriggerScopes(t *testing.T) {
 			Type string `json:"type"`
 			Data struct {
 				Title    string                     `json:"title"`
-				Custom   string                     `json:"customTitle"`
+				Nickname string                     `json:"nickname"`
 				Children []string                   `json:"children"`
 				Parent   string                     `json:"parent"`
 				Values   map[string]json.RawMessage `json:"values"`
@@ -364,8 +364,8 @@ func TestBuiltinFlowTriggerScopes(t *testing.T) {
 		if want.kind == "timer" && n.Data.Node.PeriodParam != "periodSeconds" {
 			t.Errorf("%s 的 periodParam = %q，want periodSeconds", want.id, n.Data.Node.PeriodParam)
 		}
-		if n.Data.Custom != want.title {
-			t.Errorf("%s 的 customTitle = %q，want %q", want.id, n.Data.Custom, want.title)
+		if n.Data.Nickname != want.title {
+			t.Errorf("%s 的 nickname = %q，want %q", want.id, n.Data.Nickname, want.title)
 		}
 		if n.Data.Parent != "" {
 			t.Errorf("%s 不能在别的容器里（parent=%q）", want.id, n.Data.Parent)

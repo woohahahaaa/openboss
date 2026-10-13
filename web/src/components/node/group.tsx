@@ -36,8 +36,8 @@ export interface GroupSlot {
 
 export interface GroupData {
     title: string;
-    /** 用户自定义名（清空即回初始标题 data.title）。 */
-    customTitle?: string;
+    /** 用户自定义名称（清空写空串即回初始标题 data.title）。 */
+    nickname?: string;
     children: string[];
     slots: { inputs: GroupSlot[]; outputs: GroupSlot[] };
     /** 只读复合节点：端口槽照常与外部一对一接线，但内部结构/配置/连线只可预览。 */
@@ -170,7 +170,7 @@ const accentDot = 'bg-emerald-400';
 export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
     // 搜索跳转的「命中字段」高亮（context 下发，不入 data）。
     const spotlightKeys = useSpotlightKeys(id);
-    const shotTitle = Boolean(spotlightKeys?.some((k) => k === 'name' || k === 'title' || k === 'customTitle'));
+    const shotTitle = Boolean(spotlightKeys?.some((k) => k === 'name' || k === 'title' || k === 'nickname'));
     const [editing, setEditing] = useState(false);
     // 改名用本地草稿（同 function-node）：输入中不重渲染，失焦才提交。
     const [draftTitle, setDraftTitle] = useState('');
@@ -228,7 +228,7 @@ export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
                                     ? undefined
                                     : (e) => {
                                           e.stopPropagation();
-                                          setDraftTitle(data.customTitle ?? data.title);
+                                          setDraftTitle(data.nickname ?? data.title);
                                           setEditing(true);
                                       }
                             }
