@@ -20,7 +20,10 @@ package nodelogic
 //
 //	@ui {
 //	  "name": "Trigger: Eye Event",
-//	  "description": "TriggerEyeEvent 是「Trigger: Eye Event」触发器容器类型：EYE 事件到达时点火运行容器内部的工作流（根成员）。事件数据包作为该次运行的上下文包，交给容器内的 Eye Event Info 节点输出。"
+//	  "description": "TriggerEyeEvent 是「Trigger: Eye Event」触发器容器类型：EYE 事件到达时点火运行容器内部的工作流（根成员）。事件数据包作为该次运行的上下文包，交给容器内的 Eye Event Info 节点输出。",
+//	  "layout": [
+//	    [{"key":"hint","component":"h2","text":"EYE 事件到达时点火；事件数据包交给容器内的 Eye Event Info 节点"}]
+//	  ]
 //	}
 func TriggerEyeEvent() {}
 
@@ -37,9 +40,9 @@ func TriggerEyeEvent() {}
 //	  "params": [
 //	    {"name":"periodSeconds","type":"int","hasDefault":true,"defaultText":"30","role":"config","help":"点火周期（秒）"}
 //	  ],
-//	  "widgets": {
-//	    "periodSeconds": "digits"
-//	  }
+//	  "layout": [
+//	    [{"key":"periodSeconds","component":"number","label":"点火周期（秒）","min":1,"default":30,"placeholder":"到期自动运行容器内工作流"}]
+//	  ]
 //	}
 func TriggerTimer(periodSeconds int) {}
 
@@ -50,7 +53,10 @@ func TriggerTimer(periodSeconds int) {}
 //
 //	@ui {
 //	  "name": "Eye Event Info",
-//	  "description": "EyeEventInfo：输出本次事件触发运行的上下文包（事件数据包：eventType / sessionID / agent / host / detail 等）。只有 Eye Event 触发器容器内部的这个节点能读到事件包——引擎在容器点火时把事件包作为运行上下文交给它，不塞给其它成员（它们拿到的是空包，按各自语义处理）。"
+//	  "description": "EyeEventInfo：输出本次事件触发运行的上下文包（事件数据包：eventType / sessionID / agent / host / detail 等）。只有 Eye Event 触发器容器内部的这个节点能读到事件包——引擎在容器点火时把事件包作为运行上下文交给它，不塞给其它成员（它们拿到的是空包，按各自语义处理）。",
+//	  "layout": [
+//	    [{"key":"out","component":"output","label":"事件数据包","type":"JSON"}]
+//	  ]
 //	}
 func EyeEventInfo() map[string]any {
 	return nil

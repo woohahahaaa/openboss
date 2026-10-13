@@ -17,6 +17,11 @@ import (
 //	  "params": [
 //	    {"name":"valueType","type":"string","hasDefault":true,"defaultText":"auto","role":"config","help":"值类型：auto 自动识别 / string 文本 / number 数值 / bool 布尔 / json JSON 对象","enum":["auto","string","number","bool","json"]},
 //	    {"name":"value","type":"string","hasDefault":false,"defaultText":"","role":"config","help":"值文本"}
+//	  ],
+//	  "layout": [
+//	    [{"key":"valueType","component":"dropdown","label":"值类型","options":["auto","string","number","bool","json"],"default":"auto"}],
+//	    [{"key":"value","component":"textarea","label":"值文本","rows":3,"placeholder":"auto：引号=字符串、裸数字=数值、true/false=布尔；json：填 JSON 对象"}],
+//	    [{"key":"out","component":"output","label":"常量值","type":"JSON"}]
 //	  ]
 //	}
 func Constant(valueType string, value string) map[string]any {

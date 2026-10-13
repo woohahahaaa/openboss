@@ -34,6 +34,12 @@ import (
 //	    {"name":"states","type":"string","hasDefault":true,"defaultText":"active;waiting","role":"config","help":"要比对的状态清单（分号分隔多候选，任一命中即算）；留空 = 零命中"},
 //	    {"name":"field","type":"string","hasDefault":true,"defaultText":"State","role":"config","help":"子会话记录里比对的字段名（支持点路径）"}
 //	  ],
+//	  "layout": [
+//	    [{"key":"data","component":"port","label":"上游数据","dir":"in"}],
+//	    [{"key":"states","component":"text","label":"状态清单","placeholder":"分号分隔多候选，任一命中即算；留空 = 零命中","default":"active;waiting"}],
+//	    [{"key":"field","component":"text","label":"比对字段","placeholder":"子会话记录里的字段名（支持点路径）","default":"State"}],
+//	    [{"key":"out","component":"output","label":"计数结果","type":"JSON"}]
+//	  ],
 //	  "promote": ["states"]
 //	}
 func ChildCheck(data map[string]any, states string, field string) map[string]any {

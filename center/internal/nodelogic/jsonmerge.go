@@ -14,6 +14,12 @@ import "strings"
 //	    {"name":"data","type":"map[string]any","hasDefault":false,"defaultText":"","role":"in","help":"上游整包 JSON（触发执行）"},
 //	    {"name":"field","type":"string","hasDefault":true,"defaultText":"State","role":"config","help":"并入的字段名（留空 = value）"},
 //	    {"name":"value","type":"string","hasDefault":false,"defaultText":"","role":"in","help":"外接值（通常接常量节点；不触发执行，执行时并入）"}
+//	  ],
+//	  "layout": [
+//	    [{"key":"data","component":"port","label":"上游数据","dir":"in"}],
+//	    [{"key":"field","component":"text","label":"并入字段","placeholder":"留空 = value","default":"State"}],
+//	    [{"key":"value","component":"port","label":"外接值","dir":"in"}],
+//	    [{"key":"out","component":"output","label":"合并结果","type":"JSON"}]
 //	  ]
 //	}
 func JsonMerge(data map[string]any, field string, value string) map[string]any {

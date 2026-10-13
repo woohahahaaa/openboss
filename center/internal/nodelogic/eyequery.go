@@ -33,6 +33,13 @@ import (
 //	  "outs": [
 //	    {"name":"items","help":"逐条结果（数组逐项投递：每元素一包，循环体内判断单条结果用）"},
 //	    {"name":"all","help":"整个结果数组（数组直传下游，如 Foreach 容器）"}
+//	  ],
+//	  "layout": [
+//	    [{"key":"data","component":"port","label":"上游数据","dir":"in"}],
+//	    [{"key":"arrayField","component":"text","label":"数组字段","placeholder":"包内「待查会话对象数组」字段名，支持点路径","default":"sessions"}],
+//	    [{"key":"sessionFields","component":"text","label":"会话字段","placeholder":"数组对象内三个身份键的字段名，分号分隔","default":"sessionID;agent;host"}],
+//	    [{"key":"items","component":"output","label":"逐条结果","type":"JSON"}],
+//	    [{"key":"all","component":"output","label":"整个结果数组","type":"数组"}]
 //	  ]
 //	}
 func QueryEye(data any, arrayField string, sessionFields string) []any {
