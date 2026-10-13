@@ -20,34 +20,18 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { AppIcon } from '@/components/node/AppIcon';
 import { FunctionNode, type FunctionFlowNode } from '@/components/node/function-node';
-import { paramDisplayLabel } from '@/components/node/param-labels';
 import { SearchSpotlightContext, type SearchSpotlightState } from '@/components/node/search-spotlight';
 import { GroupNode, type GroupData, type GroupFlowNode, type GroupSlot } from '@/components/node/group';
 import { ForeachNode } from '@/components/node/foreach-node';
+import { TriggerNode } from '@/components/node/trigger-node';
 import { GroupInputNode, GroupOutputNode, type PortNodeData } from '@/components/node/groupBoundary';
 import { AddNodeMenu } from '@/components/node/add-node-menu';
 import { condExternalHandles, condRuleNames } from '@/components/node/route-editor';
 import { FLOW_FEATURES, hasRequiredCanvasFeatures, isCompatibleLayoutV, LAYOUT_VERSION } from '@/components/node/layout';
 import { edgeTypeMismatch } from '@/components/node/port-types';
 import { detectCycleEdgeIds } from '@/components/node/cycle-check';
-import {
-    allExposeIds,
-    containerExposed,
-    entryLinkCount,
-    exposeIdOf,
-    exposedParamsOf,
-    linkIssues,
-    nextExposeId,
-    nodeLabelOf,
-    nodeParentId,
-    paramValues,
-    remapExposedForCopy,
-    resolveExpose,
-    valueText,
-    widgetTypeOf,
-    type ExposedParam,
-    type ParamValue,
-} from '@/components/node/link-check';
+import { paramValues, valueText, type ParamValue } from '@/components/node/link-check';
+import { derivedParamsOf, inTriggerScope, isContainerNode, isTriggerContainer, nodeUIOf } from '@/components/node/node-ui';
 import { VersionsManager } from '@/components/node/VersionsManager';
 import {
     Dialog,
@@ -67,6 +51,7 @@ const nodeTypes = {
     function: FunctionNode,
     group: GroupNode,
     foreach: ForeachNode,
+    trigger: TriggerNode,
     'group-input': GroupInputNode,
     'group-output': GroupOutputNode,
 };
@@ -75,24 +60,6 @@ const defaultEdgeOptions = {
     type: 'bezier',
     style: { strokeWidth: 1.5 },
 };
-
-/** 循环容器自身参数的「声明」替身：容器没有扫描函数定义（data.node），但
- *  maxLoops / breakCondition 有固定的控件形态与默认值（与 loop.go 的
- *  @config 注释、卡片控件一致）——提升到父级面板时按这张表渲染，给出数字框
- *  而不是默认的文本框。 */
-const CONTAINER_PARAM_DECLS: Record<string, ParamInfo> = {
-    maxLoops: { name: 'maxLoops', type: 'int', hasDefault: true, defaultText: '10', role: 'config' },
-    breakCondition: { name: 'breakCondition', type: 'string', hasDefault: false, defaultText: '', role: 'config' },
-};
-
-/** declaredParamOf 取参数的扫描声明；循环容器自身参数用替身表（容器节点
- *  data.node 为空，但它的循环配置同样是可提升到父级的参数）。 */
-function declaredParamOf(n: Node, param: string): ParamInfo | undefined {
-    const hit = ((n.data as { node?: ScannedNode }).node?.params ?? []).find((p) => p.name === param);
-    if (hit) return hit;
-    if (n.type === 'foreach' && (n.data as { loopKind?: boolean }).loopKind) return CONTAINER_PARAM_DECLS[param];
-    return undefined;
-}
 
 // Session Sheet 新节点预置默认筛选（与后端 locateFrom 缺省一致：三键定位）；
 // 已有「匹配字段」配置的（存档恢复/克隆）不覆盖。
@@ -136,13 +103,14 @@ function instancePath(nodes: Node[], id: string): string {
     let cur = byId.get(id);
     while (cur && !seen.has(cur.id)) {
         seen.add(cur.id);
-        const d = cur.data as { title?: string; node?: { name?: string }; parent?: string; customTitle?: string };
+        const d = cur.data as { title?: string; node?: { name?: string; role?: string }; triggerKind?: string; parent?: string; customTitle?: string; loopKind?: boolean };
         const raw = normalizeInstanceId(cur.id);
         const custom = d.customTitle?.trim();
         if (cur.type === 'group') {
             segs.unshift(`${custom || d.title || raw}（${raw}）`);
-        } else if (cur.type === 'foreach') {
-            const initial = (d as { loopKind?: boolean }).loopKind ? 'Loop' : 'Foreach';
+        } else if (cur.type === 'foreach' || cur.type === 'trigger') {
+            const trig = isTriggerContainer(cur);
+            const initial = trig ? d.node?.name ?? 'Trigger' : d.loopKind ? 'Loop' : 'Foreach';
             segs.unshift(`${custom || initial}（${raw}）`);
         } else {
             const base = raw.replace(/#\d+$/, '');
@@ -229,6 +197,7 @@ const edgeSeq = useRef(0);
     const portSeq = useRef(0);
     const foreachSeq = useRef(0);
     const loopSeq = useRef(0);
+    const triggerSeq = useRef(0);
     // 画布持久化：后端是唯一存储（localStorage 不参与），所有浏览器/机器共享同一份。
     const FLOW_URL = '/api/ui/topology/flow';
     const DEFAULT_FLOW_URL = '/api/ui/topology/default-flow';
@@ -286,6 +255,26 @@ const edgeSeq = useRef(0);
             configCommitPending.current = false;
         }, 1200);
     };
+    // 触发器容器（画布类型 trigger）的重建数据：children 归一、周期值从
+    // data.periodSeconds 兜底搬进 values[periodParam]（画布数据契约的权威位，
+    // 引擎按 values 取值）、回调重挂。hydrateNodes 与 applyRestored 共用。
+    const rebuildTriggerData = (fid: string, d: Record<string, unknown>): Record<string, unknown> => {
+        const def = d.node as ScannedNode | undefined;
+        const periodParam = def?.periodParam || 'periodSeconds';
+        const values = { ...((d.values as Record<string, ParamValue>) ?? {}) };
+        const mirror = d.periodSeconds;
+        if (mirror !== undefined && mirror !== null && values[periodParam] === undefined) {
+            values[periodParam] = String(mirror);
+        }
+        return {
+            ...d,
+            children: (Array.isArray(d.children) ? d.children : []) as string[],
+            values,
+            onUngroup: (gId: string) => ungroupById(gId),
+            onRename: (gId: string, title: string) => renameNodeTitle(gId, title),
+            onConfigChange: (param: string, value: string) => setTriggerValue(fid, param, value),
+        };
+    };
     // 快照恢复：节点重建回调（与存档恢复同一套逻辑，集中成 hydrateNodes）。
     // 注意：回调函数在运行时才被调用，闭包可引用后声明的操作函数，故用普通函数。
     const hydrateNodes = (snap: { nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> }) => {
@@ -329,18 +318,23 @@ const edgeSeq = useRef(0);
             if (n.type === 'foreach') {
                 const fid = n.id as string;
                 const loop = Boolean((d as { loopKind?: boolean }).loopKind);
+                const trigger = isTriggerContainer(n as unknown as Node);
                 return {
                     ...n,
                     zIndex: 1,
                     data: {
                         ...d,
                         children: (Array.isArray(d.children) ? d.children : []) as string[],
-                        arrayField: (typeof d.arrayField === 'string' ? d.arrayField : 'items') as string,
+                        ...(trigger
+                            ? {}
+                            : { arrayField: (typeof d.arrayField === 'string' ? d.arrayField : 'items') as string }),
                         onUngroup: (gId: string) => ungroupById(gId),
                         onRename: (gId: string, title: string) => renameNodeTitle(gId, title),
-                        onConfigChange: loop
-                            ? (param: string, value: string) => setLoopValue(fid, param, value)
-                            : (param: string, value: string) => setForeachField(fid, param, value),
+                        onConfigChange: trigger
+                            ? (param: string, value: string) => setTriggerValue(fid, param, value)
+                            : loop
+                              ? (param: string, value: string) => setLoopValue(fid, param, value)
+                              : (param: string, value: string) => setForeachField(fid, param, value),
                     },
                 };
             }
@@ -356,6 +350,9 @@ const edgeSeq = useRef(0);
                         onRename: (label: string) => renamePort(pd.portOf, pd.dir, pid, label),
                     },
                 };
+            }
+            if (n.type === 'trigger') {
+                return { ...n, zIndex: 1, data: rebuildTriggerData(n.id as string, d) };
             }
             return n;
         });
@@ -622,7 +619,7 @@ const edgeSeq = useRef(0);
             if (set.has(id)) return;
             set.add(id);
             const n = map.get(id);
-            if (n && (n.type === 'group' || n.type === 'foreach') && id === focusTop) {
+            if (n && isContainerNode(n) && id === focusTop) {
                 for (const c of (n.data as unknown as GroupData).children) walk(c);
             }
         };
@@ -754,158 +751,7 @@ const edgeSeq = useRef(0);
         );
     };
 
-    // ===== 编组参数提升（Promote / Expose to Parent）=====
-    // 暴露项挂在容器面板上（data.exposed[]），内部参数换成 {"$expose":id} 链接
-    // 对象；引擎执行期沿 data.parent 上溯解析（见 base/expose.go）。这里只做
-    // 画布侧的写值：暴露 / 取消暴露 / 面板改值改名 / 删除暴露项。
-    const [exposeFlash, setExposeFlash] = useState<{ containerId: string; exposeId: string } | null>(null);
-    useEffect(() => {
-        if (!exposeFlash) return;
-        const t = window.setTimeout(() => setExposeFlash(null), 2400);
-        return () => window.clearTimeout(t);
-    }, [exposeFlash]);
-    // focusLevelOf 切到某个容器的「卡片层」：展开它所在的层级并选中它，
-    // 让「跳转到父级 / 刚暴露的父级面板」立刻可见。
-    const focusLevelOf = (containerId: string) => {
-        const chain: string[] = [];
-        let cur = nodesRef.current.find((n) => n.id === containerId);
-        const seen = new Set<string>();
-        while (cur && !seen.has(cur.id)) {
-            seen.add(cur.id);
-            const pid = nodeParentId(cur);
-            if (!pid) break;
-            chain.unshift(pid);
-            cur = nodesRef.current.find((n) => n.id === pid);
-        }
-        setFocusStack(chain);
-        setNodes((prev) => prev.map((n) => (n.selected === (n.id === containerId) ? n : { ...n, selected: n.id === containerId })));
-    };
-    // 暴露到父级：用当前值（无值则参数声明默认值）+ 类型/enum/help 生成暴露项。
-    const exposeParam = (nodeId: string, param: string) => {
-        if (lockedFocusRef.current) return;
-        const n = nodesRef.current.find((x) => x.id === nodeId);
-        const pid = nodeParentId(n);
-        if (!n || !pid) {
-            pushNotification({ text: '该节点不在编组/容器里：先把它放进编组，才能暴露到父级面板', kind: 'error' });
-            return;
-        }
-        const declared = declaredParamOf(n, param);
-        const cur = valueText(paramValues(n)[param]);
-        const def = declared?.hasDefault ? declared.defaultText : '';
-        const exposeId = nextExposeId(allExposeIds(nodesRef.current));
-        const entry: ExposedParam = {
-            id: exposeId,
-            label: `${nodeLabelOf(n)}·${paramDisplayLabel((n.data as { node?: ScannedNode }).node?.name, param)}`,
-            type: widgetTypeOf(declared),
-            value: cur !== '' ? cur : def,
-            ...(declared?.enum && declared.enum.length > 0 ? { enum: declared.enum } : {}),
-            ...(declared?.help ? { help: declared.help } : {}),
-            default: def,
-            src: { node: nodeId, param },
-        };
-        commitEditHistory();
-        setNodes((prev) =>
-            prev.map((x) => {
-                if (x.id === pid) {
-                    return { ...x, data: { ...x.data, exposed: [...containerExposed(x), entry] } };
-                }
-                if (x.id === nodeId) {
-                    return {
-                        ...x,
-                        data: { ...x.data, values: { ...paramValues(x), [param]: { $expose: exposeId } } },
-                    };
-                }
-                return x;
-            }),
-        );
-        focusLevelOf(pid);
-        setExposeFlash({ containerId: pid, exposeId });
-        pushNotification({ text: `已暴露到父级「${nodeLabelOf(nodesRef.current.find((x) => x.id === pid))}」面板`, kind: 'success' });
-    };
-    // 取消暴露：把父级当前值写回字面量、解除本节点的链接；若没有别的节点还
-    // 引用这条暴露项，把它从父级面板上删掉（否则保留）。
-    const unexposeParam = (nodeId: string, param: string) => {
-        if (lockedFocusRef.current) return;
-        const n = nodesRef.current.find((x) => x.id === nodeId);
-        const exposeId = exposeIdOf(paramValues(n)[param]);
-        if (!exposeId) return;
-        const hit = resolveExpose(nodesRef.current, nodeId, exposeId);
-        const declared = n ? declaredParamOf(n, param) : undefined;
-        const literal = hit ? (hit.entry.value ?? '') : declared?.hasDefault ? declared.defaultText : '';
-        const ownerId = hit?.owner.id;
-        commitEditHistory();
-        setNodes((prev) => {
-            const others = entryLinkCount(prev.filter((x) => x.id !== nodeId), exposeId);
-            return prev.map((x) => {
-                if (x.id === nodeId) {
-                    return { ...x, data: { ...x.data, values: { ...paramValues(x), [param]: literal } } };
-                }
-                if (ownerId && others === 0 && x.id === ownerId) {
-                    return { ...x, data: { ...x.data, exposed: containerExposed(x).filter((e) => e.id !== exposeId) } };
-                }
-                return x;
-            });
-        });
-        pushNotification({ text: hit ? '已取消暴露：父级当前值已写回本节点' : '已取消暴露（父级已无该暴露项）', kind: 'success' });
-    };
-    // 父级面板改值：值归容器所有，写进 data.exposed[].value。
-    const setExposeValue = (containerId: string, exposeId: string, value: string) => {
-        if (lockedFocusRef.current) return;
-        commitEditHistory();
-        setNodes((prev) =>
-            prev.map((x) =>
-                x.id === containerId
-                    ? {
-                          ...x,
-                          data: {
-                              ...x.data,
-                              exposed: containerExposed(x).map((e) => (e.id === exposeId ? { ...e, value } : e)),
-                          },
-                      }
-                    : x,
-            ),
-        );
-    };
-    // 父级面板改label：只改面板显示名（不回头改内部节点）。
-    const setExposeLabel = (containerId: string, exposeId: string, label: string) => {
-        if (lockedFocusRef.current) return;
-        commitEditHistory();
-        setNodes((prev) =>
-            prev.map((x) =>
-                x.id === containerId
-                    ? {
-                          ...x,
-                          data: {
-                              ...x.data,
-                              exposed: containerExposed(x).map((e) => (e.id === exposeId ? { ...e, label } : e)),
-                          },
-                      }
-                    : x,
-            ),
-        );
-    };
-    // 删除暴露项：所有引用它的内部参数都写回当前值（回落到字面量），再删条目。
-    const removeExpose = (containerId: string, exposeId: string) => {
-        if (lockedFocusRef.current) return;
-        const owner = nodesRef.current.find((x) => x.id === containerId);
-        const entry = containerExposed(owner).find((e) => e.id === exposeId);
-        const literal = entry?.value ?? '';
-        commitEditHistory();
-        setNodes((prev) =>
-            prev.map((x) => {
-                if (x.id === containerId) {
-                    return { ...x, data: { ...x.data, exposed: containerExposed(x).filter((e) => e.id !== exposeId) } };
-                }
-                const values = paramValues(x);
-                const linked = Object.entries(values).filter(([, v]) => exposeIdOf(v) === exposeId);
-                if (linked.length === 0) return x;
-                const next = { ...values };
-                for (const [param] of linked) next[param] = literal;
-                return { ...x, data: { ...x.data, values: next } };
-            }),
-        );
-        pushNotification({ text: `已删除暴露参数 ${entry?.label ?? exposeId}：引用它的参数已写回当前值`, kind: 'success' });
-    };
+    // ===== 组内部视图 =====
 
     // 组内部视图：端口节点与成员一起显示；并投影「外部入边」→ 端口节点的 ext 口，
     // 让组内一眼看到外部数据从哪根进线注入。
@@ -943,59 +789,55 @@ const edgeSeq = useRef(0);
                 }
                 return n;
             }
-            if (n.type !== 'group' && n.type !== 'foreach') {
+            // 红描边判定：祖先链里没有触发器容器（触发器容器本身不标；端口节点
+            // 不参与执行，也不标）。顶层散节点 = 不在任何触发器内 → 不会执行。
+            const outsideTrigger = !isTriggerContainer(n) && !inTriggerScope(nodes, n);
+            if (!isContainerNode(n)) {
                 if (n.type !== 'function') return n;
-                // 函数节点：被提升到父级的参数投影成只读链接块 + 右键菜单动作。
+                // 函数节点：红描边 + 通用节点的「＋ 输入」写入口（仅 role=generic 显示按钮）。
                 return {
                     ...n,
                     data: {
                         ...n.data,
-                        exposed: exposedParamsOf(nodes, n),
-                        hasParent: !!nodeParentId(n),
-                        onExposeParam: (param: string) => exposeParam(n.id, param),
-                        onUnexposeParam: (param: string) => unexposeParam(n.id, param),
-                        onFocusParent: () => {
-                            const pid = nodeParentId(n);
-                            if (pid) focusLevelOf(pid);
-                        },
+                        outsideTrigger,
+                        onAddInputRow: () => addInputRow(n.id),
                     },
                 };
             }
             const gid = n.id;
-            return {
-                ...n,
-                data: {
-                    ...n.data,
-                    slots: groupSlots.get(gid) ?? { inputs: [], outputs: [] },
-                    onAddPort: (g: string, dir: 'in' | 'out') => addPort(g, dir),
-                    onRemovePort: (g: string, dir: 'in' | 'out', slotId: string) => removePort(g, dir, slotId),
-                    onRenamePort: (g: string, dir: 'in' | 'out', slotId: string, label: string) =>
-                        renamePort(g, dir, slotId, label),
-                    onSetLocked: (g: string, locked: boolean) => setGroupLocked(g, locked),
-                    // 容器自身参数（循环配置 maxLoops / breakCondition）的提升：
-                    // 与内部成员同一套机制，来源是容器自己——嵌套容器提升到
-                    // 父容器（编组/容器）的面板上；顶层容器没有父级可暴露，
-                    // 菜单由 ownHasParent 隐藏（见 foreach-node）。
-                    ownExposed: exposedParamsOf(nodes, n),
-                    ownHasParent: !!nodeParentId(n),
-                    onExposeOwnParam: (param: string) => exposeParam(gid, param),
-                    onUnexposeOwnParam: (param: string) => unexposeParam(gid, param),
-                    onFocusParent: () => {
-                        const pid = nodeParentId(n);
-                        if (pid) focusLevelOf(pid);
-                    },
-                    // 面板上的暴露参数（编组参数提升的父级一侧）。
-                    exposed: containerExposed(n),
-                    exposeLinkCount: (id: string) => entryLinkCount(nodes, id),
-                    exposeFlash: exposeFlash && exposeFlash.containerId === gid ? exposeFlash.exposeId : undefined,
-                    onExposeValueChange: (id: string, value: string) => setExposeValue(gid, id, value),
-                    onExposeLabelChange: (id: string, label: string) => setExposeLabel(gid, id, label),
-                    onExposeRemove: (id: string) => removeExpose(gid, id),
-                },
+            const trigger = isTriggerContainer(n);
+            const loop = n.type === 'foreach' && !!(n.data as { loopKind?: boolean }).loopKind;
+            const data = {
+                ...n.data,
+                slots: groupSlots.get(gid) ?? { inputs: [], outputs: [] },
+                outsideTrigger,
+                onAddPort: (g: string, dir: 'in' | 'out') => addPort(g, dir),
+                onRemovePort: (g: string, dir: 'in' | 'out', slotId: string) => removePort(g, dir, slotId),
+                onRenamePort: (g: string, dir: 'in' | 'out', slotId: string, label: string) =>
+                    renamePort(g, dir, slotId, label),
+                ...(n.type === 'group' ? { onSetLocked: (g: string, locked: boolean) => setGroupLocked(g, locked) } : {}),
+                ...(trigger
+                    ? {
+                          onConfigChange: (param: string, value: string) => setTriggerValue(gid, param, value),
+                          onUngroup: (gId: string) => ungroupById(gId),
+                          onRename: (gId: string, title: string) => renameNodeTitle(gId, title),
+                      }
+                    : loop
+                      ? { onConfigChange: (param: string, value: string) => setLoopValue(gid, param, value) }
+                      : {}),
+                // 自动推导的「内部参数」：直接成员的配置参数（与成员自己的
+                // 配置区同源），改值直写成员；无需画布手写任何提升条目。
+                derivedParams: derivedParamsOf(nodes, n),
+                onDerivedParamChange: (memberId: string, param: string, value: string) =>
+                    setMemberConfig(memberId, param, value),
             };
+            // 触发器容器渲染投影：画布形态（foreach + role=trigger，引擎与已
+            // 迁移画布的形态）在渲染层映射成 type:"trigger"，走触发器卡片样式。
+            // 只影响渲染——state 与落盘仍保持画布原形态。
+            return trigger && n.type !== 'trigger' ? { ...n, type: 'trigger', data } : { ...n, data };
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [displayedNodes, groupSlots, nodes, exposeFlash]);
+    }, [displayedNodes, groupSlots, nodes]);
 
     const renderedEdges = useMemo<Edge[]>(
         () => (focusTop ? [...displayedEdges, ...portInjectionEdges] : displayedEdges),
@@ -1003,9 +845,6 @@ const edgeSeq = useRef(0);
     );
     // 非法自循环检测（全图口径：跨层级也要能发现环）：落在环上的边 id 集合。
     const cycleEdgeIds = useMemo(() => detectCycleEdgeIds(nodes, edges), [nodes, edges]);
-    // 暴露链接完整性（编组参数提升）：悬空 id / 类型不匹配 / 循环提升。
-    // 悬空按参数声明默认值回落（画布照跑），循环提升由后端拒绝执行。
-    const linkIssueList = useMemo(() => linkIssues(nodes), [nodes]);
     // 粗粒度类型校验：上下游线型不匹配（数组 ↔ 整包）的边标红；自循环链路的
     // 边一并标红（edge-cycle）。
     const validatedEdges = useMemo<Edge[]>(() => {
@@ -1036,7 +875,7 @@ const edgeSeq = useRef(0);
     const groupChildrenOfSelected = useMemo(() => {
         const out = new Set<string>();
         for (const n of nodes) {
-            if ((n.type === 'group' || n.type === 'foreach') && selectedIds.has(n.id)) {
+            if (isContainerNode(n) && selectedIds.has(n.id)) {
                 for (const c of (n.data as unknown as GroupData).children) out.add(c);
             }
         }
@@ -1090,6 +929,7 @@ const edgeSeq = useRef(0);
             const d = (n?.data ?? {}) as unknown as { title?: string; customTitle?: string; loopKind?: boolean };
             const custom = d.customTitle?.trim();
             if (custom) return custom;
+            if (n && isTriggerContainer(n)) return nodeUIOf(n).defaultTitle;
             if (n?.type === 'foreach') return d.loopKind ? 'Loop' : 'Foreach';
             return d.title ?? fid;
         });
@@ -1101,6 +941,9 @@ const edgeSeq = useRef(0);
             // 面板隐藏节点（@hidden）不进添加菜单；扫描结果里保留它们，
             // 历史画布照常还原与执行。
             if (n.hidden) continue;
+            // 触发器容器类型（role=trigger）单独走置顶的「触发器」分组，
+            // 不混进按文件的常规列表。
+            if (n.role === 'trigger') continue;
             const list = groups.get(n.filePath) ?? [];
             list.push(n);
             groups.set(n.filePath, list);
@@ -1141,6 +984,13 @@ const edgeSeq = useRef(0);
         return sorted;
     }, [scanned]);
 
+    // 触发器容器类型（role=trigger）：添加菜单的固定置顶分组（与编组端口同样
+    // 特殊处理）。类型来自扫描定义——不放前端副本。
+    const triggerDefs = useMemo(() => {
+        const cmp = (a: string, b: string) => a.localeCompare(b, 'zh-CN-u-co-pinyin');
+        return scanned.filter((n) => n.role === 'trigger' && !n.hidden).sort((a, b) => cmp(a.name, b.name));
+    }, [scanned]);
+
     const removeNode = useCallback((id: string) => {
         if (lockedFocusRef.current) return;
         commitHistory();
@@ -1157,7 +1007,7 @@ const edgeSeq = useRef(0);
         const ids = new Set(sel.map((n) => n.id));
         // 选中组/容器时连带把组内成员与端口节点一起删除（整组删除）。
         for (const n of sel) {
-            if (n.type === 'group' || n.type === 'foreach') {
+            if (isContainerNode(n)) {
                 for (const c of (n.data as unknown as GroupData).children) ids.add(c);
                 for (const p of nodes) if (portOf(p) === n.id) ids.add(p.id);
             }
@@ -1166,8 +1016,10 @@ const edgeSeq = useRef(0);
         setEdges((prev) => prev.filter((e) => !ids.has(e.source) && !ids.has(e.target)));
     }, [nodes, commitHistory]);
 
-    const setConfig = useCallback((nodeId: string, param: string, value: string) => {
-        if (lockedFocusRef.current) return;
+    // writeConfigValue 配置值的写本体：写进 data.values；条件判断节点顺带刷新
+    // 出口把手并清掉指向失效外接口的连线。函数卡片配置区（setConfig）与容器
+    // 「内部参数」自动推导区（setMemberConfig）共用同一条写路径。
+    const writeConfigValue = useCallback((nodeId: string, param: string, value: string) => {
         commitEditHistory();
         setNodes((prev) =>
             prev.map((n) => {
@@ -1193,6 +1045,16 @@ const edgeSeq = useRef(0);
             }),
         );
     }, []);
+    const setConfig = useCallback((nodeId: string, param: string, value: string) => {
+        if (lockedFocusRef.current) return;
+        writeConfigValue(nodeId, param, value);
+    }, [writeConfigValue]);
+    // setMemberConfig 容器「内部参数」推导区的写入口：锁定的容器冻结的是成员
+    // 自身的面板与结构，推导区正是锁定时唯一允许的编辑路径（提升参数的等价物）
+    // ——因此不吃 lockedFocus 的闸；成员卡片随之显示新值。
+    const setMemberConfig = useCallback((nodeId: string, param: string, value: string) => {
+        writeConfigValue(nodeId, param, value);
+    }, [writeConfigValue]);
 
     // Session Sheet：显式切换 读取/写入/删除。模式同步写进「操作」配置（引擎
     // 读得到）；字段与值原样保留，切回读写模式时行数据仍在。
@@ -1241,16 +1103,66 @@ const edgeSeq = useRef(0);
         );
     }, [commitEditHistory]);
 
-    // 任意节点自定义显示名（函数节点 / foreach / loop）：存 data.customTitle，
-    // 只改显示不动 node.name——引擎分派、端口推导、默认图约定都照旧。
-    // 空名 = 恢复默认名（清掉 customTitle，卡片回落到 node.name / data.title）。
+    // 触发器容器的配置值（Timer 周期）：写 data.values[param]（与 function 节点
+    // 同一套写路径），并把周期镜像到 data.periodSeconds（画布数据契约字段，
+    // 外部按它读取；权威值仍在 values 里）。
+    const setTriggerValue = useCallback((nodeId: string, param: string, value: string) => {
+        if (lockedFocusRef.current) return;
+        commitEditHistory();
+        setNodes((prev) =>
+            prev.map((n) => {
+                if (n.id !== nodeId) return n;
+                const d = n.data as Record<string, unknown>;
+                const values = { ...((d.values as Record<string, ParamValue>) ?? {}), [param]: value };
+                const periodParam = (d.node as ScannedNode | undefined)?.periodParam ?? 'periodSeconds';
+                const mirror = param === periodParam ? { periodSeconds: value } : {};
+                return { ...n, data: { ...d, values, ...mirror } };
+            }),
+        );
+    }, [commitEditHistory]);
+
+    // 通用节点（扫描定义 role=generic）追加一行自定义输入：写进实例定义快照
+    // （data.extraParams，随画布落盘、与扫描定义分开存放）与值表——函数下次
+    // 执行经由 data.values 看到它。固定 Go 节点的业务参数不允许凭空新增，
+    // 所以只有 role=generic 的节点卡片会出现「＋ 输入」按钮。
+    const addInputRow = (nodeId: string) => {
+        commitEditHistory();
+        setNodes((prev) =>
+            prev.map((n) => {
+                if (n.id !== nodeId) return n;
+                const d = n.data as Record<string, unknown>;
+                const declared = ((d.node as ScannedNode | undefined)?.params ?? []).map((p) => p.name);
+                const extra = Array.isArray(d.extraParams) ? ([...(d.extraParams as ParamInfo[])] as ParamInfo[]) : [];
+                const used = new Set([...declared, ...extra.map((p) => p.name)]);
+                let i = extra.length + 1;
+                let name = `input${i}`;
+                while (used.has(name)) {
+                    i += 1;
+                    name = `input${i}`;
+                }
+                const decl: ParamInfo = { name, type: 'string', hasDefault: false, defaultText: '', role: 'in', help: '用户添加的输入行' };
+                return {
+                    ...n,
+                    data: {
+                        ...d,
+                        extraParams: [...extra, decl],
+                        values: { ...paramValues(n), [name]: '' },
+                    },
+                };
+            }),
+        );
+    };
+
+    // 任意节点自定义显示名（函数节点 / foreach / loop / 触发器容器）：存
+    // data.customTitle，只改显示不动 node.name——引擎分派、端口推导、默认图
+    // 约定都照旧。空名 = 恢复默认名（清掉 customTitle）。
     const renameNodeTitle = useCallback((id: string, title: string) => {
         if (lockedFocusRef.current || isLockedById(id)) return;
         const clean = title.trim();
         commitEditHistory();
         setNodes((prev) =>
             prev.map((n) => {
-                if (n.id !== id || (n.type !== 'function' && n.type !== 'foreach')) return n;
+                if (n.id !== id || (n.type !== 'function' && n.type !== 'foreach' && n.type !== 'trigger')) return n;
                 const data = { ...n.data };
                 if (clean) data.customTitle = clean;
                 else delete data.customTitle;
@@ -1305,7 +1217,7 @@ const edgeSeq = useRef(0);
                 // 整组拖动/删除时随之联动（否则只在顶层冒出）。
                 return prev
                     .map((n) =>
-                        n.id === gid && (n.type === 'group' || n.type === 'foreach')
+                        n.id === gid && isContainerNode(n)
                             ? { ...n, data: { ...n.data, children: [...(n.data as unknown as GroupData).children, id] } }
                             : n,
                     )
@@ -1359,7 +1271,7 @@ const edgeSeq = useRef(0);
             const { ports } = materializeContainerPorts(id, pos, [], []);
             return prev
                 .map((n) =>
-                    n.id === gid && (n.type === 'group' || n.type === 'foreach')
+                    n.id === gid && isContainerNode(n)
                         ? { ...n, data: { ...n.data, children: [...(n.data as unknown as GroupData).children, id] } }
                         : n,
                 )
@@ -1411,11 +1323,71 @@ const edgeSeq = useRef(0);
             if (!gid) return [...prev, node, ...ports];
             return prev
                 .map((n) =>
-                    n.id === gid && (n.type === 'group' || n.type === 'foreach')
+                    n.id === gid && isContainerNode(n)
                         ? { ...n, data: { ...n.data, children: [...(n.data as unknown as GroupData).children, id] } }
                         : n,
                 )
                 .concat([node, ...ports]);
+        });
+    };
+
+    // 新建一个触发器容器（Trigger Scope）：工作流的根，按自身类型点火
+    // （Timer 周期 / Eye Event 事件）。画布落点形态与已迁移的默认画布、引擎
+    // 一致：**foreach 画布节点 + data.node（role=trigger / triggerKind /
+    // periodParam）**；前端渲染层把它投影成触发器卡片（见 groupNodesWithSlots
+    // 的 renderType 映射）。位置与 addNode 同规则；若当前在某容器内部，触发器
+    // 作为该容器的成员落进去（结构上支持，语义上触发器是根——顶层才是常规位）。
+    const addTrigger = (def: ScannedNode) => {
+        if (lockedFocusRef.current) return;
+        commitHistory();
+        setNodes((prev) => {
+            const used = new Set(prev.map((n) => n.id));
+            triggerSeq.current += 1;
+            let id = `trigger-${triggerSeq.current}`;
+            while (used.has(id)) {
+                triggerSeq.current += 1;
+                id = `trigger-${triggerSeq.current}`;
+            }
+            const pos =
+                addMenu?.mode === 'cursor'
+                    ? screenToFlowPosition({ x: addMenu.x, y: addMenu.y })
+                    : (() => {
+                          let maxBottom = 0;
+                          for (const n of prev) maxBottom = Math.max(maxBottom, n.position.y);
+                          return { x: 20 + (prev.length % 3) * 400, y: maxBottom + 340 };
+                      })();
+            const gid = focusTop ?? undefined;
+            const isTimer = def.triggerKind === 'timer';
+            const periodParam = def.periodParam || 'periodSeconds';
+            const periodDefault = (def.params ?? []).find((p) => p.name === periodParam)?.defaultText ?? '';
+            const node: Node = {
+                id,
+                type: 'foreach' as const,
+                zIndex: 1,
+                position: pos,
+                data: {
+                    title: def.name,
+                    // 角色镜像到 data 顶层（引擎两处都认；主形态在 data.node）。
+                    role: def.role ?? 'trigger',
+                    triggerKind: def.triggerKind ?? 'event',
+                    // 扫描定义快照：角色/参数表（周期控件的声明、溯源都读它）。
+                    node: def,
+                    children: [],
+                    values: isTimer ? { [periodParam]: periodDefault } : {},
+                    // 周期镜像字段（外部读取用；权威值在 values[periodParam]）。
+                    ...(isTimer ? { periodSeconds: periodDefault } : {}),
+                    ...(gid ? { parent: gid } : {}),
+                    onConfigChange: (param: string, value: string) => setTriggerValue(id, param, value),
+                },
+            };
+            if (!gid) return [...prev, node];
+            return prev
+                .map((n) =>
+                    n.id === gid && isContainerNode(n)
+                        ? { ...n, data: { ...n.data, children: [...(n.data as unknown as GroupData).children, id] } }
+                        : n,
+                )
+                .concat([node]);
         });
     };
 
@@ -1612,28 +1584,15 @@ const edgeSeq = useRef(0);
         commitHistory();
         const portNodes = nodes.filter((n) => portOf(n) === gid);
         const portIds = new Set(portNodes.map((n) => n.id));
-        // 解散后成员不再在这个容器内部：面板上的暴露参数写回当前值（字面量），
-        // 免得留下悬空链接。
-        const dissolved = new Map(containerExposed(nodes.find((n) => n.id === gid)).map((e) => [e.id, e.value ?? '']));
+        // 解散后成员不再在这个容器内部：只把直属成员的 parent 摘掉（成员自己的
+        // 配置值原样保留——迁移期残留的 {"$expose":…} 值只读展示，不在这里改写）。
         setNodes((prev) =>
             prev
                 .filter((n) => n.id !== gid && !portIds.has(n.id))
                 .map((n) => {
                     const parent = (n.data as { parent?: string }).parent;
-                    const values = paramValues(n);
-                    const linked = Object.entries(values).filter(([, v]) => {
-                        const exposeId = exposeIdOf(v);
-                        return !!exposeId && dissolved.has(exposeId);
-                    });
-                    const nextValues: Record<string, ParamValue> = { ...values };
-                    for (const [param, v] of linked) {
-                        const exposeId = exposeIdOf(v);
-                        if (exposeId) nextValues[param] = dissolved.get(exposeId) ?? '';
-                    }
-                    if (parent === gid) {
-                        return { ...n, data: { ...n.data, parent: undefined, ...(linked.length ? { values: nextValues } : {}) } };
-                    }
-                    return linked.length ? { ...n, data: { ...n.data, values: nextValues } } : n;
+                    if (parent === gid) return { ...n, data: { ...n.data, parent: undefined } };
+                    return n;
                 }),
         );
         setEdges((prev) => {
@@ -2184,16 +2143,16 @@ const edgeSeq = useRef(0);
     }, [groupSelected, ungroupSelected]);
 
     // ---------------------------------------------------------------------------
-    // 复制/粘贴（Ctrl/⌘+C / V）：复制选中的 function/foreach 节点（选中容器
-    // 时连带其内部成员、内部端口与内部边），粘贴时分配新 id、整体偏移落点、
-    // 保留全部配置值，并选中粘贴结果。编组不参与复制（组端口只对特定编组
-    // 有意义）；foreach 容器的内部端口（数组输入/透传输出）随容器一起复制；
-    // 编组内成员被复制后粘贴到顶层。
+    // 复制/粘贴（Ctrl/⌘+C / V）：复制选中的 function / 容器（foreach / trigger）
+    // 节点（选中容器时连带其内部成员、内部端口与内部边），粘贴时分配新 id、
+    // 整体偏移落点、保留全部配置值，并选中粘贴结果。编组不参与复制（组端口
+    // 只对特定编组有意义）；容器内的端口随容器一起复制；编组内成员被复制后
+    // 粘贴到顶层。
     // ---------------------------------------------------------------------------
     const clipboardRef = useRef<{ nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> } | null>(null);
     const copySelected = (): boolean => {
         const all = nodesRef.current;
-        const sel = all.filter((n) => n.selected && (n.type === 'function' || n.type === 'foreach'));
+        const sel = all.filter((n) => n.selected && (n.type === 'function' || isContainerNode(n)));
         if (sel.length === 0) return false;
         const ids = new Set(sel.map((n) => n.id));
         // 选中容器 → 连带没被单独选中的内部成员与内部端口（嵌套容器递归收集）。
@@ -2207,7 +2166,7 @@ const edgeSeq = useRef(0);
                 if (!m) continue;
                 ids.add(cid);
                 extra.push(m);
-                if (m.type === 'foreach') collect(cid);
+                if (isContainerNode(m)) collect(cid);
             }
             // 容器的内部端口（数组输入/透传输出）随容器一起复制。
             for (const p of all) {
@@ -2218,41 +2177,15 @@ const edgeSeq = useRef(0);
                 }
             }
         };
-        for (const n of sel) if (n.type === 'foreach') collect(n.id);
-        // 被提升参数的链接：只复制单个成员（父容器没被一起复制）时，链接在目标
-        // 画布上没有归属容器——复制瞬间摊平成父级当前值（悬空则用声明默认值），
-        // 粘贴结果直接可用，不留悬空链接。容器被一起复制的情况走下面的重发号。
-        const flattenLinks = (n: Node): Record<string, unknown> => {
-            const data = JSON.parse(JSON.stringify(n.data)) as Record<string, unknown>;
-            const values = data.values as Record<string, ParamValue> | undefined;
-            if (!values || typeof values !== 'object') return data;
-            const declared = ((n.data as { node?: ScannedNode }).node?.params ?? []);
-            const next: Record<string, ParamValue> = {};
-            for (const [param, v] of Object.entries(values)) {
-                const exposeId = exposeIdOf(v);
-                if (!exposeId) {
-                    next[param] = v;
-                    continue;
-                }
-                // 父容器也在复制集合里（collect 已收集）→ 保留链接，粘贴时重发号。
-                const owner = nodeParentId(n);
-                if (owner && ids.has(owner)) {
-                    next[param] = v;
-                    continue;
-                }
-                const hit = resolveExpose(nodesRef.current, n.id, exposeId);
-                const fallback = declared.find((p) => p.name === param);
-                next[param] = hit ? (hit.entry.value ?? '') : fallback?.hasDefault ? fallback.defaultText : '';
-            }
-            data.values = next;
-            return data;
-        };
+        for (const n of sel) if (isContainerNode(n)) collect(n.id);
+        // data 深拷贝：函数回调在粘贴时由 hydrateNodes 重建；值一律按普通字面量
+        // 原样带走（迁移期残留的 {"$expose":…} 也原样保留，不解析、不改写）。
         clipboardRef.current = {
             nodes: [...sel, ...extra].map((n) => ({
                 id: n.id,
                 type: n.type,
                 position: n.position,
-                data: flattenLinks(n),
+                data: JSON.parse(JSON.stringify(n.data)) as Record<string, unknown>,
             })),
             edges: edgesRef.current
                 .filter((e) => ids.has(e.source) && ids.has(e.target))
@@ -2265,18 +2198,28 @@ const edgeSeq = useRef(0);
         const clip = clipboardRef.current;
         if (!clip || clip.nodes.length === 0) return false;
         commitHistory();
-        // 新 id 分配：function 复用「扫描定义 base id + #n 实例号」（与
-        // addNode 同规则，保证 findScanned 仍能对上）；foreach 走序列号。
+        // 新 id 分配：function 复用「扫描定义 base id + #n 实例号」（与 addNode
+        // 同规则，保证 findScanned 仍能对上）；容器走序列号。
         const used = new Set(nodesRef.current.map((n) => n.id));
         const idMap = new Map<string, string>();
         for (const raw of clip.nodes) {
             const oldId = raw.id as string;
             if (raw.type === 'foreach') {
-                let id = '';
-                do {
+                foreachSeq.current += 1;
+                let id = `foreach-${foreachSeq.current}`;
+                while (used.has(id)) {
                     foreachSeq.current += 1;
                     id = `foreach-${foreachSeq.current}`;
-                } while (used.has(id));
+                }
+                used.add(id);
+                idMap.set(oldId, id);
+            } else if (raw.type === 'trigger') {
+                triggerSeq.current += 1;
+                let id = `trigger-${triggerSeq.current}`;
+                while (used.has(id)) {
+                    triggerSeq.current += 1;
+                    id = `trigger-${triggerSeq.current}`;
+                }
                 used.add(id);
                 idMap.set(oldId, id);
             } else if (raw.type === 'group-input' || raw.type === 'group-output') {
@@ -2304,8 +2247,8 @@ const edgeSeq = useRef(0);
             const oldParent = d.parent as string | undefined;
             if (oldParent && idMap.has(oldParent)) d.parent = idMap.get(oldParent);
             else delete d.parent;
-            // foreach 容器的 children 重挂到新成员 id。
-            if (raw.type === 'foreach' && Array.isArray(d.children)) {
+            // 容器的 children 重挂到新成员 id。
+            if (isContainerNode({ type: raw.type as string, data: d } as Node) && Array.isArray(d.children)) {
                 d.children = (d.children as string[]).map((c) => idMap.get(c) ?? c);
             }
             // 端口节点：portOf 指向新容器 id；容器不在粘贴集合里则丢弃端口。
@@ -2324,9 +2267,6 @@ const edgeSeq = useRef(0);
                 },
             ];
         });
-        // 暴露参数：被复制容器里的 exposed[].id 重新发号，子树里的 {"$expose":…}
-        // 与溯源 src.node 同步重映射（跨画布粘贴同理：id 只需单张画布内唯一）。
-        const withExposes = remapExposedForCopy(remappedNodes, idMap, allExposeIds(nodesRef.current));
         const remappedEdges = clip.edges
             .map((e) => ({
                 id: `paste-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -2336,7 +2276,7 @@ const edgeSeq = useRef(0);
                 targetHandle: e.targetHandle,
             }))
             .filter((e) => Boolean(e.source) && Boolean(e.target));
-        const rebuilt = hydrateNodes({ nodes: withExposes, edges: remappedEdges }).map((n) => ({
+        const rebuilt = hydrateNodes({ nodes: remappedNodes, edges: remappedEdges }).map((n) => ({
             ...n,
             selected: true,
         }));
@@ -2410,18 +2350,23 @@ const edgeSeq = useRef(0);
             if (n.type === 'foreach') {
                 const fid = n.id as string;
                 const loop = Boolean((d as { loopKind?: boolean }).loopKind);
+                const trigger = isTriggerContainer(n as unknown as Node);
                 return {
                     ...n,
                     zIndex: 1,
                     data: {
                         ...d,
                         children: (Array.isArray(d.children) ? d.children : []) as string[],
-                        arrayField: (typeof d.arrayField === 'string' ? d.arrayField : 'items') as string,
+                        ...(trigger
+                            ? {}
+                            : { arrayField: (typeof d.arrayField === 'string' ? d.arrayField : 'items') as string }),
                         onUngroup: (gId: string) => ungroupById(gId),
                         onRename: (gId: string, title: string) => renameNodeTitle(gId, title),
-                        onConfigChange: loop
-                            ? (param: string, value: string) => setLoopValue(fid, param, value)
-                            : (param: string, value: string) => setForeachField(fid, param, value),
+                        onConfigChange: trigger
+                            ? (param: string, value: string) => setTriggerValue(fid, param, value)
+                            : loop
+                              ? (param: string, value: string) => setLoopValue(fid, param, value)
+                              : (param: string, value: string) => setForeachField(fid, param, value),
                     },
                 };
             }
@@ -2437,6 +2382,9 @@ const edgeSeq = useRef(0);
                         onRename: (label: string) => renamePort(pd.portOf, pd.dir, pid, label),
                     },
                 };
+            }
+            if (n.type === 'trigger') {
+                return { ...n, zIndex: 1, data: rebuildTriggerData(n.id as string, d) };
             }
             return n;
         });
@@ -2611,7 +2559,7 @@ const edgeSeq = useRef(0);
                 for (const ch of safe) {
                     if (ch.type !== 'position' || !ch.position) continue;
                     const g = prev.find((n) => n.id === ch.id);
-                    if (!g || (g.type !== 'group' && g.type !== 'foreach')) continue;
+                    if (!g || !isContainerNode(g)) continue;
                     const children = (g.data as unknown as GroupData).children;
                     if (children.length === 0 && !prev.some((n) => portOf(n) === g.id)) continue;
                     const dx = ch.position.x - g.position.x;
@@ -2636,7 +2584,7 @@ const edgeSeq = useRef(0);
     // 双击编组 → 进入编组（压栈）；进入/返回后适配到可见子图。
     const onNodeDoubleClick = useCallback(
         (_event: React.MouseEvent, node: Node) => {
-            if (node.type === 'group' || node.type === 'foreach') {
+            if (isContainerNode(node)) {
                 // 进入容器时清掉选中：否则容器自身的选中态会在内部视图里把
                 // 无关成员压暗（只读预览时尤其影响看结构）。
                 setNodes((prev) => (prev.some((n) => n.selected) ? prev.map((n) => (n.selected ? { ...n, selected: false } : n)) : prev));
@@ -3147,23 +3095,6 @@ const edgeSeq = useRef(0);
                         检测到自循环链路 {cycleEdgeIds.size} 条（已标红）
                     </div>
                 )}
-                {linkIssueList.length > 0 && (
-                    <div
-                        className={cn(
-                            'flex max-w-72 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs shadow-md',
-                            linkIssueList.some((x) => x.hard)
-                                ? 'border-red-500/60 bg-red-500/10 text-red-500'
-                                : 'border-amber-500/60 bg-amber-500/10 text-amber-600',
-                        )}
-                        title={linkIssueList.map((x) => `· ${x.text}`).join('\n')}
-                    >
-                        <span aria-hidden="true">⚠</span>
-                        <span className="min-w-0 truncate">
-                            暴露链接 {linkIssueList.length} 处异常
-                            {linkIssueList.some((x) => x.hard) ? '（循环提升，已拒绝执行）' : '（悬空项按默认值回落）'}
-                        </span>
-                    </div>
-                )}
                 <div className="flex items-center gap-2">
                     {flowApi && <VersionsManager api={flowApi} />}
                     <Button
@@ -3268,6 +3199,8 @@ const edgeSeq = useRef(0);
                     onAdd={addNode}
                     onAddForeach={addForeach}
                     onAddLoop={addLoop}
+                    triggers={triggerDefs}
+                    onAddTrigger={addTrigger}
                     onAddPort={(dir: 'in' | 'out') => addPort(focusTop!, dir)}
                     onDefault={() => {
                         // 重放默认图：先取服务器默认（引擎跑的就是这份），取到才清

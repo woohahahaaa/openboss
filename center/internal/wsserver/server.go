@@ -18,7 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1772,15 +1771,13 @@ func (s *Server) exactEyeByID(eyeID, agent, host string) *conn {
 }
 
 // sameProcessEye finds a connected, selected eye of the same agent process as
-// the recorded eyeID: same `${hostID}_${agentPID}_` prefix, different project
-// slot. It prefers the eye registered on the session's directory, then the
-// newest registration. nil when the recorded eyeID carries no parseable
-// process prefix or nothing matches.
+// the recorded eyeID: same host + agent PID, different project slot. The
+// process prefix is built from each candidate's REGISTERED identity (hostID and
+// agent PID), never by splitting the recorded string — the project slot may
+// itself contain underscores, so the string cannot be split reliably. It
+// prefers the eye registered on the session's directory, then the newest
+// registration. nil when nothing matches.
 func (s *Server) sameProcessEye(sessionID, eyeID, agent, host string) *conn {
-	prefix, ok := eyeProcessPrefix(eyeID)
-	if !ok {
-		return nil
-	}
 	s.pairedEyeMu.Lock()
 	sessionDir := s.sessionDir[sessionID]
 	s.pairedEyeMu.Unlock()
@@ -1799,7 +1796,14 @@ func (s *Server) sameProcessEye(sessionID, eyeID, agent, host string) *conn {
 		if c == nil || c.register == nil {
 			continue
 		}
-		if string(c.register.EyeID) == "" || string(c.register.EyeID) == eyeID || !strings.HasPrefix(string(c.register.EyeID), prefix) {
+		if string(c.register.EyeID) == "" || string(c.register.EyeID) == eyeID {
+			continue
+		}
+		pid := s.eyeProcessPID(c)
+		if pid <= 0 {
+			continue
+		}
+		if !strings.HasPrefix(eyeID, fmt.Sprintf("%s_%d_", c.register.HostID, pid)) {
 			continue
 		}
 		if host != "" && string(c.register.HostID) != host {
@@ -1818,6 +1822,19 @@ func (s *Server) sameProcessEye(sessionID, eyeID, agent, host string) *conn {
 		return dirMatch
 	}
 	return newest
+}
+
+// eyeProcessPID returns the agent PID a connection reports for its process: the
+// explicit agentPID first (the value the eyeID's middle segment names), then
+// the eye/parent process identity the selection gate groups by.
+func (s *Server) eyeProcessPID(c *conn) int {
+	if c == nil || c.register == nil {
+		return 0
+	}
+	if pid := int(c.register.AgentPID); pid > 0 {
+		return pid
+	}
+	return connectionProcessPID(c)
 }
 
 // waitBeforeEyeRetry pauses one owner-lookup retry step. Tests replace s.sleep
@@ -1871,24 +1888,6 @@ func (s *Server) isFallbackSessionEye(sessionID string) bool {
 	s.pairedEyeMu.Lock()
 	defer s.pairedEyeMu.Unlock()
 	return s.sessionEyeFallback[sessionID]
-}
-
-// eyeProcessPrefix returns the `${hostID}_${agentPID}_` prefix of an eyeID —
-// everything except the trailing project slot. ok=false when the ID does not
-// carry the expected numeric-PID tail (e.g. hand-made test identities).
-func eyeProcessPrefix(eyeID string) (string, bool) {
-	slot := strings.LastIndexByte(eyeID, '_')
-	if slot <= 0 {
-		return "", false
-	}
-	pid := strings.LastIndexByte(eyeID[:slot], '_')
-	if pid <= 0 {
-		return "", false
-	}
-	if _, err := strconv.Atoi(eyeID[pid+1 : slot]); err != nil {
-		return "", false
-	}
-	return eyeID[:pid+1], true
 }
 
 // recordedPairedEye returns the paired eye remembered by the arbitration

@@ -1,52 +1,15 @@
 package nodelogic
 
 import (
-	"sync/atomic"
-	"time"
-
 	"github.com/woohahahaaa/wogo/center/internal/debuglog"
 )
 
-// 本文件是节点系统新的 Trigger（触发器）节点。
-// 真实协议见 center/internal/protocol：插件侧上报统一消息
-// EventEnvelope{time, host, agentType, sessionID, sessionName, event{type,
-// detail, status}}；定时链路见 intern/poller 的周期驱动。现阶段不接真实
-// 数据源（未迁移），函数体只保证接口形状，时间戳是真实时间。
-
-// Timer：按周期发出触发拍（trigger）。输出本身没有业务数据——「投递即执行
-// 信号」：引擎把数据包投到下游输入口这个动作就是执行，下游节点不依赖包内容
-// 也能运行（Session Sheet 筛选 只读活动表）。要与「延迟执行」区分：定时器是
-// 无征兆的周期拍；延迟执行是被上游数据驱动后「睡 N 秒再继续」。
-// - @config periodSeconds=30：两次触发之间的间隔秒数
-// 输出 JSON：seq / ts
-func Timer(periodSeconds int) map[string]any {
-	if periodSeconds <= 0 {
-		periodSeconds = 30
-	}
-	return map[string]any{
-		"node": "Timer",
-		"seq":  timerSeq.Add(1),
-		"ts":   time.Now().Unix(),
-	}
-}
-
-var timerSeq atomic.Int64
-
-// EyeEvent：Agent 插件侧消息入口。函数体是面板占位（引擎不调用它——
-// runner 把到达的事件包原样传下去）；事件包由 app 的入口分发构造。
-// @name Eye Event
-func EyeEvent() map[string]any {
-	return map[string]any{
-		"time":        time.Now().Unix(),
-		"host":        "",
-		"agentType":   "",
-		"sessionID":   "",
-		"sessionName": "",
-		"eventType":   "",
-		"detail":      "",
-		"state":       "",
-	}
-}
+// 本文件是事件链路的 debug 语义映射辅助（与 wsserver.inboundType /
+// app.hookDebugType 同一套封闭集），供 console 的事件类型/详情展示。
+//
+// 老的可放置触发节点 Timer / EyeEvent 已删除：触发器改为触发器容器
+// （Trigger: Timer / Trigger: Eye Event，见 triggerscope.go），引擎只在内部
+// 为旧存档保留名字兜底——这里不再有触发节点函数。
 
 // eyeEventDebugType 把入口1 事件包的 eventType 映射为统一 debug 日志的
 // 语义类型（与 wsserver.inboundType / app.hookDebugType 同一套封闭集）。

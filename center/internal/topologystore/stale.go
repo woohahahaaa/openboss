@@ -6,6 +6,11 @@
 // carries (`features`), and a stored canvas missing any required one is backed
 // up and rebuilt from the embedded factory default on load.
 //
+// trigger-scopes plugs into the same mechanism: the engine now recognizes
+// triggers by role (触发器容器 Trigger: Timer / Trigger: Eye Event) and the
+// standalone Timer/EyeEvent node types are gone. A canvas still wired the old
+// way would run nothing, so it must be rebuilt like any other stale canvas.
+//
 // Why a `features` array instead of another layoutV bump: today's stale saves
 // and today's good saves can share layoutV 82 (the version where the promote
 // work landed), so the version number alone cannot tell them apart. The
@@ -29,6 +34,7 @@ var requiredCanvasFeatures = []string{
 	"deleted-branch",
 	"frozen",
 	"deadline-trigger",
+	"trigger-scopes",
 }
 
 // missingCanvasFeatures returns the required features absent from a canvas

@@ -6,17 +6,21 @@
 //
 // 方案 C：组的输入/输出槽不再由推导产出，而是由组内「端口节点」派生——
 // 用户在组内用 ＋ 添加「输入端口 / 输出端口」，外部卡片自动投影出对应的一行槽。
+//
+// 面板上的「内部参数」区块（DerivedParamsSection）由画布按直接成员的扫描
+// 定义自动推导（node-ui.ts 的 derivedParamsOf），改值直写成员自身——旧画布的
+// data.exposed[] / {"$expose":…} 提升机制已整体移除。
 
 import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import type { Node } from '@xyflow/react';
 import { useRef, useState } from 'react';
-import { Link2, Lock, LockOpen, Plus, Ungroup } from 'lucide-react';
+import { ChevronDown, Lock, LockOpen, Plus, SlidersHorizontal, Ungroup } from 'lucide-react';
 import { useSpotlightKeys } from '@/components/node/search-spotlight';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { ConfigControl } from '@/components/node/function-node';
-import type { ExposedParam } from '@/components/node/link-check';
-import type { ParamInfo } from '@/lib/topologyTypes';
+import { ConfigControl, ParentProvidedValue } from '@/components/node/function-node';
+import { paramDisplayLabel } from '@/components/node/param-labels';
+import { nodeUIOf, type DerivedParamRow } from '@/components/node/node-ui';
 import { cn } from '@/lib/utils';
 
 export interface GroupSlot {
@@ -38,15 +42,12 @@ export interface GroupData {
     slots: { inputs: GroupSlot[]; outputs: GroupSlot[] };
     /** 只读复合节点：端口槽照常与外部一对一接线，但内部结构/配置/连线只可预览。 */
     locked?: boolean;
-    /** 面板上的暴露参数（编组参数提升）：内部成员被提升上来的值归本容器所有。 */
-    exposed?: ExposedParam[];
-    /** 某条暴露参数被内部多少个参数引用（删除提示「N 条链接会回落到默认值」）。 */
-    exposeLinkCount?: (id: string) => number;
-    /** 刚暴露出来的那一行（自动展开面板时闪一下）。 */
-    exposeFlash?: string;
-    onExposeValueChange?: (id: string, value: string) => void;
-    onExposeLabelChange?: (id: string, label: string) => void;
-    onExposeRemove?: (id: string) => void;
+    /** 自动推导的「内部参数」：直接成员的配置参数（与成员卡片配置区同源）。 */
+    derivedParams?: DerivedParamRow[];
+    /** 自动推导区改值：直接写成员节点的配置（与成员自己的面板同一条写路径）。 */
+    onDerivedParamChange?: (memberId: string, param: string, value: string) => void;
+    /** 祖先链里没有触发器容器（红描边 + 悬浮提示，结构由画布推导）。 */
+    outsideTrigger?: boolean;
     onUngroup?: (gid: string) => void;
     onRename?: (gid: string, title: string) => void;
     onAddPort?: (gid: string, dir: 'in' | 'out') => void;
@@ -55,117 +56,86 @@ export interface GroupData {
     onSetLocked?: (gid: string, locked: boolean) => void;
 }
 
-/** 「暴露参数」区块（编组参数提升的父级一侧，foreach 容器复用同一块）：
- *  内部成员被提升上来的参数在这里按原类型渲染真实控件，改值直接写
- *  data.exposed[].value；每行可改名、可删除（删除前提示 N 条链接会回落到
- *  默认值——删除时把当前值写回所有引用它的内部参数）。 */
-export function ExposedParamsSection({
-    exposed,
-    locked,
-    linkCount,
-    flashId,
-    onValueChange,
-    onLabelChange,
-    onRemove,
+/** 「内部参数」区块（自动推导，无需画布手写任何提升条目）：把直接成员的
+ *  配置参数按成员分组列出来，改值直接写成员自身的配置——成员自己的面板随之
+ *  显示新值。锁定的容器同样可编辑：锁定冻结的是成员自身的面板与结构，这里
+ *  正是提升参数的等价物（Houdini 式 promoted parameters）。参数多时滚动/折叠，
+ *  卡片不会被撑长。旧画布残留的 {"$expose":…} 值只读显示「由父级提供」。 */
+export function DerivedParamsSection({
+    rows,
+    onChange,
 }: {
-    exposed: ExposedParam[];
-    locked?: boolean;
-    linkCount?: (id: string) => number;
-    flashId?: string;
-    onValueChange?: (id: string, value: string) => void;
-    onLabelChange?: (id: string, label: string) => void;
-    onRemove?: (id: string) => void;
+    rows: DerivedParamRow[];
+    onChange?: (memberId: string, param: string, value: string) => void;
 }) {
-    const [confirmId, setConfirmId] = useState<string | null>(null);
-    if (!Array.isArray(exposed) || exposed.length === 0) return null;
+    const [open, setOpen] = useState(true);
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+    // 按成员分组（保持 children 顺序：同一成员的参数相邻出现）。
+    const groups: Array<{ memberId: string; label: string; name?: string; rows: DerivedParamRow[] }> = [];
+    for (const r of rows) {
+        const last = groups[groups.length - 1];
+        if (last && last.memberId === r.memberId) last.rows.push(r);
+        else groups.push({ memberId: r.memberId, label: r.memberLabel, name: r.memberName, rows: [r] });
+    }
     return (
-        <section className="border-b border-border bg-emerald-500/5 py-2">
-            <div className="flex items-center gap-1.5 px-3 pb-1 text-[10px] uppercase tracking-wider text-muted-foreground">
-                <Link2 className="size-3 shrink-0 text-emerald-600" />
-                暴露参数
-            </div>
+        <section className="border-b border-border bg-sky-500/5 py-2">
+            <button
+                type="button"
+                onClick={() => setOpen((v) => !v)}
+                className="flex w-full items-center gap-1.5 px-3 pb-1 text-left text-[10px] uppercase tracking-wider text-muted-foreground nodrag"
+                aria-expanded={open}
+                title={open ? '收起内部参数' : '展开内部参数'}
+            >
+                <SlidersHorizontal className="size-3 shrink-0 text-sky-600" />
+                内部参数
+                <span className="ml-auto font-mono text-[9px] normal-case text-muted-foreground/60">{rows.length} 项</span>
+                <ChevronDown className={cn('size-3 shrink-0 transition-transform', !open && '-rotate-90')} />
+            </button>
             <div className="px-3 pb-1 text-[10px] text-muted-foreground/60">
-                内部成员被提升上来的值：改这里 = 改内部节点，内部那份只读。
+                成员的配置参数（自动推导）：改这里 = 直接改成员自身。
             </div>
-            {exposed.map((e) => {
-                const param: ParamInfo = {
-                    name: e.id,
-                    type: e.type ?? 'string',
-                    hasDefault: false,
-                    defaultText: '',
-                    role: 'config',
-                    help: e.help,
-                    enum: e.enum,
-                };
-                const links = linkCount?.(e.id) ?? 0;
-                return (
-                    <div
-                        key={e.id}
-                        className={cn('flex items-start gap-1.5 px-2 py-px text-xs', flashId === e.id && 'search-flash')}
-                    >
-                        <input
-                            className="nodrag h-6 w-24 shrink-0 rounded border border-input bg-transparent px-1 font-mono text-[10px] outline-none"
-                            value={e.label ?? ''}
-                            placeholder={e.src?.param ?? '参数名'}
-                            title={`内部来源：${e.src?.node ?? '?'} · ${e.src?.param ?? '?'}`}
-                            readOnly={locked}
-                            onChange={(ev) => onLabelChange?.(e.id, ev.target.value)}
-                        />
-                        <div className="min-w-0 flex-1">
-                            <ConfigControl
-                                param={param}
-                                value={e.value ?? ''}
-                                onChange={(v) => onValueChange?.(e.id, v)}
-                            />
-                        </div>
-                        <span className="shrink-0 pt-1 text-[9px] text-muted-foreground/60" title="有多少个内部参数引用这条暴露项">
-                            {links > 0 ? `${links} 处` : '未引用'}
-                        </span>
-                        {!locked && confirmId !== e.id && (
-                            <button
-                                type="button"
-                                onClick={() => setConfirmId(e.id)}
-                                className="shrink-0 rounded px-1 pt-0.5 text-muted-foreground transition-colors hover:text-destructive"
-                                aria-label="删除暴露参数"
-                                title={
-                                    links > 0
-                                        ? `删除这条暴露参数：${links} 条链接会回落到默认值`
-                                        : '删除这条暴露参数'
-                                }
-                            >
-                                ×
-                            </button>
-                        )}
-                        {!locked && confirmId === e.id && (
-                            <span className="flex shrink-0 items-center gap-1 pt-0.5 text-[10px]">
-                                <span className="text-destructive" title="删除后引用它的内部参数写回当前值">
-                                    {links > 0 ? `${links} 条链接回落` : '无链接'}
+            {open && (
+                <div className="max-h-56 overflow-y-auto nowheel">
+                    {groups.map((g) => (
+                        <div key={g.memberId}>
+                            <div className="flex items-center gap-1.5 px-3 pt-1.5 pb-0.5 text-[10px]">
+                                <span
+                                    className="min-w-0 truncate font-mono text-foreground/80"
+                                    title={g.name ? `${g.name} · ${g.memberId}` : g.memberId}
+                                >
+                                    {g.label}
                                 </span>
-                                <button
-                                    type="button"
-                                    className="rounded bg-destructive/15 px-1 text-destructive hover:bg-destructive/25"
-                                    onClick={() => {
-                                        onRemove?.(e.id);
-                                        setConfirmId(null);
-                                    }}
-                                >
-                                    确认
-                                </button>
-                                <button
-                                    type="button"
-                                    className="rounded px-1 text-muted-foreground hover:bg-muted"
-                                    onClick={() => setConfirmId(null)}
-                                >
-                                    取消
-                                </button>
-                            </span>
-                        )}
-                    </div>
-                );
-            })}
-            <div className="px-3 pt-1 text-[10px] text-muted-foreground/50">
-                右键内部节点的参数 → 「暴露到父级」可在这里新增；值只在编组面板上维护。
-            </div>
+                                {g.name && g.name !== g.label && (
+                                    <span className="shrink-0 truncate text-[9px] text-muted-foreground/50">{g.name}</span>
+                                )}
+                            </div>
+                            {g.rows.map((r) => (
+                                <div key={`${r.memberId}::${r.param.name}`} className="flex items-start gap-1.5 px-2 py-px text-xs">
+                                    <span
+                                        className="min-w-14 shrink-0 whitespace-nowrap pt-1 font-mono text-[10px] text-muted-foreground"
+                                        title={r.param.help || r.param.name}
+                                    >
+                                        {paramDisplayLabel(r.memberName, r.param.name)}
+                                    </span>
+                                    <div className="min-w-0 flex-1">
+                                        {/* 过渡期容错：旧画布的 {"$expose":…} 值只读展示，
+                                            不解析、不回写；画布迁移内联后自然变为普通值。 */}
+                                        {r.linked ? (
+                                            <ParentProvidedValue />
+                                        ) : (
+                                            <ConfigControl
+                                                param={r.param}
+                                                value={r.value}
+                                                onChange={(v) => onChange?.(r.memberId, r.param.name, v)}
+                                            />
+                                        )}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    ))}
+                </div>
+            )}
         </section>
     );
 }
@@ -208,14 +178,18 @@ export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
     // 改名用本地草稿（同 function-node）：输入中不重渲染，失焦才提交。
     const [draftTitle, setDraftTitle] = useState('');
     const cancelTitleRef = useRef(false);
+    const ui = nodeUIOf({ type: 'group', data });
     const inputs = data.slots?.inputs ?? [];
     const outputs = data.slots?.outputs ?? [];
     const locked = !!data.locked;
+    const outsideTrigger = !!data.outsideTrigger;
     return (
         <Card
+            title={outsideTrigger ? '不在触发器内，不会执行' : undefined}
             className={cn(
                 'w-[300px] overflow-visible gap-0 border-2 border-dashed py-0',
                 accentRing,
+                outsideTrigger && 'node-outside-trigger',
                 selected ? 'ring-4 ring-ring/70' : 'ring-1 ring-border/60',
                 spotlightKeys && 'search-flash-card',
             )}
@@ -263,7 +237,7 @@ export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
                             }
                             title={locked ? '只读节点' : '双击重命名'}
                         >
-                            {data.customTitle?.trim() || data.title}
+                            {ui.title}
                         </CardTitle>
                     )}
                     {locked && (
@@ -370,14 +344,9 @@ export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
                         ))
                     )}
                 </section>
-                <ExposedParamsSection
-                    exposed={data.exposed ?? []}
-                    locked={locked}
-                    linkCount={data.exposeLinkCount}
-                    flashId={data.exposeFlash}
-                    onValueChange={data.onExposeValueChange}
-                    onLabelChange={data.onExposeLabelChange}
-                    onRemove={data.onExposeRemove}
+                <DerivedParamsSection
+                    rows={data.derivedParams ?? []}
+                    onChange={data.onDerivedParamChange}
                 />
                 <div className="flex items-center gap-1.5 border-t border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                     {locked ? '只读节点 · 双击进入预览' : '双击进入查看内部'}

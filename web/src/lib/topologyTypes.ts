@@ -28,6 +28,13 @@ export interface FunctionNode {
     reportsDebug?: boolean;
     /** 面板隐藏节点：扫描保留（历史画布可还原、引擎可执行），添加菜单不展示。 */
     hidden?: boolean;
+    /** 节点角色（扫描器 @role 注解）：trigger = 触发器容器类型；
+     *  generic = 通用节点（允许用户加自定义输入行）。普通节点不出现。 */
+    role?: string;
+    /** 触发器种类（@triggerkind）：timer | event。 */
+    triggerKind?: 'timer' | 'event';
+    /** Timer 触发器的周期参数名（@periodparam，缺省 periodSeconds）。 */
+    periodParam?: string;
 }
 
 export interface ScanResult {

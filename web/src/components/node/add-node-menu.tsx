@@ -14,6 +14,8 @@ function AddNodeMenu({
     onAdd,
     onAddForeach,
     onAddLoop,
+    triggers,
+    onAddTrigger,
     onDefault,
     onAddPort,
     hasDefault,
@@ -26,6 +28,9 @@ function AddNodeMenu({
     onAdd: (n: FunctionNode) => void;
     onAddForeach: () => void;
     onAddLoop: () => void;
+    /** 扫描出的触发器容器类型（role=trigger）：固定置顶分组展示。 */
+    triggers: FunctionNode[];
+    onAddTrigger: (n: FunctionNode) => void;
     onDefault: () => void;
     onAddPort: (dir: 'in' | 'out') => void;
     hasDefault: boolean;
@@ -57,6 +62,35 @@ function AddNodeMenu({
                 <div className="border-b border-border px-3 py-2 text-xs text-muted-foreground">
                     {scanning ? '自动扫描中…' : total > 0 ? `扫描到 ${total} 个节点` : '未解析出函数'}
                 </div>
+                {/* 触发器容器：固定置顶的特殊分组（像编组端口一样特殊处理）。
+                    类型来自扫描结果（role=trigger），点它创建 type:"trigger" 的
+                    容器卡片（Timer / Eye Event）。 */}
+                {triggers.length > 0 && (
+                    <div className="border-b border-border p-1.5">
+                        <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-sky-600">
+                            触发器（工作流的根 · 固定置顶）
+                        </div>
+                        <div className="flex flex-col gap-1">
+                            {triggers.map((t) => (
+                                <button
+                                    key={t.id}
+                                    type="button"
+                                    onClick={() => {
+                                        onAddTrigger(t);
+                                        onClose();
+                                    }}
+                                    className="flex min-h-8 w-full items-center gap-2 rounded-sm border border-solid border-sky-400/50 bg-sky-500/5 px-2 text-sm transition-colors hover:bg-sky-500/15"
+                                    title={t.description}
+                                >
+                                    <span className="font-mono text-xs text-sky-700">{t.name}</span>
+                                    <span className="ml-auto shrink-0 rounded bg-sky-500/15 px-1 py-px font-mono text-[9px] text-sky-700">
+                                        {t.triggerKind === 'timer' ? '周期' : '事件'}
+                                    </span>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                )}
                 {inGroup && (
                     <div className="border-b border-border p-1.5">
                         <div className="px-2 py-1 text-[10px] text-muted-foreground">编组端口（外部自动生成 slot）</div>

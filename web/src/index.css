@@ -3493,6 +3493,15 @@
     opacity: 0.35 !important;
 }
 
+/* 逻辑拓扑：不在触发器容器内的节点（红描边 + 悬浮提示「不在触发器内，不会执行」）。
+   红色实线外框 + 淡红底光晕；触发器容器本身不标。用 outline（不占布局），
+   与选中态的 ring/边框组合互不覆盖。 */
+.node-outside-trigger {
+    outline: 2px solid #ef4444 !important;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 6px rgb(239 68 68 / 0.12);
+}
+
 /* 只读复合节点预览：内部结构与连线可见，但一律不可交互（保留画布平移/缩放）。 */
 .flow-readonly .react-flow__node,
 .flow-readonly .react-flow__node *,

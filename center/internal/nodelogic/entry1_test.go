@@ -189,6 +189,158 @@ func Test子会话状态判断RunnerConfigStates(t *testing.T) {
 	}
 }
 
+// Test子会话状态判断SheetDiscovery 合并后的 ChildCheck 在活动表里按
+// parentSessionID 发现直接子会话（旧 Subsession Check 的发现口径）：agent/host
+// 过滤生效，count / childCount / matched / hasActive 与身份三键齐备。
+func Test子会话状态判断SheetDiscovery(t *testing.T) {
+	sh := sheet.New(5, nil)
+	sh.EnsureNodeForHost("opencode", "h1", "P", nil)
+	sh.EnsureNodeForHost("opencode", "h1", "C1", []string{"P"})
+	sh.EnsureNodeForHost("opencode", "h1", "C2", []string{"P"})
+	sh.EnsureNodeForHost("opencode", "h1", "C3", []string{"P"})
+	sh.EnsureNodeForHost("opencode", "h1", "OTHER", nil)
+	sh.EnsureNodeForHost("other", "h1", "C4", []string{"P"})
+
+	base.SetRuntime(&base.Runtime{Sheet: sh})
+	base.SetSheet(sh)
+	defer base.SetRuntime(nil)
+
+	set := func(id, state string) {
+		t.Helper()
+		base.EditSheet(base.SheetOption{
+			Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: id,
+			WriteField: "State", NewValue: state, Mode: "writeThenRead",
+		})
+	}
+	set("C1", "subsession_working")
+	set("C2", "stopped")
+	set("C3", "stopped")
+	set("C4", "working")
+
+	out := ChildCheck(map[string]any{"sessionID": "P", "agent": "opencode", "host": "h1"},
+		"working;subsession_working", "State")
+	if out["count"] != 1 {
+		t.Fatalf("count = %v, want 1 (only C1 live, C2/C3 stopped, C4 other agent)", out["count"])
+	}
+	if out["childCount"] != 3 {
+		t.Fatalf("childCount = %v, want 3 (C4 换 agent 应被过滤)", out["childCount"])
+	}
+	if out["hasActive"] != true {
+		t.Fatalf("hasActive = %v, want true", out["hasActive"])
+	}
+	hit, _ := out["matched"].([]any)
+	if len(hit) != 1 || hit[0] != "C1" {
+		t.Fatalf("matched = %v, want [C1]", hit)
+	}
+	if out["sessionID"] != "P" || out["agent"] != "opencode" || out["host"] != "h1" {
+		t.Fatalf("identity not passed through: %+v", out)
+	}
+
+	// No live child → false.
+	set("C1", "stopped")
+	out = ChildCheck(map[string]any{"sessionID": "P", "agent": "opencode", "host": "h1"},
+		"working;subsession_working", "State")
+	if out["count"] != 0 || out["hasActive"] != false {
+		t.Fatalf("count = %v hasActive = %v, want 0/false", out["count"], out["hasActive"])
+	}
+
+	// Identity may be supplied by the record (agentType/hostID) instead.
+	out = ChildCheck(map[string]any{"sessionID": "P", "agentType": "opencode", "hostID": "h1"},
+		"working;subsession_working", "State")
+	if out["agent"] != "opencode" || out["host"] != "h1" {
+		t.Fatalf("agentType/hostID aliases not honored: %+v", out)
+	}
+}
+
+// Test子会话状态判断SheetConfigDrivesCount 表发现的子会话照样按节点配置的
+// 状态清单与比对字段计数——清单/字段都是画布数据：改名后的活状态只有被清单
+// 写中才计数，终态不算，清单留空 = 零命中，字段留空回落 State。
+func Test子会话状态判断SheetConfigDrivesCount(t *testing.T) {
+	sh := sheet.New(5, nil)
+	sh.EnsureNodeForHost("opencode", "h1", "P", nil)
+	sh.EnsureNodeForHost("opencode", "h1", "renamedLive", []string{"P"})
+	sh.EnsureNodeForHost("opencode", "h1", "renamedTerminal", []string{"P"})
+	sh.EnsureNodeForHost("opencode", "h1", "frozenChild", []string{"P"})
+
+	base.SetRuntime(&base.Runtime{Sheet: sh})
+	base.SetSheet(sh)
+	defer base.SetRuntime(nil)
+
+	ra, _ := sh.Find("renamedLive")
+	ra.State = "running"
+	rt, _ := sh.Find("renamedTerminal")
+	rt.State = "removed"
+	fz, _ := sh.Find("frozenChild")
+	fz.State = "working"
+	fz.Frozen = true
+
+	data := map[string]any{"sessionID": "P", "agent": "opencode", "host": "h1"}
+	out := ChildCheck(data, "running", "State")
+	if out["count"] != 1 {
+		t.Fatalf("count = %v, want 1 (the list names the renamed live state)", out["count"])
+	}
+	out = ChildCheck(data, "removed", "State")
+	if out["count"] != 1 {
+		t.Fatalf("count = %v, want 1 (the list names the renamed terminal state)", out["count"])
+	}
+	// Blank field falls back to State.
+	out = ChildCheck(data, "working", "")
+	if out["count"] != 1 {
+		t.Fatalf("blank field must fall back to State: %v", out["count"])
+	}
+	// A non-state field can be compared too (frozen-child check wiring).
+	out = ChildCheck(data, "true", "Frozen")
+	if out["count"] != 1 {
+		t.Fatalf("field=Frozen list=true count = %v, want 1", out["count"])
+	}
+	// Empty list = zero hits (no hardcoded fallback).
+	out = ChildCheck(data, "", "State")
+	if out["count"] != 0 {
+		t.Fatalf("empty list must be zero hits: %v", out["count"])
+	}
+}
+
+// Test子会话状态判断PacketListFallback 表里找不到孩子（父会话不在表里 / 无表）
+// 时退回包内 childSessionIDs——旧 ChildCheck 画布的给法，合并后仍然有效。
+func Test子会话状态判断PacketListFallback(t *testing.T) {
+	newChainSheet(t)
+	defer base.SetRuntime(nil)
+	out := ChildCheck(map[string]any{
+		"sessionID":       "GHOST",
+		"childSessionIDs": []string{"C1", "C2"},
+	}, "working;subsession_working", "State")
+	if out["count"] != 1 || out["childCount"] != 2 {
+		t.Fatalf("包内清单回退: 数量=%v 子会话数=%v", out["count"], out["childCount"])
+	}
+	hit, _ := out["matched"].([]any)
+	if len(hit) != 1 || hit[0] != "C1" {
+		t.Fatalf("命中 = %v, want [C1]", hit)
+	}
+}
+
+// Test子会话状态判断LegacyAliasesDispatch 旧「Subsession Check」画布的节点名
+// 仍分发到合并后的实现：存量画布照跑，行为与 Child Check 一致。
+func Test子会话状态判断LegacyAliasesDispatch(t *testing.T) {
+	newChainSheet(t) // P 挂 C1(working) / C2(stopped)
+	defer base.SetRuntime(nil)
+	for _, name := range []string{"ChildCheck", "Child Check", "SubsessionCheck", "Subsession Check"} {
+		ctx := base.NodeContext{
+			ID:     "test#SubsessionCheck",
+			Name:   name,
+			Values: map[string]string{"states": "working;subsession_working", "field": "State"},
+			Packet: map[string]any{"sessionID": "P", "agent": "opencode", "host": "h1"},
+		}
+		out, err := runNode(ctx)
+		if err != nil {
+			t.Fatalf("%s: runNode: %v", name, err)
+		}
+		m, _ := out.(map[string]any)
+		if m["count"] != 1 || m["childCount"] != 2 || m["hasActive"] != true {
+			t.Fatalf("%s: 合并口径不符: %+v", name, m)
+		}
+	}
+}
+
 // Test条件判断ArrayEmptiness 为空/非空 按原始值判断数组字段。
 func Test条件判断ArrayEmptiness(t *testing.T) {
 	规则 := `[{"name":"hasChild","match":"all","conds":[{"field":"childSessionIDs","op":"notEmpty","value":""}]}]`

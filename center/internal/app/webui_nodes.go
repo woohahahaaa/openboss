@@ -29,7 +29,7 @@ type nodeEngineGateway struct {
 	// onError 上报画布/引擎侧错误（解析失败、链执行失败）。app 注入的实现
 	// 负责限频并推系统通知；nil = 只静默（测试）。
 	onError func(string)
-	// Timer 自计时记账：lastSweep 记每个 Timer 节点上次触发时刻（unix 秒）；
+	// Timer 自计时记账：lastSweep 记每个 Timer 触发器上次触发时刻（unix 秒）；
 	// sweeping 防重入——上一轮扫表未结束时跳过本轮 tick。
 	lastSweep map[string]int64
 	sweeping  atomic.Bool
@@ -96,10 +96,10 @@ func (g *nodeEngineGateway) runPollResult() error {
 }
 
 // SweepTimers 是 Timer 自计时的执行面：宿主 ticker 每秒调用一次，网关对
-// 画布上每个 Timer 节点检查「距上次触发是否已满周期」，到期即从该 Timer
-// 起跑整链。上一轮扫表还在跑（链上有网络/延迟节点）时本轮直接跳过，绝不
-// 重入——宁可晚一拍，不可并发写活动表。lastSweep 按 Timer 节点 ID 记账，
-// 画布重建（同 ID）后周期衔接不重置；节点被删则连同记录一起失效。
+// 画布上每个 Timer 触发器（按角色识别：Trigger: Timer 容器 / 旧存档的 Timer
+// 触发头）检查「距上次触发是否已满周期」，到期即从该触发器点火。上一轮扫表
+// 还在跑（链上有网络/延迟节点）时本轮直接跳过，绝不重入——宁可晚一拍，不可
+// 并发写活动表。lastSweep 按触发器 ID 记账，画布重建（同 ID）后周期衔接不重置。
 func (g *nodeEngineGateway) SweepTimers(nowSec int64) {
 	if !g.sweeping.CompareAndSwap(false, true) {
 		return
@@ -116,7 +116,7 @@ func (g *nodeEngineGateway) SweepTimers(nowSec int64) {
 			}
 			attempted = append(attempted, t.ID)
 			if err := eng.RunTimer(t.ID, nil); err != nil {
-				return fmt.Errorf("Timer 节点 %s 执行失败：%w", t.ID, err)
+				return fmt.Errorf("Timer 触发器 %s 执行失败：%w", t.ID, err)
 			}
 		}
 		return nil
@@ -135,8 +135,8 @@ func (g *nodeEngineGateway) SweepTimers(nowSec int64) {
 	g.mu.Unlock()
 }
 
-// hasTimer 报告当前画布是否携带指定周期（秒）的 Timer 节点。app 启动装配
-// 用它决定 poller 的画布接管方式：Timer 自计时的链不再由 poller 驱动。
+// hasTimer 报告当前画布是否携带指定周期（秒）的 Timer 触发器。app 启动装配
+// 用它决定 poller 的画布接管方式：触发器自计时的链不再由 poller 驱动。
 func (g *nodeEngineGateway) hasTimer(periodSec string) bool {
 	eng, err := g.engine()
 	if err != nil || eng == nil {

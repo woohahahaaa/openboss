@@ -193,3 +193,47 @@ func TestFallbackBoundOwnerNullIsNotAuthoritative(t *testing.T) {
 		}
 	}
 }
+
+// TestRecordedEyeLookupMatchesSlotWithUnderscores pins the same-process match
+// when the recorded project slot itself contains underscores: the eyeID cannot
+// be split by its last "_", so the prefix must come from the candidate's
+// registered host + agent PID.
+func TestRecordedEyeLookupMatchesSlotWithUnderscores(t *testing.T) {
+	var mu sync.Mutex
+	binding := "test-host_100_my_project"
+	s := New(Config{
+		SessionEye: func(sessionID string) string {
+			if sessionID != "S1" {
+				return ""
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			return binding
+		},
+		OnSessionEye: func(sessionID, eyeID string) {
+			if sessionID != "S1" {
+				return
+			}
+			mu.Lock()
+			binding = eyeID
+			mu.Unlock()
+		},
+	})
+	s.sleep = func(time.Duration) {}
+	wsSlot := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", HostID: protocol.HostID(testStampedHost), AgentPID: 100, EyeProcessId: 100, ParentProcessId: 9000, Directory: "/b", EyeInstanceID: "slot", EyeID: "test-host_100_other"})
+	if !selectTestEye(s, "opencode", 100) {
+		t.Fatal("selection failed")
+	}
+
+	if err := s.SendToPairedEye("S1", protocol.FrameSendMessage, protocol.SendMessagePayload{SessionID: "S1", Type: "reminder", Content: "hi"}); err != nil {
+		t.Fatalf("SendToPairedEye: %v", err)
+	}
+	if got := readFrame(t, wsSlot, "same-process fallback"); got.Type != protocol.FrameSendMessage {
+		t.Fatalf("fallback frame type = %q, want send.message", got.Type)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if binding != "test-host_100_other" {
+		t.Fatalf("binding = %q, want test-host_100_other", binding)
+	}
+}

@@ -54,7 +54,7 @@ func TestSaveRejectsCanvasMissingFeatures(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("缺功能标记的保存应被拒绝（422），got %d (%s)", rec.Code, rec.Body.String())
 	}
-	want := "画布缺少必需模块：deleted-branch、frozen、deadline-trigger（请刷新页面以载入新版画布）"
+	want := "画布缺少必需模块：deleted-branch、frozen、deadline-trigger、trigger-scopes（请刷新页面以载入新版画布）"
 	if got := strings.TrimSpace(rec.Body.String()); got != want {
 		t.Fatalf("422 body = %q, want %q", got, want)
 	}
@@ -90,7 +90,7 @@ func TestSaveRejectNamesOnlyMissingFeatures(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("缺功能标记的保存应被拒绝（422），got %d (%s)", rec.Code, rec.Body.String())
 	}
-	want := "画布缺少必需模块：deleted-branch、deadline-trigger（请刷新页面以载入新版画布）"
+	want := "画布缺少必需模块：deleted-branch、deadline-trigger、trigger-scopes（请刷新页面以载入新版画布）"
 	if got := strings.TrimSpace(rec.Body.String()); got != want {
 		t.Fatalf("422 body = %q, want %q", got, want)
 	}

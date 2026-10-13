@@ -350,6 +350,87 @@ func 恢复运行(会话ID string, 字段名 string, 新值 string) map[string]a
 	}
 }
 
+// TestScanTriggerRoleAnnotations 钉住触发器容器的角色字段：@role trigger →
+// role="trigger"，@triggerkind → triggerKind，@periodparam → periodParam；
+// 角色注解行不进简介。普通节点不带任何角色字段。
+func TestScanTriggerRoleAnnotations(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "triggerscope.go", `package nodedemo
+
+// TriggerTimer 是「Trigger: Timer」触发器容器类型。
+// @name Trigger: Timer
+// @role trigger
+// @triggerkind timer
+// @periodparam periodSeconds
+// - @config periodSeconds=30：点火周期（秒）
+func TriggerTimer(periodSeconds int) {}
+
+// Normal 普通节点。
+// - @in data：上游整包
+func Normal(data map[string]any) map[string]any { return data }
+`)
+	res, err := Scan(dir, "")
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	byName := map[string]Node{}
+	for _, n := range res.Nodes {
+		byName[n.Name] = n
+	}
+	timer, ok := byName["Trigger: Timer"]
+	if !ok {
+		t.Fatalf("扫描结果缺少 Trigger: Timer：%+v", res.Nodes)
+	}
+	if timer.Role != "trigger" || timer.TriggerKind != "timer" || timer.PeriodParam != "periodSeconds" {
+		t.Fatalf("Trigger: Timer 角色字段 = role %q / kind %q / period %q",
+			timer.Role, timer.TriggerKind, timer.PeriodParam)
+	}
+	if strings.Contains(timer.Description, "@role") || strings.Contains(timer.Description, "@triggerkind") {
+		t.Fatalf("角色注解不该进简介: %q", timer.Description)
+	}
+	if p := timer.Params[0]; p.Name != "periodSeconds" || p.Role != "config" || p.DefaultText != "30" {
+		t.Fatalf("periodSeconds 参数 = %+v", p)
+	}
+	normal := byName["Normal"]
+	if normal.Role != "" || normal.TriggerKind != "" || normal.PeriodParam != "" {
+		t.Fatalf("普通节点不应带角色字段: %+v", normal)
+	}
+}
+
+// TestScanLiveTriggerScopes 钉住出厂 nodelogic 的触发器节点类型：两个触发器
+// 容器各带完整角色信息，Eye Event Info 是普通节点；老的可放置触发节点
+// （Timer / EyeEvent / Eye Event）已从扫描结果里删除。
+func TestScanLiveTriggerScopes(t *testing.T) {
+	res, err := Scan(filepath.Join("..", "nodelogic"), "")
+	if err != nil {
+		t.Fatalf("live Scan: %v", err)
+	}
+	byName := map[string]Node{}
+	for _, n := range res.Nodes {
+		byName[n.Name] = n
+	}
+	for _, gone := range []string{"Timer", "EyeEvent", "Eye Event"} {
+		if _, ok := byName[gone]; ok {
+			t.Fatalf("老触发节点 %q 不应再出现在扫描结果里", gone)
+		}
+	}
+	timer, ok := byName["Trigger: Timer"]
+	if !ok || timer.Role != "trigger" || timer.TriggerKind != "timer" || timer.PeriodParam != "periodSeconds" {
+		t.Fatalf("Trigger: Timer 角色字段缺失/不符: %+v", timer)
+	}
+	event, ok := byName["Trigger: Eye Event"]
+	if !ok || event.Role != "trigger" || event.TriggerKind != "event" {
+		t.Fatalf("Trigger: Eye Event 角色字段缺失/不符: %+v", event)
+	}
+	info, ok := byName["Eye Event Info"]
+	if !ok {
+		t.Fatalf("扫描结果缺少 Eye Event Info: %+v", res.Nodes)
+	}
+	if info.Role != "" {
+		t.Fatalf("Eye Event Info 必须是普通节点（无角色）: role=%q", info.Role)
+	}
+}
+
 // TestScanFallsBackToEmbeddedSources 断言安装版场景（cwd 没有仓库、没有
 // scanRoot，或 scanRoot 指向的目录没有 center/internal/nodelogic）不再报
 // 「no project root」：自动扫描回落到二进制内嵌的 nodelogic 源码，节点键

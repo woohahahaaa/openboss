@@ -31,11 +31,24 @@ type flowNodeData struct {
 		ID     string      `json:"id"`
 		Name   string      `json:"name"`
 		Params []flowParam `json:"params"`
+		// Role / TriggerKind / PeriodParam：触发器容器的角色信息（容器把它
+		// 对应的扫描节点定义整体带在 data.node 上，与函数节点同一套投影）。
+		// role == "trigger" 标记触发器容器；triggerKind = "timer" | "event"；
+		// periodParam = Timer 的周期参数名（缺省 periodSeconds）。
+		Role        string `json:"role"`
+		TriggerKind string `json:"triggerKind"`
+		PeriodParam string `json:"periodParam"`
 	} `json:"node"`
 	Title       string   `json:"title"`
 	CustomTitle string   `json:"customTitle"`
 	Children    []string `json:"children"`
 	ArrayField  string   `json:"arrayField"`
+	// Role / TriggerKind / PeriodParam：容器 data 上直接携带的角色字段
+	// （与 data.node 上的同名扫描字段二选一，引擎两处都认——前端把扫描定义
+	// 挂在 data.node 上是主形态）。
+	Role        string `json:"role"`
+	TriggerKind string `json:"triggerKind"`
+	PeriodParam string `json:"periodParam"`
 	// BuiltinArray：端口节点专用——foreach 内置的「等待遍历的数组」输入口
 	// （绿色、唯一、不可删）。引擎靠它区分「数组入口」（保持指向容器触发
 	// 逐元素执行）与「常规输入口」（改写成直达成员，当变量/常量用）。
@@ -87,6 +100,53 @@ func (n flowNode) label() string {
 	}
 	return n.Data.Node.Name
 }
+
+// triggerKind 报告节点的触发器种类（"" = 非触发器），引擎按角色识别、不认名字：
+//   - 触发器容器：容器（type=foreach）携带扫描定义 data.node，role == "trigger"
+//     （或直接挂在 data.role 上），种类取自 triggerKind；
+//   - 旧画布兜底（只在引擎内部）：函数节点按历史名字 EyeEvent / Eye Event /
+//     Timer 认领。存档缺功能标记时会被备份重建，这层 alias 不是长期契约。
+func (n flowNode) triggerKind() string {
+	if n.isContainer() {
+		role := n.Data.Node.Role
+		if strings.TrimSpace(role) == "" {
+			role = n.Data.Role
+		}
+		if strings.TrimSpace(role) != "trigger" {
+			return ""
+		}
+		kind := n.Data.Node.TriggerKind
+		if strings.TrimSpace(kind) == "" {
+			kind = n.Data.TriggerKind
+		}
+		return strings.TrimSpace(kind)
+	}
+	switch n.Data.Node.Name {
+	case "EyeEvent", "Eye Event":
+		return "event"
+	case "Timer":
+		return "timer"
+	}
+	return ""
+}
+
+// isTrigger 报告节点是否为触发器（触发器容器或旧画布的历史触发头）。
+func (n flowNode) isTrigger() bool { return n.triggerKind() != "" }
+
+// periodParamName 取 Timer 触发器的周期参数名（扫描定义的 periodParam；
+// 缺省 periodSeconds）。
+func (n flowNode) periodParamName() string {
+	for _, name := range []string{n.Data.Node.PeriodParam, n.Data.PeriodParam} {
+		if s := strings.TrimSpace(name); s != "" {
+			return s
+		}
+	}
+	return "periodSeconds"
+}
+
+// readsContextPacket 报告节点是否读取本次运行的上下文包：Eye Event Info 是
+// 唯一能读到事件包的节点类型（只读、不改变包的内容）。
+func readsContextPacket(n flowNode) bool { return n.Data.Node.Name == "Eye Event Info" }
 
 type flowEdge struct {
 	Source       string `json:"source"`
@@ -236,7 +296,9 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 		if containerID == "" {
 			continue
 		}
-		if c, ok := all[containerID]; ok && c.Type == "foreach" && !c.Data.LoopKind {
+		// 触发器容器的输出口与普通编组同义（成员直达），不参与 foreach 的
+		// 每轮聚合——工作流每次点火只跑一遍。
+		if c, ok := all[containerID]; ok && c.Type == "foreach" && !c.Data.LoopKind && !c.isTrigger() {
 			e.collectAt[id] = containerID
 		}
 	}
@@ -292,6 +354,15 @@ func NewEngine(flowJSON []byte, runner NodeRunner) (*Engine, error) {
 						}
 						pending = append(pending, flowEdge{Source: inner.Source, SourceHandle: inner.SourceHandle, Target: ed.Target, TargetHandle: ed.TargetHandle})
 					}
+				}
+			} else if src.isTrigger() {
+				// 触发器容器的输出口与普通编组同义：改写成「成员 → 外部」
+				// 直达边（不是 foreach 的每轮聚合——触发器每次点火跑一遍）。
+				for _, inner := range doc.Edges {
+					if inner.Target != portID {
+						continue
+					}
+					pending = append(pending, flowEdge{Source: inner.Source, SourceHandle: inner.SourceHandle, Target: ed.Target, TargetHandle: ed.TargetHandle})
 				}
 			} else {
 				// 容器输出口：聚合口。保持 source=容器（flush 时按端口把聚合数组
@@ -383,9 +454,9 @@ func (e *Engine) findCycle() []string {
 	return nil
 }
 
-// triggers 列出画布上全部触发头节点（按名字），排序稳定。多个同类触发头
-// （如两个 EyeEvent / 两个 Timer(30)）互不冲突：每个都各自起跑整链。
-func (e *Engine) triggers(name string) []string {
+// triggerScopes 列出指定种类的全部触发器节点（触发器容器 + 旧画布的历史触发
+// 头），排序稳定。多个同类触发器互不冲突：每个都各自起跑自己的整条工作流。
+func (e *Engine) triggerScopes(kind string) []string {
 	ids := make([]string, 0, len(e.nodes))
 	for id := range e.nodes {
 		ids = append(ids, id)
@@ -393,61 +464,53 @@ func (e *Engine) triggers(name string) []string {
 	sort.Strings(ids)
 	out := []string{}
 	for _, id := range ids {
-		if e.nodes[id].Data.Node.Name == name {
+		if e.nodes[id].triggerKind() == kind {
 			out = append(out, id)
 		}
 	}
 	return out
 }
 
-// trigger 找到首个触发头节点（EyeEvent）。保留给只关心「有没有」的调用方。
-// 兼容新旧命名：新版面板显示「Eye Event」，旧画布还是「EyeEvent」。
-func (e *Engine) trigger() (string, bool) {
-	t := e.triggers("EyeEvent")
-	if len(t) == 0 {
-		t = e.triggers("Eye Event")
-	}
-	if len(t) == 0 {
-		return "", false
-	}
-	return t[0], true
-}
-
-// TimerSpec 描述画布上一个可自计时的 Timer 节点：节点 ID + 周期秒。
+// TimerSpec 描述画布上一个可自计时的 Timer 触发器：节点 ID + 周期秒
+// （触发器容器或旧画布的 Timer 触发头）。
 type TimerSpec struct {
 	ID        string
 	PeriodSec int
 }
 
-// Timers 列出画布上全部 Timer 节点及其周期，供外部 ticker 按周期驱动
-// （Timer 自计时：引擎本身无定时器，由宿主以 RunTimer 周期调用实现）。
-func (e *Engine) Timers() []TimerSpec {
-	ids := make([]string, 0, len(e.nodes))
-	for id := range e.nodes {
-		ids = append(ids, id)
+// timerPeriodSec 取 Timer 触发器的周期秒（<=0 = 未配置/非法）。周期参数名由
+// 节点定义给出（periodParam，缺省 periodSeconds），值取容器/节点的配置。
+func (e *Engine) timerPeriodSec(n flowNode) int {
+	sec, err := strconv.Atoi(strings.TrimSpace(e.paramText(n, n.periodParamName())))
+	if err != nil || sec <= 0 {
+		return 0
 	}
-	sort.Strings(ids)
+	return sec
+}
+
+// Timers 列出画布上全部 Timer 触发器及其周期（按角色识别），供外部 ticker
+// 按周期驱动（触发器自计时：引擎本身无定时器，由宿主以 RunTimer 周期调用）。
+func (e *Engine) Timers() []TimerSpec {
 	out := make([]TimerSpec, 0, 2)
-	for _, id := range ids {
+	for _, id := range e.triggerScopes("timer") {
 		n := e.nodes[id]
-		if n.Data.Node.Name != "Timer" {
-			continue
+		if sec := e.timerPeriodSec(n); sec > 0 {
+			out = append(out, TimerSpec{ID: id, PeriodSec: sec})
 		}
-		sec, err := strconv.Atoi(strings.TrimSpace(e.paramText(n, "periodSeconds")))
-		if err != nil || sec <= 0 {
-			continue
-		}
-		out = append(out, TimerSpec{ID: id, PeriodSec: sec})
 	}
 	return out
 }
 
-// RunTimer 从指定 Timer 节点起跑一次整链（自计时的触发入口：宿主 ticker
-// 到期调用）。packet 通常是空触发拍；链上节点按自己的配置读表/取包。
+// RunTimer 点火一个 Timer 触发器（自计时的触发入口：宿主 ticker 到期调用）。
+// 触发器容器：运行容器内部的根成员，不给下游任何业务字段——不产生假数据，
+// 节点拿不到包时按各自语义处理空包。旧画布的 Timer 触发头照旧从它起跑。
 func (e *Engine) RunTimer(id string, packet map[string]any) error {
 	n, ok := e.nodes[id]
-	if !ok || n.Data.Node.Name != "Timer" {
-		return fmt.Errorf("节点 %s 不是 Timer", id)
+	if !ok || n.triggerKind() != "timer" {
+		return fmt.Errorf("节点 %s 不是 Timer 触发器", id)
+	}
+	if n.isContainer() {
+		return e.runTriggerScope(n, nil)
 	}
 	if packet == nil {
 		packet = map[string]any{}
@@ -455,28 +518,19 @@ func (e *Engine) RunTimer(id string, packet map[string]any) error {
 	return e.runFrom(id, packet)
 }
 
-// HasTimerPeriod 报告画布是否携带指定周期（秒）的 Timer 节点，供 app 层
-// 装配判断（timerTriggers 的存在性视图）。
+// HasTimerPeriod 报告画布是否携带指定周期（秒）的 Timer 触发器，供 app 层
+// 装配判断（触发器自计时接管 poller 驱动）。
 func (e *Engine) HasTimerPeriod(sec string) bool {
-	return len(e.timerTriggers(sec)) > 0
-}
-
-// timerTriggers 列出名为 Timer 且 periodSeconds=sec 的全部节点实例（值做
-// TrimSpace，" 30 " 与 "30" 视为同周期——与 Timers() 的解析一致）。
-func (e *Engine) timerTriggers(sec string) []string {
-	ids := make([]string, 0, len(e.nodes))
-	for id := range e.nodes {
-		ids = append(ids, id)
+	want, err := strconv.Atoi(strings.TrimSpace(sec))
+	if err != nil {
+		return false
 	}
-	sort.Strings(ids)
-	out := []string{}
-	for _, id := range ids {
-		n := e.nodes[id]
-		if n.Data.Node.Name == "Timer" && strings.TrimSpace(e.paramText(n, "periodSeconds")) == sec {
-			out = append(out, id)
+	for _, t := range e.Timers() {
+		if t.PeriodSec == want {
+			return true
 		}
 	}
-	return out
+	return false
 }
 
 // LegacyProgressCanvas reports whether any node config still references the
@@ -495,24 +549,61 @@ func (e *Engine) LegacyProgressCanvas() bool {
 	return false
 }
 
-// Run 执行一次 EYE 事件：从每个 EyeEvent 节点开始按连线广播数据包（画布上
-// 放多个事件入口时，各自独立起跑整链，互不冲突；一个失败不影响其余）。
+// Run 执行一次 EYE 事件：点火每个 Eye Event 触发器——事件包作为该次运行的
+// 上下文包，交给 Scope 内的 Eye Event Info 节点输出（容器内其它成员拿到的是
+// 空包，投递即执行）。画布上放多个事件触发器时各自独立起跑，互不冲突；一个
+// 失败不影响其余。不在任何触发器内的工作流不执行（顶层散节点不是根）。
 func (e *Engine) Run(event map[string]any) error {
-	starts := e.triggers("EyeEvent")
+	starts := e.triggerScopes("event")
 	if len(starts) == 0 {
-		starts = e.triggers("Eye Event")
+		return fmt.Errorf("画布缺少 Eye Event 触发器")
 	}
-	if len(starts) == 0 {
-		return fmt.Errorf("画布缺少 EyeEvent 入口")
-	}
-	return e.runAll(starts, event)
-}
-
-// runAll 从多个起点各跑一遍整链，汇总错误（单链失败不中断其它链）。
-func (e *Engine) runAll(starts []string, event map[string]any) error {
 	var errs []string
 	for _, s := range starts {
-		if err := e.runFrom(s, event); err != nil {
+		n := e.nodes[s]
+		var err error
+		if n.isContainer() {
+			err = e.runTriggerScope(n, event)
+		} else {
+			err = e.runFrom(s, event)
+		}
+		if err != nil {
+			errs = append(errs, err.Error())
+		}
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("%s", strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// runTimerScopes 点火指定周期（秒）的全部 Timer 触发器，汇总错误（单个失败
+// 不中断其它）。触发器容器以空上下文点火（不产生假数据）；旧画布的 Timer
+// 触发头照旧从它起跑。
+func (e *Engine) runTimerScopes(periodSec int, packet map[string]any, missing string) error {
+	starts := []string{}
+	for _, id := range e.triggerScopes("timer") {
+		if e.timerPeriodSec(e.nodes[id]) == periodSec {
+			starts = append(starts, id)
+		}
+	}
+	if len(starts) == 0 {
+		return fmt.Errorf("%s", missing)
+	}
+	var errs []string
+	for _, s := range starts {
+		n := e.nodes[s]
+		var err error
+		if n.isContainer() {
+			err = e.runTriggerScope(n, nil)
+		} else {
+			p := packet
+			if p == nil {
+				p = map[string]any{}
+			}
+			err = e.runFrom(s, p)
+		}
+		if err != nil {
 			errs = append(errs, err.Error())
 		}
 	}
@@ -523,37 +614,67 @@ func (e *Engine) runAll(starts []string, event map[string]any) error {
 }
 
 // RunPoll 执行一次扫表周期（入口3）：对一个 session 的数据包从每个
-// Timer(periodSeconds=1) 节点起跑（调用方逐 session 调用）。
+// Timer(periodSeconds=1) 触发器起跑（调用方逐 session 调用）。
 func (e *Engine) RunPoll(packet map[string]any) error {
-	starts := e.timerTriggers("1")
-	if len(starts) == 0 {
-		return fmt.Errorf("画布缺少 Timer(periodSeconds=1) 扫表入口")
-	}
-	return e.runAll(starts, packet)
+	return e.runTimerScopes(1, packet, "画布缺少 Timer(periodSeconds=1) 扫表入口")
 }
 
 // RunPollResult 执行一次轮询结果处理（入口2）：从一个空触发包（投递即执行
-// 信号）从每个 Timer(periodSeconds=30) 节点起跑。
+// 信号）从每个 Timer(periodSeconds=30) 触发器起跑。
 func (e *Engine) RunPollResult(packet map[string]any) error {
-	starts := e.timerTriggers("30")
-	if len(starts) == 0 {
-		return fmt.Errorf("画布缺少 Timer(periodSeconds=30) 轮询入口")
-	}
-	return e.runAll(starts, packet)
+	return e.runTimerScopes(30, packet, "画布缺少 Timer(periodSeconds=30) 轮询入口")
 }
 
 // runFrom 从指定节点开始执行整条链。「投递即执行信号」：引擎把数据包投到
-// 节点的输入口这个动作就是执行——包内容有没有业务字段由节点自己判，触发器
-// （Timer）输出的纯触发拍同样驱动下游。辅助输入口（in:比较值 / in:常量值 /
-// in:匹配值 等非 data 口）收到的数据包不触发节点执行，只暂存在 aux 供节点取值。
+// 节点的输入口这个动作就是执行——包内容有没有业务字段由节点自己判，触发
+// （旧画布的 Timer 触发头）输出的空触发拍同样驱动下游。辅助输入口
+// （in:比较值 / in:常量值 / in:匹配值 等非 data 口）收到的数据包不触发节点
+// 执行，只暂存在 aux 供节点取值。
 func (e *Engine) runFrom(start string, event map[string]any) error {
 	if ActiveRuntime() == nil {
 		return fmt.Errorf("节点引擎未装配 runtime")
 	}
 	aux := map[string]map[string]any{}
 	rs := newRunState()
-	// 先求值所有数据源节点（Constant / JSON）：它们不挂在主链上，是外接输入口
-	// 的值来源，每次执行前先算好并沿连线送达。
+	if err := e.preEvalConstants(aux, rs); err != nil {
+		return err
+	}
+	queue := []qEntry{{nodeID: start, packet: event}}
+	if err := e.drain(queue, aux, rs); err != nil {
+		return err
+	}
+	// 遍历结束后把 foreach 输出口收集的每轮值聚合成数组，发往下游。
+	return e.flush(aux, rs)
+}
+
+// runTriggerScope 点火一个触发器容器：运行容器内部的根成员（没有被同容器
+// 其它成员数据边指向的成员，见 containerRoots）。event 是本次运行的上下文
+// 包（Eye Event 触发器的数据包；Timer 触发时为空）——它只交给 Scope 内的
+// Eye Event Info 节点，不塞给每个成员；成员拿到的是空包（投递即执行信号），
+// 按各自语义处理。
+func (e *Engine) runTriggerScope(c flowNode, event map[string]any) error {
+	if ActiveRuntime() == nil {
+		return fmt.Errorf("节点引擎未装配 runtime")
+	}
+	aux := map[string]map[string]any{}
+	rs := newRunState()
+	rs.contextPacket = event
+	if err := e.preEvalConstants(aux, rs); err != nil {
+		return err
+	}
+	queue := []qEntry{}
+	for _, r := range e.containerRoots(c) {
+		queue = append(queue, qEntry{nodeID: r})
+	}
+	if err := e.drain(queue, aux, rs); err != nil {
+		return err
+	}
+	return e.flush(aux, rs)
+}
+
+// preEvalConstants 求值所有数据源节点（Constant）：它们不挂在主链上，是
+// 外接输入口的值来源，每次执行前先算好并沿连线送达。
+func (e *Engine) preEvalConstants(aux map[string]map[string]any, rs *runState) error {
 	ids := make([]string, 0, len(e.nodes))
 	for id := range e.nodes {
 		ids = append(ids, id)
@@ -570,18 +691,15 @@ func (e *Engine) runFrom(start string, event map[string]any) error {
 		}
 		e.deliver(n, out, nil, nil, aux, rs)
 	}
-	queue := []qEntry{{nodeID: start, packet: event}}
-	if err := e.drain(queue, aux, rs); err != nil {
-		return err
-	}
-	// 遍历结束后把 foreach 输出口收集的每轮值聚合成数组，发往下游。
-	return e.flush(aux, rs)
+	return nil
 }
 
 // runState 是一次整链执行的运行期状态：foreach 输出口的聚合收集
-// （容器 id → 输出端口 id → 每轮收集到的值，按到达顺序）。
+// （容器 id → 输出端口 id → 每轮收集到的值，按到达顺序），以及本次运行的
+// 上下文包（Eye Event 触发器的事件数据包——只交给 Eye Event Info 节点）。
 type runState struct {
-	collected map[string]map[string][]any
+	collected     map[string]map[string][]any
+	contextPacket map[string]any
 }
 
 func newRunState() *runState {
@@ -634,6 +752,12 @@ func (e *Engine) drain(queue []qEntry, aux map[string]map[string]any, rs *runSta
 		queue = queue[1:]
 		n := e.nodes[cur.nodeID]
 		if n.isContainer() {
+			if n.isTrigger() {
+				// 触发器容器只能由触发器机制点火（Timer 到期 / 事件到达），
+				// 普通数据边到达容器不执行——触发器不嵌套，Scope 成员由点火
+				// 入口用容器根展开。
+				continue
+			}
 			// 可执行容器：foreach 按元素各跑一遍；循环容器按门槛跑循环体。
 			if n.isLoop() {
 				if err := e.runLoopContainer(n, cur.packet, &queue, aux, rs); err != nil {
@@ -646,7 +770,12 @@ func (e *Engine) drain(queue []qEntry, aux map[string]map[string]any, rs *runSta
 			}
 			continue
 		}
-		out, err := e.runner(e.ctxOf(n, cur.packet, aux))
+		ctx := e.ctxOf(n, cur.packet, aux)
+		if ctx.Packet == nil && rs != nil && rs.contextPacket != nil && readsContextPacket(n) {
+			// 事件触发运行：上下文包（事件数据包）只投给 Eye Event Info。
+			ctx.Packet = rs.contextPacket
+		}
+		out, err := e.runner(ctx)
 		if err != nil {
 			return fmt.Errorf("节点 %s(%s) 执行: %w", n.ID, n.Data.Node.Name, err)
 		}

@@ -23,13 +23,13 @@ import (
 	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
 )
 
-// exposeSweepFlow 出厂画布上的提升点：1s 扫表容器 foreach-1 面板上的三条
-// 暴露参数（终态宽限秒数 / 冷冻递减写入值 / 子会话活跃状态清单）。
+// exposeSweepFlow 出厂画布上的提升点：1s 扫表容器 foreach-1 面板上的两条
+// 暴露参数（终态宽限秒数 / 冷冻递减写入值）。子会话活跃状态清单曾也是其中
+// 一条，现已改为卡片自己的画布值（见 TestBuiltinFlowChildCheckStatesDrivePromotion）。
 const (
 	exposeSweepContainer = "foreach-1"
 	exposeGraceID        = "e1"
 	exposeFreezeID       = "e2"
-	exposeSubsessionID   = "e3"
 )
 
 // TestBuiltinFlowExposesSweepTunables 出厂画布确实把两个扫表常量提升到了
@@ -177,47 +177,6 @@ func TestBuiltinFlowExposedFreezeWriteDrivesSweep(t *testing.T) {
 	runSweepOnce(t, withExposedValue(t, BuiltinDefaultFlow(), exposeSweepContainer, exposeFreezeID, `{"Freezing":"7"}`))
 	if n, _ := sh.Find("Y"); n.Freezing != 7 {
 		t.Fatalf("面板写入值下 freezing = %d, want 7", n.Freezing)
-	}
-}
-
-// TestBuiltinFlowExposedSubsessionStatesDrivePromotion 子会话活跃状态清单由
-// 容器面板提供，并真的驱动扫表链的 Subsession Check：出厂面板值下 working
-// 子会话把父提升为 subsession_working；改名子状态只有在面板清单加上它之后
-// 才计数（内部节点只持有 {"$expose":"e3"} 链接）。面板改值 = 改内部判定口径。
-func TestBuiltinFlowExposedSubsessionStatesDrivePromotion(t *testing.T) {
-	sh := newGraceSheet(t)
-	mk := func(id, parent, state string) {
-		var ancestors []string
-		if parent != "" {
-			ancestors = []string{parent}
-		}
-		sh.EnsureNodeForHost("opencode", "h1", id, ancestors)
-		base.EditSheet(base.SheetOption{
-			Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: id,
-			WriteField: "State", NewValue: state, Mode: "writeThenRead",
-		})
-	}
-	mk("P", "", "working")
-	mk("C", "P", "working")
-	mk("Q", "", "working")
-	mk("QC", "Q", "custom_running")
-
-	// 出厂面板清单：working 计数 → P 提升；custom_running 不计数 → Q 不动。
-	runSweepOnce(t, BuiltinDefaultFlow())
-	if n, _ := sh.Find("P"); n.State != "subsession_working" {
-		t.Fatalf("P 有 working 子会话应提升 subsession_working，got %q", n.State)
-	}
-	if n, _ := sh.Find("Q"); n.State != "working" {
-		t.Fatalf("Q 的子状态不在面板清单里，不该提升，got %q", n.State)
-	}
-
-	// 面板改值：清单只留 custom_running——Q 提升，P 退回（working 不再命中）。
-	runSweepOnce(t, withExposedValue(t, BuiltinDefaultFlow(), exposeSweepContainer, exposeSubsessionID, "custom_running"))
-	if n, _ := sh.Find("Q"); n.State != "subsession_working" {
-		t.Fatalf("面板清单含 custom_running 后 Q 应提升，got %q", n.State)
-	}
-	if n, _ := sh.Find("P"); n.State != "working" {
-		t.Fatalf("面板清单不再含 working 后 P 应退回 working，got %q", n.State)
 	}
 }
 

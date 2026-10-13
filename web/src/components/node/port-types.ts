@@ -58,7 +58,8 @@ function sourceWire(nodes: Node[], n: Node, handle: string): WireType {
         // （查询结果）也可能是整包 → 按 any 处理，避免误标红。
         return isLoopContainer(n) ? 'any' : 'array';
     }
-    if (n.type === 'group') return 'json';
+    // 组 / 触发器容器的出口都是「成员直达」的透传口：按整包处理（不误标红）。
+    if (n.type === 'group' || n.type === 'trigger') return 'json';
     const fn = fnOf(n);
     if (!fn) return 'json';
     // 读取「命中所有」的输出是数组本身。
@@ -78,7 +79,7 @@ function targetWire(nodes: Node[], n: Node, handle: string): WireType {
         return dataOf<PortNodeData>(n).builtinArray ? 'array' : 'json';
     }
     if (n.type === 'group-output') return 'json'; // 收每轮产出的值
-    if (n.type === 'foreach') {
+    if (n.type === 'foreach' || n.type === 'trigger') {
         const portId = handle.startsWith('gin:') ? handle.slice(4) : '';
         const port = nodes.find((x) => x.id === portId);
         return port && dataOf<PortNodeData>(port).builtinArray ? 'array' : 'json';

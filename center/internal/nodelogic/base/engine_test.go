@@ -10,7 +10,8 @@ type stubRunner struct {
 	mu      sync.Mutex
 	calls   []string
 	packet  any
-	packets map[string]any // 节点名 → 最近一次收到的数据包（按名覆盖）
+	packets map[string]any            // 节点名 → 最近一次收到的数据包（按名覆盖）
+	aux     map[string]map[string]any // 节点名 → 最近一次收到的外接输入口
 	outputs map[string]any
 }
 
@@ -22,6 +23,10 @@ func (s *stubRunner) run(ctx NodeContext) (any, error) {
 		s.packets = map[string]any{}
 	}
 	s.packets[ctx.Name] = ctx.Packet
+	if s.aux == nil {
+		s.aux = map[string]map[string]any{}
+	}
+	s.aux[ctx.Name] = ctx.Aux[ctx.ID]
 	out := s.outputs[ctx.Name]
 	s.mu.Unlock()
 	if out != nil {

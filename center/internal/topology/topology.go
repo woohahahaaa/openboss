@@ -67,6 +67,13 @@ type Node struct {
 	// Hidden 标记「面板隐藏」节点：扫描结果里保留（历史画布仍能还原、引擎
 	// 仍能执行），但添加菜单里不展示——用于已被其它节点取代的旧节点。
 	Hidden bool `json:"hidden,omitempty"`
+	// Role / TriggerKind / PeriodParam：节点角色（前端按它识别触发器容器，
+	// 引擎按它点火——不认名字）。role = "trigger" 是触发器容器类型；
+	// triggerKind = "timer" | "event"；periodParam 是 Timer 的周期参数名
+	// （引擎按它从容器配置 values 里取周期秒）。普通节点三个字段都不出现。
+	Role        string `json:"role,omitempty"`
+	TriggerKind string `json:"triggerKind,omitempty"`
+	PeriodParam string `json:"periodParam,omitempty"`
 }
 
 // Result is the full scan outcome for one root directory.
@@ -316,10 +323,10 @@ func collectDir(res *Result, dir, root string, seen map[string]bool) {
 //     reporting call in the file marks every node scanned from that file.
 var debugCallMarkers = map[string]bool{
 	"reportToDebugConsole": true,
-	"AppendDecision": true,
-	"Append":         true,
-	"reportEyeEvent": true,
-	"SetDebugLog":    true,
+	"AppendDecision":       true,
+	"Append":               true,
+	"reportEyeEvent":       true,
+	"SetDebugLog":          true,
 }
 
 // fileReportsDebug walks the file AST looking for a call whose function name
@@ -383,6 +390,7 @@ func parseGoSource(repoFile string, raw []byte) []Node {
 			continue
 		}
 		descLines, annots, outs, displayName, hidden := docLines(fd.Doc)
+		roles := docRoleAnnotations(fd.Doc)
 		name := fd.Name.Name
 		if displayName != "" {
 			name = displayName
@@ -396,6 +404,9 @@ func parseGoSource(repoFile string, raw []byte) []Node {
 			Outs:         outs,
 			ReportsDebug: reportsDebug,
 			Hidden:       hidden,
+			Role:         roles.role,
+			TriggerKind:  roles.kind,
+			PeriodParam:  roles.periodParam,
 		}
 		if fd.Type.Params != nil {
 			for _, fld := range fd.Type.Params.List {
@@ -493,7 +504,45 @@ var (
 	hiddenAnnotRe = regexp.MustCompile(`^[-*\s]*@hidden\s*$`)
 	// @name 覆盖面板显示名：函数名是代码标识符（不能带空格），节点标题可以。
 	nameAnnotRe = regexp.MustCompile(`^[-*\s]*@name\s+(.+)$`)
+	// 角色注解（触发器容器，见 nodelogic/triggerscope.go）：@role trigger 标记
+	// 触发器类型；@triggerkind timer|event 区分种类；@periodparam 给出 Timer 的
+	// 周期参数名（引擎按它从容器配置 values 取周期秒）。扫描 JSON 字段名稳定：
+	// role / triggerKind / periodParam。
+	roleAnnotRe        = regexp.MustCompile(`^[-*\s]*@role\s+([\p{L}\p{N}_-]+)\s*$`)
+	triggerKindAnnotRe = regexp.MustCompile(`^[-*\s]*@triggerkind\s+([\p{L}\p{N}_-]+)\s*$`)
+	periodParamAnnotRe = regexp.MustCompile(`^[-*\s]*@periodparam\s+([\p{L}\p{N}_]+)\s*$`)
 )
+
+// roleAnnot 是函数文档里解析出的角色注解（触发器容器类型）。
+type roleAnnot struct {
+	role        string // "trigger"
+	kind        string // "timer" | "event"
+	periodParam string // 周期参数名，如 periodSeconds
+}
+
+// docRoleAnnotations 解析角色注解 @role / @triggerkind / @periodparam（角色
+// 信息随节点类型生成，前端与引擎都读它识别触发器——不认名字）。
+func docRoleAnnotations(doc *ast.CommentGroup) roleAnnot {
+	var out roleAnnot
+	if doc == nil {
+		return out
+	}
+	for _, raw := range strings.Split(doc.Text(), "\n") {
+		line := strings.TrimSpace(raw)
+		if m := roleAnnotRe.FindStringSubmatch(line); m != nil {
+			out.role = strings.TrimSpace(m[1])
+			continue
+		}
+		if m := triggerKindAnnotRe.FindStringSubmatch(line); m != nil {
+			out.kind = strings.TrimSpace(m[1])
+			continue
+		}
+		if m := periodParamAnnotRe.FindStringSubmatch(line); m != nil {
+			out.periodParam = strings.TrimSpace(m[1])
+		}
+	}
+	return out
+}
 
 // splitConfigRest parses the tail of an "@config name=default：help" line into
 // (default, help). The default runs until the first colon and must not itself
@@ -538,6 +587,11 @@ func docLines(doc *ast.CommentGroup) ([]string, map[string]paramAnnot, []Out, st
 		}
 		if hiddenAnnotRe.MatchString(line) {
 			hidden = true
+			continue
+		}
+		// 角色注解（@role / @triggerkind / @periodparam）由 docRoleAnnotations
+		// 解析，不进节点简介。
+		if roleAnnotRe.MatchString(line) || triggerKindAnnotRe.MatchString(line) || periodParamAnnotRe.MatchString(line) {
 			continue
 		}
 		if m := nameAnnotRe.FindStringSubmatch(line); m != nil {

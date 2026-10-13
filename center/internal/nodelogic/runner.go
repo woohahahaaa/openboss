@@ -20,7 +20,13 @@ func runNode(ctx base.NodeContext) (any, error) {
 	values := ctx.Values
 	switch ctx.Name {
 	case "EyeEvent", "Eye Event", "Timer":
-		// 触发节点：把事件/周期数据包原样作为数据继续向下流动。
+		// 旧画布的历史触发头（名字 alias）：面板已不再提供这两个可放置节点
+		// （节点类型随触发器容器上线删除，旧存档由功能标记重建），引擎只为
+		// 旧存档把它们的输入包原样向下流动。新画布用触发器容器
+		// （Trigger: Timer / Trigger: Eye Event）。
+		return ctx.Packet, nil
+	case "Eye Event Info":
+		// 事件触发运行的上下文包：引擎把事件数据包投给 Scope 内的这个节点。
 		return ctx.Packet, nil
 	case "Constant":
 		return Constant(values["valueType"], values["value"]), nil
@@ -51,17 +57,17 @@ func runNode(ctx base.NodeContext) (any, error) {
 		// 「Session Sheet 写 stopped」（stopped 写入值 常量）。Center 不再
 		// 提供「发送中止」节点。
 		return bossTool(jsonField(packetMap(ctx), "eventType"), packetMap(ctx)), nil
-	case "ChildCheck", "Child Check":
+	case "ChildCheck", "Child Check", "SubsessionCheck", "Subsession Check":
+		// 单一口径（旧 Subsession Check 已并入 Child Check）：直接 child 在
+		// 活动表里按 parentSessionID 发现，表里没有时退回包内 childSessionIDs。
 		// 状态清单两种给法：外接输入口（常量节点，优先级高）或本节点的
 		// 「状态清单」配置（可提升到父级面板，整组共用一份）。都没有 = 零命中。
+		// 后两个名字是旧画布的历史别名，行为与 Child Check 完全一致。
 		states := auxStr(ctx.Aux, ctx.ID, "states")
 		if states == "" {
 			states = values["states"]
 		}
 		return ChildCheck(packetMap(ctx), states, values["field"]), nil
-	case "SubsessionCheck", "Subsession Check":
-		// 状态清单与比对字段都来自节点配置（可「暴露到父级」由编组面板提供）。
-		return SubsessionCheck(packetMap(ctx), values["states"], values["field"]), nil
 	case "ClearProgress", "Clear Progress":
 		return ClearProgress(packetMap(ctx)), nil
 	case "QueryEye", "Query Eye":
@@ -69,7 +75,9 @@ func runNode(ctx base.NodeContext) (any, error) {
 	case "Delay":
 		return Delay(packetMap(ctx), values["delaySeconds"]), nil
 	case "Loop":
-		return Loop(packetMap(ctx), values["maxLoops"], values["breakCondition"]), nil
+		// 循环容器的门槛：画布上没有可摆放的 Loop 节点类型（面板不列它），
+		// 这个名字只由引擎在容器入口调用（base.runLoopContainer）。
+		return loopGate(packetMap(ctx), values["maxLoops"], values["breakCondition"]), nil
 	case "SendReminder", "Send Reminder":
 		return SendReminder(packetMap(ctx), values["remindSource"], values["remindText"]), nil
 	default:
