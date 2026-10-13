@@ -9,7 +9,7 @@ import { AppShell } from '@/components/AppShell';
 import { AgentSidebar } from '@/components/AgentSidebar';
 import { HelpBar } from '@/components/HelpBar';
 import { Button } from '@/components/Button';
-import { chipColor, stateColorTone } from '@/lib/colors';
+import { chipColor, stateColorTone, STATE_COLORS } from '@/lib/colors';
 import { SessionTree, flattenTree } from '@/components/session-tree';
 import type { SessionEditUpdates } from '@/components/modals/SessionEditModal';
 import { SettingsModal } from '@/components/modals/SettingsModal';
@@ -18,7 +18,7 @@ import { NotificationsModal } from '@/components/modals/NotificationsModal';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import { ProcessSwitchConfirmModal } from '@/components/modals/ProcessSwitchConfirmModal';
 import { Broom } from 'lucide-react';
-import { fetchConfig } from '@/lib/api';
+import { NotificationsProvider, useNotifications } from '@/lib/notifications';
 import {
     useFrozenCenterState,
     useSelection,
@@ -28,13 +28,12 @@ import {
     persistSelectedAgent,
     snapshotForState,
 } from '@/lib/center';
-import { NotificationsProvider, useNotifications } from '@/lib/notifications';
 import { MonitorProvider } from '@/lib/monitor';
 import { useUpdateStatus } from '@/lib/update';
 import { useEyeUpdates } from '@/lib/eye-update';
 import { useIsMobile } from '@/lib/mobile';
 import type { ProcessSummary, AgentInfo, EyeSessionSummary, SheetNode } from '@/lib/types';
-import { hostLabel, stateClassOf } from '@/lib/types';
+import { hostLabel } from '@/lib/types';
 
 type ModalKind = 'settings' | 'notifications' | null;
 
@@ -101,17 +100,6 @@ function AppInner() {
         () => localStorage.getItem(INSTALL_FLAG_KEY) === 'true',
     );
     const isMobile = useIsMobile();
-// Real reminder cap from ~/.openboss/config.json; the Activity Sheet's
-    // "reminding N/M" denominator must match the backend limit, not a
-    // hardcoded fallback.
-    const [reminderLimit, setReminderLimit] = useState(10);
-
-    useEffect(() => {
-        void fetchConfig().then((snap) => {
-            const field = snap?.fields.find((f) => f.key === 'reminderLimit');
-            if (field) setReminderLimit(field.value);
-        });
-    }, []);
 
     const agents = useMemo(() => listAgents(state), [state]);
     // 侧边栏「插件有更新」：轮询每个 eye 的已安装版本 vs 库内版本。
@@ -453,7 +441,6 @@ const handleSelectAgent = (info: AgentInfo) => {
                 </div>
                 <SessionTree
                     flat={flat}
-                    reminderLimit={reminderLimit}
                     nowSecs={nowSecs}
                     pairingEnabled={activeAgent?.pairingEnabled}
                     agent={agentLabel ?? ''}
@@ -643,16 +630,16 @@ function locationOf(info: AgentInfo): string {
     return hostLabel(p.location, p.groupID);
 }
 
-/** Total / working / sick counts for an agent's session snapshot. Working =
- *  the live classes (active/waiting); sick = un-classed (sick carries no
- *  class), so renamed live and sick states keep counting correctly. */
+/** Total / working / sick counts for an agent's session snapshot, read from
+ *  the canvas-written stateColor (the single colour source): green = working,
+ *  orange = sick; every other colour (grey/red/empty) counts only in the
+ *  total. */
 function sessionCensus(snapshot: SheetNode[] | undefined): { total: number; working: number; sick: number } {
     const acc = { total: 0, working: 0, sick: 0 };
     for (const n of snapshot ?? []) {
         acc.total += 1;
-        const cls = stateClassOf(n);
-        if (cls === 'active' || cls === 'waiting') acc.working += 1;
-        else if (cls === '') acc.sick += 1;
+        if (n.stateColor === STATE_COLORS.green) acc.working += 1;
+        else if (n.stateColor === STATE_COLORS.orange) acc.sick += 1;
     }
     return acc;
 }

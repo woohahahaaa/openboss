@@ -986,7 +986,7 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
                             <span className="shrink-0 truncate text-[10px] text-muted-foreground/60">JSON</span>
                         </div>
                         <div className="px-3 pt-1 text-[10px] text-muted-foreground/60">
-                            接一个常量（值类型 json）：字段名 → 值，如 {'{"State":"working"}'}；命中与新建共用同一份。
+                            接一个常量（值类型 json）：字段名 → 值，如 {'{"State":"<状态名>"}'}；命中与新建共用同一份。
                         </div>
                         {legacyWrite && (
                             <div className="px-3 pt-1 text-[10px] text-muted-foreground/40">
@@ -1135,7 +1135,7 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
                                         <textarea
                                             rows={3}
                                             value={values[p.name] === undefined ? (p.defaultText || '') : vtext(p.name)}
-                                            placeholder='{"State":"working"}'
+                                            placeholder='{"State":"<状态名>"}'
                                             onChange={(e) => data.onConfigChange(p.name, e.target.value)}
                                             className="block w-full resize-y rounded-md border border-input bg-transparent px-2 py-1 font-mono text-[10px] leading-snug outline-none nodrag nowheel"
                                         />

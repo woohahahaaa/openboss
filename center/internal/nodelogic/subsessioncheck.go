@@ -1,16 +1,23 @@
 package nodelogic
 
-import "github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
+import (
+	"strings"
+
+	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
+)
 
 // SubsessionCheck：按 host + agent + parentSessionID 在整张会话活动表里找
-// 直接子会话，统计其中仍活跃的个数（按生命周期类别 active/waiting，不看状态名）。
+// 直接子会话，统计其中「比对字段命中状态清单」的个数（清单与比对字段都是
+// 节点配置，留空 = 零命中）。
 // @name Subsession Check
 //   - @in data：上游整包 JSON（身份三键 sessionID / agent / host；缺 agent/host
 //     时按 sessionID 从活动表补全）
+//   - @config states=working;subsession_working：要比对的状态清单（分号分隔多候选，任一命中即算）；留空 = 零命中
+//   - @config field=State：子会话记录里比对的字段名（支持点路径）
 //
 // 输出 JSON：count / hasActive / sessionID / agent / host（身份三键原样带出，
 // 供下游写表定位）
-func SubsessionCheck(data map[string]any) map[string]any {
+func SubsessionCheck(data map[string]any, states string, field string) map[string]any {
 	sessionID := jsonField(data, "sessionID")
 	agent := pktAgent(data)
 	host := pktHost(data)
@@ -25,6 +32,10 @@ func SubsessionCheck(data map[string]any) map[string]any {
 			}
 		}
 	}
+	if strings.TrimSpace(field) == "" {
+		field = "State"
+	}
+	wanted := splitList(states)
 	count := 0
 	if sh != nil && sessionID != "" {
 		for _, n := range sh.All() {
@@ -37,9 +48,8 @@ func SubsessionCheck(data map[string]any) map[string]any {
 			if host != "" && n.HostID != "" && n.HostID != host {
 				continue
 			}
-			// 用生命周期分类（active/waiting）而不是状态名判断：状态名由画布
-			// 定义，改名不改行为。
-			if n.IsLiveChild() {
+			// 状态清单与比对字段都是画布数据：节点只数命中数，改名不改代码。
+			if nodeFieldHits(n, field, wanted) {
 				count++
 			}
 		}

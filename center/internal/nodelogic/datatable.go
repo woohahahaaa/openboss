@@ -23,7 +23,7 @@ import (
 //     @options op=read|write|delete
 //   - @config matchFields=sessionID;agent;host：定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法；其他字段按「记录 sessionID == 包内该字段值」定位，支持点路径，如 item.sessionID），空 = 通配
 //   - @config writeFields=：旧画布逐字段配置：要改写的字段，分号可写多列；留空 = 只读查询
-//     @options writeFields=State|StateClass|StateColor|SessionName|Model|Project|ParentSessionID|LastValidAt|EndAt|Freezing|ReminderedCount|LastRemindedAt|RemindFailedCount|NotFoundStreak|NotFoundStreakAt|PollErrorStreak|PollErrorStreakAt|QuietSeconds|Frozen|ProgressPercent|RemainingSeconds|ProgressReportedAt|ProgressRemindedAt|EyeID
+//     @options writeFields=State|StateColor|SessionName|Model|Project|ParentSessionID|LastValidAt|EndAt|Freezing|ReminderedCount|LastRemindedAt|RemindFailedCount|NotFoundStreak|NotFoundStreakAt|PollErrorStreak|PollErrorStreakAt|QuietSeconds|Frozen|ProgressPercent|RemainingSeconds|ProgressReportedAt|ProgressRemindedAt|EyeID
 //   - @config newValues=：旧画布逐字段配置：写入后的值，与 writeFields 按位置成对
 //   - @config createIfMissing=false：定位不到记录时按 sessionID/agentType/hostID 新建一条；写入值照常生效，留空 = 只建不改
 //   - @in writeValues：写入值（JSON 对象：字段名 → 值；null = 清空该字段；now = 当前时间；+1 = 自增；-1 = 自减；{字段} = 取上游数据包的值，支持点路径）。命中与新建共用
@@ -130,17 +130,12 @@ func SessionSheet(data map[string]any, matchFields string, op string, writeField
 		out["writtenFields"] = writeFields
 		out["newValue"] = newValues
 		out["record"] = record
-		// State/StateClass/StateColor 是分流的主字段：记录没有值时必须为空，
+		// State/StateColor 是分流的主字段：记录没有值时必须为空，
 		// 不能留上游旧值。
 		if v, ok := record["State"]; ok && !isEmptySheetValue(v) {
 			out["State"] = v
 		} else {
 			delete(out, "State")
-		}
-		if v, ok := record["StateClass"]; ok && !isEmptySheetValue(v) {
-			out["StateClass"] = v
-		} else {
-			delete(out, "StateClass")
 		}
 		if v, ok := record["StateColor"]; ok && !isEmptySheetValue(v) {
 			out["StateColor"] = v

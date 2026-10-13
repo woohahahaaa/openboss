@@ -2,7 +2,6 @@ package app
 
 import (
 	"encoding/json"
-	"strconv"
 
 	"github.com/woohahahaaa/wogo/center/internal/activitylog"
 )
@@ -46,7 +45,7 @@ func projectSessionTestLog(entries []activitylog.Entry) []sessionTestLogEntry {
 			Origin:     sessionTestOrigin(entry.Origin),
 			Action:     sessionTestAction(entry.Action),
 			Result:     sessionTestResult(entry.Result),
-			State:      sessionTestState(entry.Snapshot),
+			State:      entry.Snapshot.State,
 			StateColor: entry.Snapshot.StateColor,
 			PairedEye:  projectPairedEye(entry.PairedEye),
 		})
@@ -172,14 +171,4 @@ func sessionTestResult(result string) string {
 	default:
 		return result
 	}
-}
-
-func sessionTestState(snapshot activitylog.Snapshot) string {
-	// The reminding pseudo-state is produced by activitylog.SnapshotFromNode;
-	// read the shared constant so a change there cannot silently drop the
-	// count format here.
-	if snapshot.State == activitylog.SnapshotStateReminding && snapshot.ReminderLimit > 0 {
-		return activitylog.SnapshotStateReminding + " " + strconv.Itoa(snapshot.ReminderCount) + "/" + strconv.Itoa(snapshot.ReminderLimit)
-	}
-	return snapshot.State
 }

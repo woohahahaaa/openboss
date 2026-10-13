@@ -38,12 +38,12 @@ func TestBuiltinFlowSweepDeadlineTrigger(t *testing.T) {
 	t.Cleanup(func() { base.SetRuntime(nil) })
 
 	now := time.Now().Unix()
-	seed := func(id, state, class string, quiet, lastValid, count int64, frozen bool) {
+	seed := func(id, state string, quiet, lastValid, count int64, frozen bool) {
 		sh.EnsureNodeForHost("opencode", "h1", id, nil)
 		base.EditSheet(base.SheetOption{
 			Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: id,
-			WriteField: "State;StateClass;QuietSeconds;LastValidAt;ReminderedCount;LastRemindedAt",
-			NewValue:   state + ";" + class + ";" + strconv.FormatInt(quiet, 10) + ";" + strconv.FormatInt(lastValid, 10) + ";" + strconv.FormatInt(count, 10) + ";0",
+			WriteField: "State;QuietSeconds;LastValidAt;ReminderedCount;LastRemindedAt",
+			NewValue:   state + ";" + strconv.FormatInt(quiet, 10) + ";" + strconv.FormatInt(lastValid, 10) + ";" + strconv.FormatInt(count, 10) + ";0",
 			Mode:       "writeThenRead",
 		})
 		if frozen {
@@ -53,16 +53,16 @@ func TestBuiltinFlowSweepDeadlineTrigger(t *testing.T) {
 		}
 	}
 	// Quiet active leaf: the deadline has passed → reminded by this sweep.
-	seed("quiet", "working", sheet.StateClassActive, 5, now-100, 0, false)
+	seed("quiet", "working", 5, now-100, 0, false)
 	// Frozen parent with a live child: never reminded while frozen.
-	seed("frozen", "working", sheet.StateClassActive, 5, now-100, 0, true)
+	seed("frozen", "working", 5, now-100, 0, true)
 	sh.EnsureNodeForHost("opencode", "h1", "frozenChild", []string{"frozen"})
 	base.EditSheet(base.SheetOption{
 		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "frozenChild",
-		WriteField: "StateClass", NewValue: sheet.StateClassActive, Mode: "writeThenRead",
+		WriteField: "State", NewValue: "working", Mode: "writeThenRead",
 	})
 	// Terminal session with an overdue clock: exempt.
-	seed("stopped", "stopped", sheet.StateClassTerminal, 5, now-100, 0, false)
+	seed("stopped", "stopped", 5, now-100, 0, false)
 
 	runSweepOnce(t, BuiltinDefaultFlow())
 

@@ -2,6 +2,7 @@ package sheet
 
 import (
 	"os"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -24,11 +25,11 @@ func TestEnsureNodeForHostCreatesRootWithDefaultQuiet(t *testing.T) {
 	if n.SessionID != "a" || n.QuietSeconds != 0 {
 		t.Fatalf("unexpected node: %+v", n)
 	}
-	// Go 创建节点不写任何生命周期字段：状态/颜色/类别都归画布（1s 扫表链
+	// Go 创建节点不写任何生命周期字段：状态/颜色都归画布（1s 扫表链
 	// 会给状态为空的行补上画布默认值），这里只剩出生时钟。
-	if n.State != "" || n.StateClass != "" || n.StateColor != "" || n.LastValidAt <= 0 {
-		t.Fatalf("lifecycle = state:%q class:%q color:%q lastValidAt:%d, want empty lifecycle fields with a born clock",
-			n.State, n.StateClass, n.StateColor, n.LastValidAt)
+	if n.State != "" || n.StateColor != "" || n.LastValidAt <= 0 {
+		t.Fatalf("lifecycle = state:%q color:%q lastValidAt:%d, want empty lifecycle fields with a born clock",
+			n.State, n.StateColor, n.LastValidAt)
 	}
 	if got := s.Len(); got != 1 {
 		t.Fatalf("Len = %d, want 1", got)
@@ -44,7 +45,7 @@ func TestNonWorkingNodeStaysOnSheetAndDoesNotFreezeParent(t *testing.T) {
 	s.SetNowFn(func() int64 { return 2000 })
 	seedActive(s, "parent", nil, 1000)
 	seedActive(s, "child", []string{"parent"}, 1000)
-	writeState(s, "child", "deleted", StateClassTerminal, 0, 0)
+	writeState(s, "child", "deleted", 0, 0)
 
 	// Then
 	parent, _ := s.Find("parent")
@@ -320,9 +321,8 @@ func TestSaveLoadIntoRoundTrip(t *testing.T) {
 	}
 	// The persisted state is restored verbatim: the built-in promotion was
 	// deleted, the canvas owns state changes after load.
-	if mid.State != "stopped" || mid.StateClass != StateClassTerminal {
-		t.Fatalf("mid after load = state:%q class:%q, want the persisted %q/%q",
-			mid.State, mid.StateClass, "stopped", StateClassTerminal)
+	if mid.State != "stopped" {
+		t.Fatalf("mid after load = state:%q, want the persisted %q", mid.State, "stopped")
 	}
 	// Frozen is restored as persisted (the canvas's 1s sweep recomputes it);
 	// the load path no longer derives it from the tree.
@@ -367,7 +367,7 @@ func TestRemoveAllForIgnoresLifecycleState(t *testing.T) {
 	// Finished tree: a remind-failed root with a running child.
 	seedActiveFor(s, "agentA", "failedRoot", nil, 1000)
 	seedActive(s, "workingChild", []string{"failedRoot"}, 1000)
-	writeState(s, "failedRoot", "remind_failed", StateClassTerminal, 2000, stopFreezeSec)
+	writeState(s, "failedRoot", "remind_failed", 2000, stopFreezeSec)
 
 	if got := s.RemoveAllFor("agentA"); got != 4 {
 		t.Fatalf("removed = %d, want 4 (running and finished rows alike)", got)
@@ -382,7 +382,7 @@ func TestRemoveAllForAgentScopingKeepsOtherAgent(t *testing.T) {
 	seedActiveFor(s, "agentA", "aRoot", nil, 1000)
 	seedActiveFor(s, "agentB", "bRoot", nil, 1000)
 	stopNode(s, "bRoot", 2000)
-	writeState(s, "aRoot", "deleted", StateClassTerminal, 0, 0)
+	writeState(s, "aRoot", "deleted", 0, 0)
 
 	removed := s.RemoveAllFor("agentA")
 	if removed != 1 {
@@ -550,33 +550,30 @@ func TestConcurrentAccessIsRaceFree(t *testing.T) {
 	wg.Wait()
 }
 
-// TestSickRowIsClasslessAndKeepsReminderEpisode pins the reader side of the
-// canvas sick 写入值 contract (the write itself lives on the canvas branch and
-// is pinned end-to-end in internal/topologystore): a sick row has EndAt + the
-// freezing countdown and no lifecycle class, so it is neither a live child nor
-// remindable; the reminder episode survives until ResetReminder.
-func TestSickRowIsClasslessAndKeepsReminderEpisode(t *testing.T) {
+// TestSickRowKeepsReminderEpisode pins the reader side of the canvas sick
+// 写入值 contract (the write itself lives on the canvas branch and is pinned
+// end-to-end in internal/topologystore): a sick row has EndAt + the freezing
+// countdown and no live state, so it is not remindable; the reminder episode
+// survives until ResetReminder.
+func TestSickRowKeepsReminderEpisode(t *testing.T) {
 	s := New(5, nil)
 	s.SetNowFn(func() int64 { return 3000 })
 	seedActive(s, "S1", nil, 1000)
 	s.IncReminderedCount("S1")
 
-	writeState(s, "S1", "sick", "", 2000, stopFreezeSec)
+	writeState(s, "S1", "sick", 2000, stopFreezeSec)
 	n, found := s.Find("S1")
 	if !found || n.EndAt != 2000 {
 		t.Fatalf("sick node missing or EndAt=%d, want 2000", n.EndAt)
 	}
-	if n.State != "sick" || n.StateClass != "" {
-		t.Fatalf("sick = state:%q class:%q, want %q with no class", n.State, n.StateClass, "sick")
+	if n.State != "sick" {
+		t.Fatalf("sick = state:%q, want %q", n.State, "sick")
 	}
 	if n.Freezing != stopFreezeSec {
 		t.Fatalf("Freezing = %d, want %d", n.Freezing, stopFreezeSec)
 	}
 	if n.ReminderedCount != 1 {
 		t.Fatalf("sick node reminderedCount=%d, want preserved 1", n.ReminderedCount)
-	}
-	if n.IsLiveChild() {
-		t.Fatal("sick must not count as a live child for its parent")
 	}
 
 	// The reminder episode is reset by ResetReminder alone (revival is the
@@ -607,10 +604,10 @@ func TestDeletedRowKeepsNodeAndActivityStampsWithoutReviving(t *testing.T) {
 	s.SetNowFn(func() int64 { return 2000 })
 	seedActive(s, "a", nil, 1000)
 
-	writeState(s, "a", "deleted", StateClassTerminal, 0, 0)
+	writeState(s, "a", "deleted", 0, 0)
 	n, _ := s.Find("a")
-	if n.State != "deleted" || n.StateClass != StateClassTerminal {
-		t.Fatalf("deleted = state:%q class:%q, want deleted/terminal", n.State, n.StateClass)
+	if n.State != "deleted" {
+		t.Fatalf("deleted = state:%q, want deleted", n.State)
 	}
 
 	// Activity stamps the clock but does not revive by name: state revival
@@ -867,8 +864,9 @@ func TestUpdateEyeIDRecordsLatestReporter(t *testing.T) {
 // TestLoadIntoRestoresRowsVerbatim pins the load path after the migration
 // shims were deleted: whatever a stored sheet carries is restored exactly as
 // written — no state-name remapping (running / subsession_running / a wiped
-// state are left alone), no class inference. Every `state` value belongs to
-// the canvas, which rewrites the row with its own write values.
+// state are left alone). Every `state` value belongs to the canvas, which
+// rewrites the row with its own write values. A legacy `stateClass` key on a
+// stored row is ignored (the field is gone) and disappears on the next save.
 func TestLoadIntoRestoresRowsVerbatim(t *testing.T) {
 	path := t.TempDir() + "/sheet.json"
 	raw := `[
@@ -892,19 +890,27 @@ func TestLoadIntoRestoresRowsVerbatim(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = s3
-	cases := map[string]struct{ state, class string }{
-		"running":     {"running", ""},
-		"sub_running": {"subsession_running", ""},
-		"wiped":       {"", ""},
-		"untouched":   {"working", StateClassTerminal},
+	cases := map[string]string{
+		"running":     "running",
+		"sub_running": "subsession_running",
+		"wiped":       "",
+		"untouched":   "working",
 	}
 	for id, want := range cases {
 		n, ok := s.Find(id)
 		if !ok {
 			t.Fatalf("%s missing after load", id)
 		}
-		if n.State != want.state || n.StateClass != want.class {
-			t.Fatalf("%s = state:%q class:%q, want the persisted %q/%q", id, n.State, n.StateClass, want.state, want.class)
+		if n.State != want {
+			t.Fatalf("%s = state:%q, want the persisted %q", id, n.State, want)
 		}
+	}
+	// The dropped column must not survive the save round trip.
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(saved), "stateClass") {
+		t.Fatal("legacy stateClass key survived the save round trip")
 	}
 }

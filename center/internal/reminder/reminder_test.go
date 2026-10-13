@@ -13,13 +13,14 @@ import (
 // seedActive replaced the deleted activity writer in fixtures: it wires the
 // node chain through the live state-neutral observer and stamps the activity
 // clock (the observer itself never moves it). The canvas-written lifecycle
-// class is stamped too — the queue gate reads only the stored class, so a
-// fixture that models "the canvas saw activity" must carry it (production
-// rows get it from the canvas's working 写入值).
+// tuple is stamped too, so the fixture models a canvas-written row
+// (production rows get state + colour from the canvas's working 写入值; there
+// is no class).
 func seedActive(s *sheet.Sheet, id string, ancestors []string, now int64) {
 	n := s.EnsureNodeForHost("", "", id, ancestors)
 	if n != nil {
-		n.StateClass = sheet.StateClassActive
+		n.State = "working"
+		n.StateColor = "#4cc157"
 	}
 	s.SetLastActivityAt(id, now)
 	for _, a := range ancestors {
@@ -123,69 +124,6 @@ func waitForPendingClear(t *testing.T, q *Queue, sessionID string) {
 	t.Fatalf("pending %q never cleared", sessionID)
 }
 
-func TestProcessSkipsStoppedSession(t *testing.T) {
-	sh := sheet.New(1, nil)
-	seedActive(sh, "a", nil, 1000)
-	// 停止行按画布 停止写入值 的字段直接盖：Go 侧停止写手已删除，行上的停止
-	// 痕迹（state + terminal 类别）就是画布写入的那一份。
-	if n, ok := sh.Find("a"); ok {
-		n.State = "stopped"
-		n.StateClass = sheet.StateClassTerminal
-		n.EndAt = 2000
-	}
-	n, ok := sh.Find("a")
-	if !ok {
-		t.Fatal("node missing")
-	}
-	q, sender := newTestQueue(sh, 3)
-
-	q.Enqueue(n)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go q.Run(ctx)
-
-	select {
-	case got := <-sender.reminds:
-		t.Fatalf("stopped session got a reminder: %q", got)
-	case <-time.After(200 * time.Millisecond):
-	}
-}
-
-func TestProcessSkipsErrorAndDeletedSessions(t *testing.T) {
-	for _, state := range []string{"system_error", "deleted"} {
-		// Given
-		sh := sheet.New(1, nil)
-		seedActive(sh, "a", nil, 1000)
-		// The canvas owns the error/deleted transitions now; seed the row
-		// directly (the same class the canvas error/deleted branches write).
-		n, _ := sh.Find("a")
-		if state == "system_error" {
-			n.State = "system_error"
-			n.StateClass = sheet.StateClassTerminal
-		} else {
-			n.State = "deleted"
-			n.StateClass = sheet.StateClassTerminal
-		}
-		q, sender := newTestQueue(sh, 3)
-
-		// When
-		q.Enqueue(n)
-		id, ok := q.dequeue(context.Background())
-		if !ok {
-			t.Fatal("queued reminder missing")
-		}
-		q.process(context.Background(), id)
-
-		// Then
-		select {
-		case got := <-sender.reminds:
-			t.Fatalf("%s session got reminder: %q", state, got)
-		default:
-		}
-	}
-}
-
 func TestReminderLimitStopsRemindingAndMarksSickWithoutAbort(t *testing.T) {
 	sh := sheet.New(1, nil)
 	seedActive(sh, "a", nil, 1000)
@@ -200,41 +138,42 @@ func TestReminderLimitStopsRemindingAndMarksSickWithoutAbort(t *testing.T) {
 			t.Fatal("node missing")
 		}
 		q.Enqueue(n)
-		id, ok := q.dequeue(context.Background())
-		if !ok || id != "a" {
-			t.Fatalf("dequeued session = %q, want a", id)
+		it, ok := q.dequeue(context.Background())
+		if !ok || it.sessionID != "a" {
+			t.Fatalf("dequeued session = %q, want a", it.sessionID)
 		}
-		q.process(context.Background(), id)
+		q.process(context.Background(), it)
 		<-sender.reminds
 	}
 
 	// Cap reached: the canvas sick branch retains the session on the sheet as
-	// sick (no abort — the agent task keeps running), classless so it drops out
+	// sick (no abort — the agent task keeps running), state-only so it drops out
 	// of the parent's live-child reconciliation, with the count at the limit.
 	n, ok := sh.Find("a")
 	if !ok || n.EndAt == 0 || n.ReminderedCount != 2 {
 		t.Fatal("session should stay on sheet as sick with count at the limit after cap")
 	}
-	if n.State != "sick" || n.StateClass != "" || n.Freezing == 0 {
-		t.Fatalf("canvas sick 写入值未落在画布事件路径上：state=%q class=%q freezing=%d",
-			n.State, n.StateClass, n.Freezing)
+	if n.State != "sick" || n.StateColor != "#f07900" || n.Freezing == 0 {
+		t.Fatalf("canvas sick 写入值未落在画布事件路径上：state=%q color=%q freezing=%d",
+			n.State, n.StateColor, n.Freezing)
 	}
 
-	// The reminder loop is over: a further enqueue must not dispatch anything
-	// (the canvas sick write is what made the row exempt — classless).
+	// No dispatch-time re-check remains: the canvas's 静默提醒 chain (with its
+	// cap condition) owns the gate, so an enqueue that still arrives is sent
+	// as-is and the canvas sick event stays idempotent.
 	n, _ = sh.Find("a")
 	q.Enqueue(n)
-	id, ok := q.dequeue(context.Background())
-	if !ok || id != "a" {
-		t.Fatalf("dequeued session = %q, want a", id)
+	it, ok := q.dequeue(context.Background())
+	if !ok || it.sessionID != "a" {
+		t.Fatalf("dequeued session = %q, want a", it.sessionID)
 	}
-	q.process(context.Background(), id)
+	q.process(context.Background(), it)
 	select {
-	case got := <-sender.reminds:
-		t.Fatalf("reminder sent after cap: %q", got)
-	default:
+	case <-sender.reminds:
+	case <-time.After(2 * time.Second):
+		t.Fatal("enqueue after cap was not dispatched")
 	}
-	// Still sick after the extra dispatch attempt: the cap event is idempotent.
+	// Still sick after the extra dispatch: the cap event is idempotent.
 	if final, _ := sh.Find("a"); final.State != "sick" {
 		t.Fatalf("sick session changed state after cap: %q, want %q", final.State, "sick")
 	}
@@ -289,32 +228,6 @@ func TestReminderTextKeepsExistingMetadataAsPlainText(t *testing.T) {
 	}
 }
 
-// TestProcessGateWhenMonitoringOff asserts the global monitoring gate drops
-// queued reminders at dispatch time: an item enqueued just before the switch
-// flipped off is not sent to the eye.
-func TestProcessGateWhenMonitoringOff(t *testing.T) {
-	sh := sheet.New(1, nil)
-	seedActive(sh, "a", nil, 1000)
-	n, ok := sh.Find("a")
-	if !ok {
-		t.Fatal("node missing")
-	}
-	q, sender := newTestQueue(sh, 3)
-	q.SetMonitorEnabled(func() bool { return false })
-
-	q.Enqueue(n)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go q.Run(ctx)
-
-	select {
-	case id := <-sender.reminds:
-		t.Fatalf("monitoring off must not dispatch reminders, got %q", id)
-	case <-time.After(200 * time.Millisecond):
-	}
-}
-
 // TestSendFailuresMarkRemindFailedAfterThreshold asserts that enough
 // consecutive send failures (spaced by the queue's 10-second retry gate)
 // put the session into the failed-in-reminding state — a stopped substate,
@@ -330,7 +243,7 @@ func TestSendFailuresMarkRemindFailedAfterThreshold(t *testing.T) {
 	sender.remindErr = errors.New("wsserver: no eye connected")
 
 	for i := 0; i < 3; i++ {
-		q.process(context.Background(), "a")
+		q.process(context.Background(), queueItem{sessionID: "a"})
 	}
 
 	n, ok := sh.Find("a")
@@ -340,35 +253,15 @@ func TestSendFailuresMarkRemindFailedAfterThreshold(t *testing.T) {
 	if n.State != "remind_failed" || n.EndAt == 0 {
 		t.Fatalf("state = %s endAt=%d, want failed-in-reminding after consecutive failures", n.State, n.EndAt)
 	}
-	if n.StateClass != sheet.StateClassTerminal || n.Freezing == 0 {
-		t.Fatalf("canvas remind_failed 写入值未落在画布事件路径上：class=%q freezing=%d",
-			n.StateClass, n.Freezing)
+	if n.StateColor != "#f07900" || n.Freezing == 0 {
+		t.Fatalf("canvas remind_failed 写入值未落在画布事件路径上：color=%q freezing=%d",
+			n.StateColor, n.Freezing)
 	}
 	q.mu.Lock()
 	_, stillRetrying := q.retries["a"]
 	q.mu.Unlock()
 	if stillRetrying {
 		t.Fatal("retry state must be cleared after the remind-failed transition")
-	}
-
-	// Drain the failure attempts: fakeSender buffers every SendRemind call
-	// even when it returns the error, so they must not be mistaken for a
-	// post-transition dispatch below.
-	for len(sender.reminds) > 0 {
-		<-sender.reminds
-	}
-
-	// A failed-in-reminding session must not receive further reminders.
-	q.Enqueue(n)
-	id, ok := q.dequeue(context.Background())
-	if !ok || id != "a" {
-		t.Fatalf("dequeued session = %q, want a", id)
-	}
-	q.process(context.Background(), id)
-	select {
-	case got := <-sender.reminds:
-		t.Fatalf("failed-in-reminding session got another reminder: %q", got)
-	case <-time.After(200 * time.Millisecond):
 	}
 }
 
@@ -416,7 +309,7 @@ func TestEnqueueRespectsRetryBackoff(t *testing.T) {
 	q, sender := newTestQueue(sh, 3)
 	sender.remindErr = errors.New("no eye connected")
 
-	q.process(context.Background(), "a") // first failure arms retryAt = now+10s
+	q.process(context.Background(), queueItem{sessionID: "a"}) // first failure arms retryAt = now+10s
 
 	n, _ := sh.Find("a")
 	q.Enqueue(n)
@@ -437,13 +330,13 @@ func TestRateLimitedFailuresDoNotCountTowardFailed(t *testing.T) {
 	// 画布写下的在跑元组：Go 创建行不再写状态，这条断言要验的是限流不落终结态。
 	if n, ok := sh.Find("a"); ok {
 		n.State = "working"
-		n.StateClass = sheet.StateClassActive
+		n.StateColor = "#4cc157"
 	}
 	q, sender := newTestQueue(sh, 3)
 	sender.remindErr = errors.New("RATE_LIMITED")
 
 	for i := 0; i < 5; i++ {
-		q.process(context.Background(), "a")
+		q.process(context.Background(), queueItem{sessionID: "a"})
 	}
 
 	n, ok := sh.Find("a")
@@ -483,7 +376,8 @@ func TestEnqueueForcedDispatchesThroughForcePath(t *testing.T) {
 	}
 
 	q.EnqueueForced(n)
-	q.process(context.Background(), "a")
+	it, _ := q.dequeue(context.Background())
+	q.process(context.Background(), it)
 
 	select {
 	case got := <-sender.forced:
@@ -495,7 +389,8 @@ func TestEnqueueForcedDispatchesThroughForcePath(t *testing.T) {
 	}
 
 	q.Enqueue(n)
-	q.process(context.Background(), "a")
+	it, _ = q.dequeue(context.Background())
+	q.process(context.Background(), it)
 	select {
 	case <-sender.reminds:
 	case <-time.After(2 * time.Second):

@@ -30,7 +30,7 @@ func TestSessionLogEntries_filters_orders_and_translates(t *testing.T) {
 	sh := sheet.New(1, nil)
 	seedActive(sh, "S1", nil, 1000)
 	// 状态列来自画布写入：fixture 显式盖一份画布元组（Go 不再给新行写默认状态）。
-	stampCanvasState(sh, "S1", "working", sheet.StateClassActive, "#4cc157")
+	stampCanvasState(sh, "S1", "working", "#4cc157")
 
 	// When
 	entries := sessionLogEntries(dl, sh, "S1", 5)
@@ -126,7 +126,7 @@ func TestSessionTestLogHandler_get_returns_entries(t *testing.T) {
 	seedActive(sh, "S1", nil, 1000)
 	// state/stateColor 都是画布写入的独立字段：fixture 显式写入画布元组，
 	// 验证日志投影原样带出。
-	stampCanvasState(sh, "S1", "working", sheet.StateClassActive, "#4cc157")
+	stampCanvasState(sh, "S1", "working", "#4cc157")
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/api/session/test/log?sessionID=S1", nil)
 
@@ -159,43 +159,6 @@ func TestSessionTestLogHandler_get_returns_entries(t *testing.T) {
 	for _, forbidden := range []string{"sessionID", "agent", "eyeID", "hostID", "kind", "type", "event", "class", "direction"} {
 		if _, ok := entry[forbidden]; ok {
 			t.Fatalf("entry contains forbidden key %q: %#v", forbidden, entry)
-		}
-	}
-}
-
-func TestSessionTestLogHandler_get_formats_reminding_state(t *testing.T) {
-	// Given
-	dl := newTestDebugLog()
-	dl.AppendDecision("opencode", "S1", "remind_sent", "ok")
-	dl.AppendDecision("opencode", "S1", "remind_sent", "ok")
-	sh := sheet.New(1, nil)
-	seedActive(sh, "S1", nil, 1000)
-	if n, ok := sh.Find("S1"); ok {
-		n.StateClass = sheet.StateClassActive // 画布写入的类别（提醒态投影读它）
-	}
-	sh.IncReminderedCount("S1")
-	sh.IncReminderedCount("S1")
-	recorder := httptest.NewRecorder()
-
-	// When
-	sessionTestLogHandler(dl, sh, 5).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/session/test/log?sessionID=S1", nil))
-
-	// Then
-	var response struct {
-		Entries []map[string]any `json:"entries"`
-	}
-	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if len(response.Entries) != 2 {
-		t.Fatalf("entries = %d; want 2", len(response.Entries))
-	}
-	for _, e := range response.Entries {
-		if e["state"] != "reminding 2/5" {
-			t.Fatalf("entry = %#v; want live reminding state 2/5", e)
-		}
-		if e["origin"] != "Center" || e["action"] != "Center 向 Session 发送提醒请求" {
-			t.Fatalf("entry = %#v; want translated remind row", e)
 		}
 	}
 }

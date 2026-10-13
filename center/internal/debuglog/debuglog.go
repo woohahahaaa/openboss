@@ -99,11 +99,10 @@ const (
 )
 
 // Decision kinds whose names shadow lifecycle state labels (AppendDecision's
-// kind argument), plus the poller's sibling for leaving the waiting class.
-// They are Center-internal decision identifiers — never node states: the
-// callers decide by stateClass (reminder.go reads StateClassValue, the poller
-// records class transitions), so the canvas renaming its states cannot change
-// these keys, and watchdogTypeAndResult below never compares a state name.
+// kind argument). They are Center-internal decision identifiers — never node
+// states: the callers decide by their own conditions (reminder cap, poll
+// results), so the canvas renaming its states cannot change these keys, and
+// watchdogTypeAndResult below never compares a state name.
 const (
 	DecisionRemindFailed       = "remind_failed"
 	DecisionSubsessionWorking  = "subsession_working"

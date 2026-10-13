@@ -1,8 +1,8 @@
 // 新建默认状态（1s 扫表链）端到端：Go 创建行不再写任何生命周期字段——状态为空
 // 的行是「画布还没盖章」的行（Go 只建行 + 出生时钟）。画布的 1s 扫表链在
 // 判断状态为空 → 回填默认状态 分支里补上画布默认值（State=working +
-// StateClass=active + StateColor=#4cc157），条件只认「状态为空」，所以已有状态
-// 的行（含画布改名后的名字）一个字段都不动。
+// StateColor=#4cc157），条件只认「状态为空」，所以已有状态的行（含画布改名后
+// 的名字）一个字段都不动。
 package topologystore
 
 import (
@@ -14,20 +14,20 @@ import (
 
 // TestBuiltinFlowBackfillsDefaultState pins the canvas side of the creation
 // contract: a stateless row (nothing but the activity clock) becomes a normal
-// working row within one sweep — state, class and colour all written by the
-// canvas — while a row that already carries a state is never touched, exactly
-// as the sweep's own condition says (only `State empty` matches).
+// working row within one sweep — state and colour all written by the canvas —
+// while a row that already carries a state is never touched, exactly as the
+// sweep's own condition says (only `State empty` matches).
 func TestBuiltinFlowBackfillsDefaultState(t *testing.T) {
 	sh := newGraceSheet(t)
 	// Stateless row: EnsureNodeForHost writes no lifecycle field, so this is
 	// the state a Go-created row is really in.
 	sh.EnsureNodeForHost("opencode", "h1", "stateless", nil)
 	stateless, ok := sh.Find("stateless")
-	if !ok || stateless.State != "" || stateless.StateClass != "" || stateless.StateColor != "" {
+	if !ok || stateless.State != "" || stateless.StateColor != "" {
 		t.Fatalf("fixture row should start stateless: %+v", stateless)
 	}
 	// Rows that already carry a state: a canvas stop and a canvas-renamed
-	// state with no class. Neither may be rewritten by the default branch.
+	// state. Neither may be rewritten by the default branch.
 	seed := func(id, fields, values string) {
 		sh.EnsureNodeForHost("opencode", "h1", id, nil)
 		base.EditSheet(base.SheetOption{
@@ -35,7 +35,7 @@ func TestBuiltinFlowBackfillsDefaultState(t *testing.T) {
 			WriteField: fields, NewValue: values, Mode: "writeThenRead",
 		})
 	}
-	seed("stopped", "State;StateClass", "stopped;terminal")
+	seed("stopped", "State", "stopped")
 	seed("renamed", "State", "rolling_now")
 	// SetHierarchy records the upward link without materializing a parent
 	// that has not reported yet — there is no placeholder shell.
@@ -50,9 +50,6 @@ func TestBuiltinFlowBackfillsDefaultState(t *testing.T) {
 	}
 	if n.State != "working" {
 		t.Fatalf("State = %q, want %q (the sweep must write the canvas default)", n.State, "working")
-	}
-	if n.StateClass != "active" {
-		t.Fatalf("StateClass = %q, want %q", n.StateClass, "active")
 	}
 	if n.StateColor != "#4cc157" {
 		t.Fatalf("StateColor = %q, want %q (canvas writes the colour with the state)", n.StateColor, "#4cc157")
@@ -76,18 +73,17 @@ func TestBuiltinFlowBackfillsDefaultState(t *testing.T) {
 	before := *n
 	runSweepOnce(t, BuiltinDefaultFlow())
 	after, _ := sh.Find("stateless")
-	if after.State != before.State || after.StateClass != before.StateClass || after.StateColor != before.StateColor {
+	if after.State != before.State || after.StateColor != before.StateColor {
 		t.Fatalf("second sweep rewrote the backfilled row: %+v -> %+v", before, after)
 	}
 
 	// The guarded rows stayed exactly as written: an already-stated stopped
-	// row keeps its state/class, a canvas-renamed state keeps its name and its
-	// empty class (the class backfill has no list entry for it).
-	if got, _ := sh.Find("stopped"); got.State != "stopped" || got.StateClass != "terminal" {
-		t.Fatalf("stopped row was rewritten: state=%q class=%q", got.State, got.StateClass)
+	// row keeps its state, a canvas-renamed state keeps its name.
+	if got, _ := sh.Find("stopped"); got.State != "stopped" {
+		t.Fatalf("stopped row was rewritten: state=%q", got.State)
 	}
-	if got, _ := sh.Find("renamed"); got.State != "rolling_now" || got.StateClass != "" {
-		t.Fatalf("renamed state was rewritten: state=%q class=%q", got.State, got.StateClass)
+	if got, _ := sh.Find("renamed"); got.State != "rolling_now" {
+		t.Fatalf("renamed state was rewritten: state=%q", got.State)
 	}
 }
 
@@ -131,8 +127,37 @@ func TestBuiltinFlowDefaultStateBranchWiring(t *testing.T) {
 	if ids["判断状态为空"] == "" || ids["回填默认状态"] == "" || ids["默认状态写入值"] == "" {
 		t.Fatalf("出厂画布缺少默认状态分支的节点: %+v", ids)
 	}
+	// The branch now lives in its own 「默认状态回填」card inside the sweep
+	// container, so the requirement is "inside the 1s sweep container" — walk
+	// the parent chain instead of pinning the direct parent.
+	ancestors := map[string][]string{}
+	for _, n := range doc.Nodes {
+		var chain []string
+		for pid := n.Data.Parent; pid != ""; {
+			chain = append(chain, pid)
+			var next string
+			for _, p := range doc.Nodes {
+				if p.ID == pid {
+					next = p.Data.Parent
+					break
+				}
+			}
+			if next == pid {
+				break
+			}
+			pid = next
+		}
+		ancestors[n.ID] = chain
+	}
 	for _, title := range []string{"判断状态为空", "回填默认状态", "默认状态写入值"} {
-		if parents[title] != "foreach-1" {
+		found := false
+		for _, anc := range ancestors[ids[title]] {
+			if anc == "foreach-1" {
+				found = true
+				break
+			}
+		}
+		if !found {
 			t.Fatalf("%s 必须在 1s 扫表容器里（parent=%q）", title, parents[title])
 		}
 	}
@@ -150,7 +175,7 @@ func TestBuiltinFlowDefaultStateBranchWiring(t *testing.T) {
 	if !linked(ids["默认状态写入值"], "out", ids["回填默认状态"], "in:writeValues") {
 		t.Fatal("「默认状态写入值」没有接到「回填默认状态」的写入值入口")
 	}
-	if got := cstValue; got != `{"State":"working","StateClass":"active","StateColor":"#4cc157"}` {
+	if got := cstValue; got != `{"State":"working","StateColor":"#4cc157"}` {
 		t.Fatalf("默认状态写入值 = %q", got)
 	}
 }

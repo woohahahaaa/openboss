@@ -1,7 +1,9 @@
 // Type shapes returned by the center /api/state endpoint.
 // These mirror center/internal/sheet.Node and wsserver.{ProcessSummary,EyeSummary}.
 
-export type NodeState = 'working' | 'stopped' | 'sick' | 'remind_failed' | 'system_error' | 'deleted' | 'subsession_working' | 'archived' | 'parent_archived';
+import { stateColorTone } from './colors';
+
+export type NodeState = string;
 
 /** One raw sheet field with its display group, remark and render kind (from
  *  Center, generated from the sheet.Node struct tags). */
@@ -19,9 +21,6 @@ export interface SheetNode {
     quietSeconds: number;
     /** 状态圆点颜色（画布写入的独立字段，颜色唯一来源）。 */
     stateColor?: string;
-    /** 生命周期分类（画布与 state 一起写入）：active/waiting/terminal。
-     *  空 = 未分类（旧持久化行，或画布尚未给该状态分类）。 */
-    stateClass?: string;
     reminderedCount: number;
     queryFailureCount: number;
     state: NodeState;
@@ -272,16 +271,12 @@ export function statusLabel(n: SheetNode): string {
 }
 
 /**
- * A sheet node's lifecycle class — the canvas-written value the backend acts
- * on, and the value the UI must judge node behaviour by. `stateClass` is the
- * single source of truth: the canvas writes it alongside State, and the 1s
- * sweep backfills rows whose class is still empty from the canvas's own state
- * lists. Un-classed rows (before the backfill, or a canvas that never classed
- * the state) return "" — no hint, and nothing is derived from the state name
- * any more.
+ * A sheet node is "live" when its canvas-written stateColor is the palette
+ * green — the single colour source the canvas owns (green = working /
+ * subsession_working). Nothing is derived from the state name any more.
  */
-export function stateClassOf(node: Pick<SheetNode, 'state' | 'stateClass'>): string {
-    return (node.stateClass ?? '').trim();
+export function isLiveNode(node: Pick<SheetNode, 'stateColor'>): boolean {
+    return stateColorTone(node.stateColor) === 'green';
 }
 
 export interface ProgressView {
@@ -305,26 +300,15 @@ export interface MetaLineParts {
 
 /**
  * Status line split for rendering. A progress segment (dot-matrix bar +
- * countdown) replaces the state word while the agent reports progress; during
- * a pending progress reminder the state word is shown instead. The progress
- * segment only ever appears for sessions whose class is active or waiting;
- * any other class (terminal, un-classed sick, …) falls back to the plain
- * status line.
+ * countdown) replaces the state word while the agent reports progress. The
+ * progress segment only ever appears for sessions whose canvas-written colour
+ * is the palette green (working / subsession_working); any other colour
+ * (orange sick/stopped, grey terminal, empty) falls back to the plain status
+ * line.
  */
-export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: number): MetaLineParts {
-    const cls = stateClassOf(n);
-    let status = statusLabel(n);
-    const reminding = cls === 'active' && n.reminderedCount > 0;
-    if (reminding) {
-        status = `reminding ${n.reminderedCount}/${reminderLimit}`;
-    } else if (cls === '' && n.reminderedCount > 0) {
-        // Reminder cap reached: Center keeps the node as sick (no abort), and
-        // the label says why the reminding episode ended. Sick carries no
-        // class (neither live nor finished), so the un-classed bucket is the
-        // rename-proof way to reach it. The count stays visible so the
-        // terminal state reads "remind exhausted 10/10".
-        status = `remind exhausted ${n.reminderedCount}/${reminderLimit}`;
-    }
+export function metaLineParts(n: SheetNode, nowSecs?: number): MetaLineParts {
+    const live = isLiveNode(n);
+    const status = statusLabel(n);
     const now = nowSecs ?? Math.floor(Date.now() / 1000);
     // lastWorkingAgo 不再随数据下发：由 lastWorkingAt 现算，并封顶 quietSeconds
     // （与后端显示口径一致）；monitor 冻结时用注入的 frozenAgeSecs 保持画面静止。
@@ -335,13 +319,13 @@ export function metaLineParts(n: SheetNode, reminderLimit: number, nowSecs?: num
               ? Math.max(0, now - n.lastWorkingAt)
               : 0;
     if (n.quietSeconds > 0 && idleSecs > n.quietSeconds) idleSecs = n.quietSeconds;
-    if (cls === 'active' && n.lastRemindedAt) {
+    if (live && n.lastRemindedAt) {
         // min 等价于从最近的锚点（活动或上次提醒）算起；max 会把陈旧的
         // lastRemindedAt 当主时钟，让"已 X 无输出"在提醒发送长期失败时永不归零。
         idleSecs = Math.min(idleSecs, now - n.lastRemindedAt);
     }
-    const idle = cls === 'active' ? formatDuration(idleSecs) : '0s';
-    const progressState = cls === 'active' || cls === 'waiting';
+    const idle = live ? formatDuration(idleSecs) : '0s';
+    const progressState = live;
     let progress: ProgressView | null = null;
     // 进度段只在有倒计时时出现：必须有剩余秒数（只报百分比不显示）。
     // 倒计时归零，或按时间推算到 100%，整段撤掉，回到 state 文字与颜色；

@@ -60,7 +60,8 @@ func runNode(ctx base.NodeContext) (any, error) {
 		}
 		return ChildCheck(packetMap(ctx), states, values["field"]), nil
 	case "SubsessionCheck", "Subsession Check":
-		return SubsessionCheck(packetMap(ctx)), nil
+		// 状态清单与比对字段都来自节点配置（可「暴露到父级」由编组面板提供）。
+		return SubsessionCheck(packetMap(ctx), values["states"], values["field"]), nil
 	case "ClearProgress", "Clear Progress":
 		return ClearProgress(packetMap(ctx)), nil
 	case "QueryEye", "Query Eye":

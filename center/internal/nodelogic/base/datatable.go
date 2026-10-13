@@ -84,7 +84,6 @@ type SheetOption struct {
 // from the canvas; last value survives the "+1"/"-1" delta and the "now" macro.
 var fieldSetters = map[string]func(n *sheet.Node, v string) bool{
 	"State":             strPtrSetter(func(n *sheet.Node) *string { return &n.State }),
-	"StateClass":        strPtrSetter(func(n *sheet.Node) *string { return &n.StateClass }),
 	"StateColor":        hexColorSetter(func(n *sheet.Node) *string { return &n.StateColor }),
 	"LastValidAt":       i64Setter(func(n *sheet.Node) *int64 { return &n.LastValidAt }),
 	"EndAt":             i64Setter(func(n *sheet.Node) *int64 { return &n.EndAt }),
@@ -135,7 +134,6 @@ const NullValue = "\x00null"
 // ParentSessionID 不提供清空：它要重挂树，直接清字段会把层级写坏。
 var fieldClearers = map[string]func(n *sheet.Node){
 	"State":              func(n *sheet.Node) { n.State = "" },
-	"StateClass":         func(n *sheet.Node) { n.StateClass = "" },
 	"StateColor":         func(n *sheet.Node) { n.StateColor = "" },
 	"LastValidAt":        func(n *sheet.Node) { n.LastValidAt = 0 },
 	"EndAt":              func(n *sheet.Node) { n.EndAt = 0 },
@@ -319,7 +317,6 @@ func SnapshotNode(n *sheet.Node) map[string]any {
 		"ProjectName":        n.ProjectName,
 		"EyeID":              n.EyeID,
 		"State":              n.State,
-		"StateClass":         n.StateClass,
 		"StateColor":         n.StateColor,
 		"LastValidAt":        n.LastValidAt,
 		"EndAt":              n.EndAt,

@@ -73,7 +73,6 @@ func TestSessionSheetCreateOnlyWhenMissing(t *testing.T) {
 	// 停止行按画布 停止写入值 的字段直接盖：Go 侧停止写手已删除。
 	if n, ok := sh.Find("S1"); ok {
 		n.State = "stopped"
-		n.StateClass = sheet.StateClassTerminal
 		n.EndAt = 2000
 	}
 

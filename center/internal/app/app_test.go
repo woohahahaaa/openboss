@@ -181,27 +181,26 @@ func seedActiveFor(sh *sheet.Sheet, agent, id string, ancestors []string, now in
 }
 
 // stampCanvasState stamps a canvas-written lifecycle tuple on a row: the state
-// label, its class and its colour all belong to the drawn flow, so a fixture
-// that wants a labelled row applies the same fields a canvas write node would
-// (Go declares no state name and writes none).
-func stampCanvasState(sh *sheet.Sheet, id, state, class, color string) {
+// label and its colour belong to the drawn flow, so a fixture that wants a
+// labelled row applies the same fields a canvas write node would (Go declares
+// no state name and writes none; the row carries no class).
+func stampCanvasState(sh *sheet.Sheet, id, state, color string) {
 	n, ok := sh.Find(id)
 	if !ok {
 		return
 	}
 	n.State = state
-	n.StateClass = class
 	n.StateColor = color
 }
 
 // stopRowCanvasWrite stamps the canvas 停止写入值 fields on a row: state
-// "stopped" + terminal class + the EndAt anchor + the freezing countdown.
+// "stopped" + its colour + the EndAt anchor + the freezing countdown.
 func stopRowCanvasWrite(sh *sheet.Sheet, id string, endAt int64) {
 	n, ok := sh.Find(id)
 	if !ok {
 		return
 	}
-	stampCanvasState(sh, id, "stopped", sheet.StateClassTerminal, "#f07900")
+	stampCanvasState(sh, id, "stopped", "#f07900")
 	n.EndAt = endAt
 	n.Freezing = 5
 }
@@ -303,10 +302,10 @@ func TestHandleCommandNumericRunsCanvasBossStopAndResetsReminderEpisode(t *testi
 				}
 			case "sick":
 				// The canvas owns the sick transition now; seed the row
-				// directly for this fixture (classless sick contract).
+				// directly for this fixture (state-only sick contract).
 				if n, ok := sh.Find("S1"); ok {
 					n.State = "sick"
-					n.StateClass = ""
+					n.StateColor = "#f07900"
 					n.EndAt = 1100
 				}
 			}

@@ -32,11 +32,10 @@ export function isCompatibleLayoutV(v: unknown): boolean {
  *  以后再加分支能力只需往这里追加，不必为「缺省即兼容」的改动churn版本号。
  *
  *  deleted-branch    会话删除分流（session_deleted → deleted 状态分支）
- *  class-backfill    状态班级回填（StateClass 自动归类）
  *  frozen            Frozen 冻结计算（静默截止前的冻结期）
  *  deadline-trigger  静默截止到点触发提醒
  */
-export const FLOW_FEATURES = ['deleted-branch', 'class-backfill', 'frozen', 'deadline-trigger'] as const;
+export const FLOW_FEATURES = ['deleted-branch', 'frozen', 'deadline-trigger'] as const;
 
 /** hasRequiredCanvasFeatures 存档是否声明了当前画布的全部必需功能分支。 */
 export function hasRequiredCanvasFeatures(v: unknown): boolean {

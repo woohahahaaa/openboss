@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentEntry, AgentInfo, CenterState, ProcessLocation, ProcessSummary, SheetNode } from './types';
-import { stateClassOf } from './types';
 import { useMonitor } from './monitor';
 
 interface UseCenterStateResult {
@@ -32,10 +31,6 @@ export function useCenterState(intervalMs = 1000): UseCenterStateResult {
     const [loading, setLoading] = useState(true);
     const [tick, setTick] = useState(0);
     const aliveRef = useRef(true);
-    /** Sessions we already asked Center to evaluate, so the 1s poll does not
-     *  re-fire the request every tick. A session leaves the set once it is
-     *  active again (its quiet time reset below the threshold). */
-    const triggeredRef = useRef<Set<string>>(new Set());
 
     useEffect(() => {
         aliveRef.current = true;
@@ -54,7 +49,6 @@ export function useCenterState(intervalMs = 1000): UseCenterStateResult {
                 if (cancelled) return;
                 setState(data);
                 setError(null);
-                notifyQuietThresholds(data, triggeredRef.current);
             } catch (err) {
                 if (cancelled) return;
                 setError(err instanceof Error ? err.message : 'unreachable');
@@ -156,48 +150,6 @@ function applyFreeze(state: CenterState, ages: Map<string, number>): CenterState
     const newSnapshot = replace(state.snapshot);
     if (newAgents === state.agents && newSnapshot === state.snapshot) return state;
     return { ...state, agents: newAgents, snapshot: newSnapshot };
-}
-
-/**
- * The UI notices a working session cross its quiet threshold before the
- * backend's 30s poll cycle would: ask Center to evaluate (and thus remind)
- * it right now. Fire-and-forget — the periodic poll is the fallback.
- */
-function notifyQuietThresholds(state: CenterState, triggered: Set<string>): void {
-    for (const entry of Object.values(state.agents ?? {})) {
-        walkSnapshot(entry.snapshot, triggered);
-    }
-    walkSnapshot(state.snapshot, triggered);
-}
-
-function walkSnapshot(nodes: SheetNode[] | undefined, triggered: Set<string>): void {
-    // 平铺快照：单层遍历即可覆盖全部会话。
-    for (const node of nodes ?? []) {
-        const age =
-            node.lastWorkingAt > 0 ? Math.max(0, Math.floor(Date.now() / 1000) - node.lastWorkingAt) : 0;
-        const overdue = stateClassOf(node) === 'active' && node.quietSeconds > 0 && age >= node.quietSeconds;
-        if (overdue) {
-            if (!triggered.has(node.sessionID)) {
-                triggered.add(node.sessionID);
-                void evaluateSession(node.sessionID);
-            }
-        } else {
-            triggered.delete(node.sessionID);
-        }
-    }
-}
-
-/** Asks Center to run the quiet-threshold evaluation for one session now. */
-export async function evaluateSession(sessionID: string): Promise<void> {
-    try {
-        await fetch('/api/session/evaluate', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ sessionID }),
-        });
-    } catch {
-        // Fire-and-forget: the poller re-evaluates on its own schedule.
-    }
 }
 
 /**

@@ -1,7 +1,7 @@
 // Stale-canvas safeguard: the browser canvas owns a set of lifecycle branches
-// (deleted分流 / 班级回填 / Frozen 计算 / 静默截止触发) that Go no longer
-// falls back to. A canvas stored by a build that predates those branches would
-// silently stop maintaining classes/frozen and never fire the quiet-deadline
+// (deleted分流 / Frozen 计算 / 静默截止触发) that Go no longer falls back to.
+// A canvas stored by a build that predates those branches would silently stop
+// maintaining the deleted/frozen flags and never fire the quiet-deadline
 // reminder — so every canvas saved from now on declares the branches it
 // carries (`features`), and a stored canvas missing any required one is backed
 // up and rebuilt from the embedded factory default on load.
@@ -27,7 +27,6 @@ import (
 // Kept in sync with FLOW_FEATURES in web/src/components/node/layout.ts.
 var requiredCanvasFeatures = []string{
 	"deleted-branch",
-	"class-backfill",
 	"frozen",
 	"deadline-trigger",
 }

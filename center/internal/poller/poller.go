@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/woohahahaaa/wogo/center/internal/activitylog"
-	"github.com/woohahahaaa/wogo/center/internal/debuglog"
 	"github.com/woohahahaaa/wogo/center/internal/protocol"
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
 )
@@ -110,14 +109,6 @@ func (p *Poller) NowSec() int64 {
 	return time.Now().Unix()
 }
 
-// DecisionRecorder is the optional hook that records each system decision
-// into the unified debug log. agent is the caller label (e.g. "opencode"),
-// sessionID may be empty for global decisions. Implemented by the
-// debuglog.Log.
-type DecisionRecorder interface {
-	AppendDecision(agent, sessionID, kind, text string)
-}
-
 // Poller drives the periodic existence-check loop. Construct with New, then
 // call Run in a dedicated goroutine; it returns when ctx is cancelled. The
 // quiet deadline is not computed here any more: the canvas's 1s sweep chain
@@ -132,7 +123,6 @@ type Poller struct {
 	cfg       PollerCfg
 	nowSec    func() int64
 	logf      Logger
-	decisions DecisionRecorder
 	activity  activitylog.Recorder
 
 	// canvasEval, when set, carries the per-session decision (reminder gate +
@@ -198,12 +188,6 @@ func New(s SheetAPI, b EyeAPI, cfg PollerCfg, ov OverridesAPI, eq Enqueuer, logf
 	}
 }
 
-// SetDecisionRecorder installs the optional runtime-log hook. Nil-safe: the
-// poller runs identically without one.
-func (p *Poller) SetDecisionRecorder(d DecisionRecorder) {
-	p.decisions = d
-}
-
 func (p *Poller) SetActivityRecorder(recorder activitylog.Recorder) {
 	p.activity = recorder
 }
@@ -251,11 +235,9 @@ func (p *Poller) pollOnce(ctx context.Context) {
 		return
 	}
 
-	beforeClasses := classesByID(p.sheet.Snapshot())
 	// The canvas owns State, StateColor and the derived Frozen flag (its 1s
 	// sweep carries the 类别回填 / 冻结判定 chains); the poller never writes them.
 	snapshot := p.sheet.Snapshot()
-	p.recordSubsessionTransitions(beforeClasses, snapshot)
 	if len(snapshot) == 0 {
 		return
 	}
@@ -328,49 +310,6 @@ func (p *Poller) WalkAndEnqueue(n *sheet.Node) {
 		p.WalkAndEnqueue(child)
 	}
 	p.evaluateNode(n)
-}
-
-// classesByID maps every node in a flat snapshot to its canvas-written
-// lifecycle class. The flat snapshot already contains every node exactly once,
-// so no tree walk is needed.
-func classesByID(nodes []*sheet.Node) map[string]string {
-	classes := make(map[string]string, len(nodes))
-	for _, n := range nodes {
-		if n != nil {
-			classes[n.SessionID] = n.StateClassValue()
-		}
-	}
-	return classes
-}
-
-// recordSubsessionTransitions logs when a session enters or leaves the waiting
-// class (parents waiting on live children) around a canvas run. The class, not
-// the state name, decides — a renamed state keeps being observed.
-func (p *Poller) recordSubsessionTransitions(before map[string]string, after []*sheet.Node) {
-	for sessionID, class := range classesByID(after) {
-		switch {
-		case class == sheet.StateClassWaiting && before[sessionID] != sheet.StateClassWaiting:
-			p.recordActivity(sessionID, activitylog.ActionSubsessionWorking, activitylog.ResultNone, "")
-			p.recordSubsessionDecision(sessionID, debuglog.DecisionSubsessionWorking)
-		case class == sheet.StateClassActive && before[sessionID] == sheet.StateClassWaiting:
-			p.recordActivity(sessionID, activitylog.ActionSubsessionFinished, activitylog.ResultNone, "")
-			p.recordSubsessionDecision(sessionID, debuglog.DecisionSubsessionFinished)
-		}
-	}
-}
-
-// recordSubsessionDecision writes the transition into the unified debug log
-// so the session log view (a filtered debug-log read) keeps these rows even
-// though no EYE frame produced them.
-func (p *Poller) recordSubsessionDecision(sessionID, kind string) {
-	if p.decisions == nil {
-		return
-	}
-	agent := ""
-	if n, ok := p.sheet.Find(sessionID); ok {
-		agent = n.Agent
-	}
-	p.decisions.AppendDecision(agent, sessionID, kind, "")
 }
 
 func (p *Poller) recordActivity(sessionID, action, result, detail string) {

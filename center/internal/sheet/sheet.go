@@ -17,48 +17,6 @@ import (
 	"time"
 )
 
-// Lifecycle classes are the canvas-written, name-independent grouping of the
-// canvas's state labels: the Go side compares classes, never state spellings,
-// so renaming a state on the canvas cannot silently change Center's behaviour.
-// Go carries no session-state vocabulary at all — no state name is declared,
-// compared or written here; the drawn flow owns every `state` value.
-const (
-	// StateClassActive = the session is working right now.
-	StateClassActive = "active"
-	// StateClassWaiting = the session waits on live children.
-	StateClassWaiting = "waiting"
-	// StateClassTerminal = the session is finished garbage (stopped / failed /
-	// deleted / archived …) and is evicted after the terminal grace.
-	StateClassTerminal = "terminal"
-)
-
-// StateClassValue returns the node's lifecycle class. The stored class is the
-// single source of truth: the canvas writes it alongside State (the 1s sweep
-// backfills rows whose class is still empty from the canvas's own state lists;
-// see the 类别回填 chain). sick/unknown rows have no class (neither live nor
-// finished), exactly like before — Go never derives a class from a state name
-// any more.
-func (n *Node) StateClassValue() string {
-	if n == nil {
-		return ""
-	}
-	return strings.TrimSpace(n.StateClass)
-}
-
-// IsLiveChild reports whether the node's lifecycle class counts as live for a
-// parent's frozen reconciliation: active (working) or waiting
-// (subsession_working).
-func (n *Node) IsLiveChild() bool {
-	if n == nil {
-		return false
-	}
-	switch n.StateClassValue() {
-	case StateClassActive, StateClassWaiting:
-		return true
-	}
-	return false
-}
-
 // QuietLookup is the narrow view the Sheet needs on the user override table.
 // *overrides.Store satisfies it.
 type QuietLookup interface {
@@ -112,17 +70,9 @@ type Node struct {
 	ParentSessionID string `json:"parentSessionID" group:"基础信息" desc:"父会话 ID（EYE 直接上报的向上关系）" kind:"text"`
 	// State is the canvas-written lifecycle label shown to the user. Free
 	// text: the drawn flow may rename or add labels at will — Go never
-	// declares, compares or writes a state name (the class beside it is the
-	// only lifecycle value Go acts on).
+	// declares, compares or writes a state name; canvas nodes that judge a
+	// state take their name list from their own configuration.
 	State string `json:"state" group:"生命周期" desc:"生命周期状态（由画布写入的显示标签）" kind:"state"`
-	// StateClass is the state's canvas-written lifecycle class
-	// (active/waiting/terminal) — the name-independent value the Go side
-	// compares, so renaming a state on the canvas cannot change behaviour.
-	// The canvas writes it alongside State (every state transition is a canvas
-	// branch now; the Go-side state writers were deleted) and the 1s sweep
-	// backfills rows whose class is still empty from its own state lists —
-	// Go never maps a state name to a class.
-	StateClass string `json:"stateClass" group:"生命周期" desc:"生命周期分类（active/waiting/terminal，由画布写入）" kind:"text"`
 	// StateColor is the display color of the state dot. It is the single
 	// source of truth for the color: the canvas node flow writes it and every
 	// reader (session sheet, logs) shows this value verbatim — nothing
@@ -144,8 +94,9 @@ type Node struct {
 	// child still in Normal state (working or recently active). Frozen
 	// parents are exempt from quiet-clock accumulation and reminder
 	// evaluation; their children are processed normally. Written by the
-	// canvas (1s sweep 冻结判定 chain: live-classed child or a frozen child
-	// propagates up). Serialised so every field reaches the sheet page.
+	// canvas (1s sweep 冻结判定 chain: a child whose configured state list
+	// matches, or a frozen child, propagates up). Serialised so every field
+	// reaches the sheet page.
 	Frozen bool `json:"frozen" group:"生命周期" desc:"有运行中子会话时父节点被冻结" kind:"bool"`
 	// QuietSeconds is the idle threshold after which a reminder is due.
 	QuietSeconds int `json:"quietSeconds" group:"监工提醒" desc:"安静多久后触发提醒（秒）" kind:"num"`
@@ -492,7 +443,7 @@ func (s *Sheet) FindWhere(hostID, agentID, sessionID string) (*Node, bool) {
 
 // EnsureNodeForHost is the state-neutral activity observer: it only ensures
 // the session (and ancestors) exist as sheet nodes and stamps the reporting
-// agent/host — it never touches State, StateColor, StateClass, LastValidAt or
+// agent/host — it never touches State, StateColor, LastValidAt or
 // any other managed column. State and clock decisions belong to the canvas
 // node flow (entry-1), which runs afterwards and reads the true current state.
 // A new node is born with only the activity clock: the lifecycle fields stay

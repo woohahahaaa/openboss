@@ -56,11 +56,11 @@ func TestProcessFailedSendPreservesCountAndRetriesAfterCooldown(t *testing.T) {
 
 	// When
 	q.Enqueue(n)
-	id, ok := q.dequeue(context.Background())
-	if !ok || id != "a" {
-		t.Fatalf("dequeued session = %q, want a", id)
+	it, ok := q.dequeue(context.Background())
+	if !ok || it.sessionID != "a" {
+		t.Fatalf("dequeued session = %q, want a", it.sessionID)
 	}
-	q.process(context.Background(), id)
+	q.process(context.Background(), it)
 
 	// Then
 	n, ok = sh.Find("a")
@@ -79,11 +79,11 @@ func TestProcessFailedSendPreservesCountAndRetriesAfterCooldown(t *testing.T) {
 	now = now.Add(reminderRetryDelay)
 	sender.remindErr = nil
 	q.Enqueue(n)
-	id, ok = q.dequeue(context.Background())
-	if !ok || id != "a" {
-		t.Fatalf("retry dequeued session = %q, want a", id)
+	it, ok = q.dequeue(context.Background())
+	if !ok || it.sessionID != "a" {
+		t.Fatalf("retry dequeued session = %q, want a", it.sessionID)
 	}
-	q.process(context.Background(), id)
+	q.process(context.Background(), it)
 
 	// Then
 	n, ok = sh.Find("a")
@@ -163,11 +163,11 @@ func TestProcessAtLimitMarksSickWithoutAbort(t *testing.T) {
 
 	// When — the single allowed reminder is delivered.
 	q.Enqueue(n)
-	id, ok := q.dequeue(context.Background())
-	if !ok || id != "a" {
-		t.Fatalf("dequeued session = %q, want a", id)
+	it, ok := q.dequeue(context.Background())
+	if !ok || it.sessionID != "a" {
+		t.Fatalf("dequeued session = %q, want a", it.sessionID)
 	}
-	q.process(context.Background(), id)
+	q.process(context.Background(), it)
 
 	// Then — reminder delivered, max record written, no abort frame sent
 	// (the Sender interface has no abort call at all anymore), node retained
@@ -193,10 +193,12 @@ func TestProcessAtLimitMarksSickWithoutAbort(t *testing.T) {
 	}
 }
 
-// TestProcessAtLimitSkipsStaleEnqueue asserts a stale enqueue from the
-// poller (node snapshot taken before the cap) is dropped at dispatch time
-// instead of sending anything.
-func TestProcessAtLimitSkipsStaleEnqueue(t *testing.T) {
+// TestProcessStaleEnqueueDispatchesWithoutRecheck asserts the dispatch path
+// carries no re-check: the canvas's 静默提醒 chain (its cap condition
+// included) judged the enqueue, so a stale snapshot from the poller is
+// dispatched as-is instead of being dropped against the sheet's current
+// count.
+func TestProcessStaleEnqueueDispatchesWithoutRecheck(t *testing.T) {
 	sh := sheet.New(1, nil)
 	seedActive(sh, "a", nil, 1000)
 	q, sender := newTestQueue(sh, 2)
@@ -207,19 +209,50 @@ func TestProcessAtLimitSkipsStaleEnqueue(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		n, _ := sh.Find("a")
 		q.Enqueue(n)
-		id, _ := q.dequeue(context.Background())
-		q.process(context.Background(), id)
+		it, _ := q.dequeue(context.Background())
+		q.process(context.Background(), it)
 		<-sender.reminds
 	}
 	// A stale enqueue from the poller (node snapshot taken before the cap)
-	// must be dropped at dispatch time.
+	// still dispatches: no dispatch-time re-check remains.
 	n, _ := sh.Find("a")
 	q.Enqueue(n)
-	id, _ := q.dequeue(context.Background())
-	q.process(context.Background(), id)
+	it, _ := q.dequeue(context.Background())
+	q.process(context.Background(), it)
 	select {
-	case id := <-sender.reminds:
-		t.Fatalf("reminder sent after cap: %q", id)
-	default:
+	case <-sender.reminds:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stale enqueue was dropped by a dispatch-time re-check")
+	}
+}
+
+// TestProcessDispatchesAfterNodeRemoved asserts the dispatch path carries no
+// re-check: the canvas judged the enqueue, so a row that left the sheet
+// between enqueue and dispatch must not cancel the send — the counter write
+// is simply a no-op.
+func TestProcessDispatchesAfterNodeRemoved(t *testing.T) {
+	sh := sheet.New(1, nil)
+	seedActive(sh, "a", nil, 1000)
+	q, sender := newTestQueue(sh, 3)
+	n, ok := sh.Find("a")
+	if !ok {
+		t.Fatal("node missing")
+	}
+	q.Enqueue(n)
+	it, ok := q.dequeue(context.Background())
+	if !ok || it.sessionID != "a" {
+		t.Fatalf("dequeued session = %q, want a", it.sessionID)
+	}
+
+	sh.Remove("a")
+	q.process(context.Background(), it)
+
+	select {
+	case got := <-sender.reminds:
+		if !strings.HasPrefix(got, "a|") {
+			t.Fatalf("dispatch = %q, want session a", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("reminder skipped because the row left the sheet")
 	}
 }

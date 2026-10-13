@@ -92,7 +92,6 @@ export function SessionTree({
     activeID,
     onSelect,
     onSaveSession,
-    reminderLimit = 10,
     nowSecs,
     readOnly,
     pairingEnabled = true,
@@ -102,7 +101,6 @@ export function SessionTree({
     activeID?: string;
     onSelect?: (node: SheetNode) => void;
     onSaveSession?: (updates: SessionEditUpdates) => void;
-    reminderLimit?: number;
     /** Frozen wall-clock for `metaLine`; pass when global monitoring is off
      *  so reminded-session countdowns stop ticking too. */
     nowSecs?: number;
@@ -185,7 +183,7 @@ export function SessionTree({
                     const n = fn.node;
                     const cls = levelClass(fn.depth);
                     const isActive = activeID === n.sessionID;
-                    const meta = metaLineParts(n, reminderLimit, nowSecs);
+                    const meta = metaLineParts(n, nowSecs);
                     return (
                         <div
                             key={n.sessionID}

@@ -60,7 +60,7 @@ func sessionLogState(sh *sheet.Sheet, sessionID string, reminderLimit int) strin
 	if !ok {
 		return ""
 	}
-	return sessionTestState(activitylog.SnapshotFromNode(node, reminderLimit))
+	return node.State
 }
 
 // sessionLogEntryFromDebug translates one debug event into the semantic
@@ -191,10 +191,9 @@ func sessionLogAction(e debuglog.DebugEvent) (origin, action string, ok bool) {
 			case "remind_send_failed":
 				return "Center", "提醒发送失败", true
 			case "remind_skip":
-				// Detail carries the skip reason ("全局监控已关闭" /
-				// "会话未在运行（当前状态 stopped）" / "已达最大提醒次数（10）");
-				// surface it in the action column so the log states WHY the
-				// reminder never went out.
+				// Detail carries the skip reason ("会话已不在监控表" /
+				// "已达最大提醒次数（10）"); surface it in the action column
+				// so the log states WHY the reminder never went out.
 				if e.Detail != "" {
 					return "Center", "提醒跳过：" + e.Detail, true
 				}

@@ -2,7 +2,6 @@
   "layoutV": 82,
   "features": [
     "deleted-branch",
-    "class-backfill",
     "frozen",
     "deadline-trigger"
   ],
@@ -12,7 +11,7 @@
       "type": "function",
       "position": {
         "x": 20,
-        "y": 674.75
+        "y": 562.64
       },
       "data": {
         "node": {
@@ -35,7 +34,7 @@
       "type": "function",
       "position": {
         "x": 400,
-        "y": 108.88
+        "y": 461.64
       },
       "data": {
         "node": {
@@ -87,8 +86,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#1",
       "type": "function",
       "position": {
-        "x": 648,
-        "y": 185.75
+        "x": 780,
+        "y": 250.67
       },
       "data": {
         "node": {
@@ -124,7 +123,7 @@
         "routeHandles": [
           "frozen"
         ],
-        "customTitle": "判断是否冷冻",
+        "customTitle": "判断是否冷冻（入口门）",
         "parent": "group-default-0"
       }
     },
@@ -132,8 +131,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#2",
       "type": "function",
       "position": {
-        "x": 1408,
-        "y": 239.5
+        "x": 1540,
+        "y": 99.67
       },
       "data": {
         "node": {
@@ -177,8 +176,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#3",
       "type": "function",
       "position": {
-        "x": 268,
-        "y": 95.33
+        "x": 400,
+        "y": 385.0
       },
       "data": {
         "node": {
@@ -222,8 +221,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#4",
       "type": "function",
       "position": {
-        "x": 268,
-        "y": 1636.5
+        "x": 20,
+        "y": 1260.7
       },
       "data": {
         "node": {
@@ -267,8 +266,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#5",
       "type": "function",
       "position": {
-        "x": 2928,
-        "y": 426.58
+        "x": 3060,
+        "y": 1475.03
       },
       "data": {
         "node": {
@@ -312,8 +311,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#6",
       "type": "function",
       "position": {
-        "x": 2928,
-        "y": 707.58
+        "x": 1920,
+        "y": 1556.7
       },
       "data": {
         "node": {
@@ -357,8 +356,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#7",
       "type": "function",
       "position": {
-        "x": 1028,
-        "y": 1138.67
+        "x": 1160,
+        "y": 2164.2
       },
       "data": {
         "node": {
@@ -402,8 +401,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#8",
       "type": "function",
       "position": {
-        "x": 651,
-        "y": 554.08
+        "x": 780,
+        "y": 210.62
       },
       "data": {
         "node": {
@@ -448,8 +447,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#9",
       "type": "function",
       "position": {
-        "x": 648,
-        "y": 31
+        "x": 780,
+        "y": 629.22
       },
       "data": {
         "node": {
@@ -493,8 +492,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#10",
       "type": "function",
       "position": {
-        "x": 1408,
-        "y": 62.5
+        "x": 1540,
+        "y": 671.72
       },
       "data": {
         "node": {
@@ -538,8 +537,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#11",
       "type": "function",
       "position": {
-        "x": 1160,
-        "y": 15.25
+        "x": 780,
+        "y": 64.0
       },
       "data": {
         "node": {
@@ -583,8 +582,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#12",
       "type": "function",
       "position": {
-        "x": 268,
-        "y": 176.25
+        "x": 20,
+        "y": 115.62
       },
       "data": {
         "node": {
@@ -631,8 +630,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#13",
       "type": "function",
       "position": {
-        "x": 1028,
-        "y": 340.88
+        "x": 780,
+        "y": 489.0
       },
       "data": {
         "node": {
@@ -676,8 +675,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#14",
       "type": "function",
       "position": {
-        "x": 268,
-        "y": 138.58
+        "x": 20,
+        "y": 64.0
       },
       "data": {
         "node": {
@@ -721,8 +720,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#15",
       "type": "function",
       "position": {
-        "x": 532,
-        "y": 393
+        "x": 400,
+        "y": 567.17
       },
       "data": {
         "node": {
@@ -766,8 +765,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#16",
       "type": "function",
       "position": {
-        "x": 912,
-        "y": 383
+        "x": 780,
+        "y": 572.0
       },
       "data": {
         "node": {
@@ -811,8 +810,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#17",
       "type": "function",
       "position": {
-        "x": 1160,
-        "y": 296.25
+        "x": 780,
+        "y": 385.0
       },
       "data": {
         "node": {
@@ -856,8 +855,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#18",
       "type": "function",
       "position": {
-        "x": 1028,
-        "y": 48
+        "x": 780,
+        "y": 92.0
       },
       "data": {
         "node": {
@@ -901,8 +900,8 @@
       "id": "center/internal/nodelogic/executor.go#BossQuiet",
       "type": "function",
       "position": {
-        "x": 780,
-        "y": 255.33
+        "x": 400,
+        "y": 64.0
       },
       "data": {
         "node": {
@@ -933,8 +932,8 @@
       "id": "center/internal/nodelogic/executor.go#BossProgress",
       "type": "function",
       "position": {
-        "x": 780,
-        "y": 49.33
+        "x": 400,
+        "y": 310.0
       },
       "data": {
         "node": {
@@ -965,8 +964,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet",
       "type": "function",
       "position": {
-        "x": 268,
-        "y": 20
+        "x": 400,
+        "y": 130.67
       },
       "data": {
         "node": {
@@ -1084,8 +1083,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#1",
       "type": "function",
       "position": {
-        "x": 1028,
-        "y": 114.75
+        "x": 1160,
+        "y": 130.67
       },
       "data": {
         "node": {
@@ -1203,8 +1202,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#2",
       "type": "function",
       "position": {
-        "x": 1788,
-        "y": 231
+        "x": 1920,
+        "y": 64.0
       },
       "data": {
         "node": {
@@ -1322,7 +1321,7 @@
       "type": "function",
       "position": {
         "x": 780,
-        "y": 20
+        "y": 64.0
       },
       "data": {
         "node": {
@@ -1439,8 +1438,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#4",
       "type": "function",
       "position": {
-        "x": 2548,
-        "y": 475.45
+        "x": 1540,
+        "y": 572.0
       },
       "data": {
         "node": {
@@ -1558,8 +1557,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#5",
       "type": "function",
       "position": {
-        "x": 3308,
-        "y": 648.5
+        "x": 3440,
+        "y": 1127.53
       },
       "data": {
         "node": {
@@ -1675,8 +1674,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#6",
       "type": "function",
       "position": {
-        "x": 3308,
-        "y": 1116.5
+        "x": 3440,
+        "y": 1635.53
       },
       "data": {
         "node": {
@@ -1792,8 +1791,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#7",
       "type": "function",
       "position": {
-        "x": 2548,
-        "y": 944.45
+        "x": 400,
+        "y": 1006.2
       },
       "data": {
         "node": {
@@ -1911,8 +1910,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#8",
       "type": "function",
       "position": {
-        "x": 3308,
-        "y": 1584.5
+        "x": 2300,
+        "y": 1740.2
       },
       "data": {
         "node": {
@@ -2028,8 +2027,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#9",
       "type": "function",
       "position": {
-        "x": 648,
-        "y": 1587.5
+        "x": 780,
+        "y": 1766.51
       },
       "data": {
         "node": {
@@ -2147,8 +2146,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#10",
       "type": "function",
       "position": {
-        "x": 1408,
-        "y": 1108.62
+        "x": 1540,
+        "y": 2212.0
       },
       "data": {
         "node": {
@@ -2264,8 +2263,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#11",
       "type": "function",
       "position": {
-        "x": 1408,
-        "y": 1576.62
+        "x": 1540,
+        "y": 2720.0
       },
       "data": {
         "node": {
@@ -2381,8 +2380,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#12",
       "type": "function",
       "position": {
-        "x": 2548,
-        "y": 1413.45
+        "x": 1540,
+        "y": 64.0
       },
       "data": {
         "node": {
@@ -2498,8 +2497,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#13",
       "type": "function",
       "position": {
-        "x": 2548,
-        "y": 1881.45
+        "x": 1540,
+        "y": 1081.0
       },
       "data": {
         "node": {
@@ -2616,7 +2615,7 @@
       "type": "function",
       "position": {
         "x": 400,
-        "y": 20
+        "y": 64.0
       },
       "data": {
         "node": {
@@ -2735,8 +2734,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#15",
       "type": "function",
       "position": {
-        "x": 1032,
-        "y": 648
+        "x": 1160,
+        "y": 293.41
       },
       "data": {
         "node": {
@@ -2854,8 +2853,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#16",
       "type": "function",
       "position": {
-        "x": 400,
-        "y": 226
+        "x": 20,
+        "y": 179.0
       },
       "data": {
         "node": {
@@ -2971,8 +2970,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#17",
       "type": "function",
       "position": {
-        "x": 1540,
-        "y": 90.25
+        "x": 1160,
+        "y": 188.5
       },
       "data": {
         "node": {
@@ -3088,8 +3087,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#18",
       "type": "function",
       "position": {
-        "x": 912,
-        "y": 663
+        "x": 780,
+        "y": 64.0
       },
       "data": {
         "node": {
@@ -3205,8 +3204,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#19",
       "type": "function",
       "position": {
-        "x": 1408,
-        "y": 140
+        "x": 1160,
+        "y": 420.88
       },
       "data": {
         "node": {
@@ -3322,8 +3321,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#20",
       "type": "function",
       "position": {
-        "x": 648,
-        "y": 105.5
+        "x": 780,
+        "y": 276.83
       },
       "data": {
         "node": {
@@ -3440,8 +3439,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#21",
       "type": "function",
       "position": {
-        "x": 1788,
-        "y": 1320.75
+        "x": 780,
+        "y": 2596.51
       },
       "data": {
         "node": {
@@ -3559,8 +3558,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#22",
       "type": "function",
       "position": {
-        "x": 780,
-        "y": 225
+        "x": 400,
+        "y": 178.0
       },
       "data": {
         "node": {
@@ -3678,8 +3677,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#23",
       "type": "function",
       "position": {
-        "x": 648,
-        "y": 397
+        "x": 400,
+        "y": 106.17
       },
       "data": {
         "node": {
@@ -3795,8 +3794,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#24",
       "type": "function",
       "position": {
-        "x": 400,
-        "y": 20
+        "x": 20,
+        "y": 187.0
       },
       "data": {
         "node": {
@@ -3913,8 +3912,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#25",
       "type": "function",
       "position": {
-        "x": 1292,
-        "y": 1058
+        "x": 1160,
+        "y": 634.25
       },
       "data": {
         "node": {
@@ -4030,8 +4029,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#26",
       "type": "function",
       "position": {
-        "x": 1160,
-        "y": 157
+        "x": 780,
+        "y": 316.0
       },
       "data": {
         "node": {
@@ -4147,8 +4146,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#27",
       "type": "function",
       "position": {
-        "x": 400,
-        "y": 694
+        "x": 20,
+        "y": 687.0
       },
       "data": {
         "node": {
@@ -4264,8 +4263,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#28",
       "type": "function",
       "position": {
-        "x": 780,
-        "y": 694
+        "x": 400,
+        "y": 687.0
       },
       "data": {
         "node": {
@@ -4383,8 +4382,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#29",
       "type": "function",
       "position": {
-        "x": 1540,
-        "y": 558.25
+        "x": 1160,
+        "y": 696.5
       },
       "data": {
         "node": {
@@ -4500,8 +4499,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#30",
       "type": "function",
       "position": {
-        "x": 781,
-        "y": 596.5
+        "x": 780,
+        "y": 64.0
       },
       "data": {
         "node": {
@@ -4617,8 +4616,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#31",
       "type": "function",
       "position": {
-        "x": 2928,
-        "y": 1774.58
+        "x": 1920,
+        "y": 539.7
       },
       "data": {
         "node": {
@@ -4734,8 +4733,8 @@
       "id": "center/internal/nodelogic/subsessioncheck.go#SubsessionCheck",
       "type": "function",
       "position": {
-        "x": 152,
-        "y": 413
+        "x": 20,
+        "y": 460.17
       },
       "data": {
         "node": {
@@ -4752,12 +4751,33 @@
               "defaultText": "",
               "role": "in",
               "help": "上游整包 JSON（身份三键 sessionID / agent / host；缺 agent/host"
+            },
+            {
+              "name": "states",
+              "type": "string",
+              "hasDefault": true,
+              "defaultText": "working;subsession_working",
+              "role": "config",
+              "help": "要比对的状态清单（分号分隔多候选，任一命中即算）；留空 = 零命中"
+            },
+            {
+              "name": "field",
+              "type": "string",
+              "hasDefault": true,
+              "defaultText": "State",
+              "role": "config",
+              "help": "子会话记录里比对的字段名（支持点路径）"
             }
           ],
           "returnType": "JSON",
           "reportsDebug": false
         },
-        "values": {},
+        "values": {
+          "states": {
+            "$expose": "e3"
+          },
+          "field": "State"
+        },
         "customTitle": "检查子会话",
         "parent": "group-default-6"
       }
@@ -4767,7 +4787,7 @@
       "type": "function",
       "position": {
         "x": 20,
-        "y": 282.5
+        "y": 66.0
       },
       "data": {
         "node": {
@@ -4816,7 +4836,7 @@
       "type": "function",
       "position": {
         "x": 20,
-        "y": 48.5
+        "y": 340.0
       },
       "data": {
         "node": {
@@ -4850,7 +4870,7 @@
       "type": "function",
       "position": {
         "x": 20,
-        "y": 152.5
+        "y": 196.5
       },
       "data": {
         "node": {
@@ -4884,7 +4904,7 @@
       "type": "function",
       "position": {
         "x": 400,
-        "y": 127
+        "y": 171.0
       },
       "data": {
         "node": {
@@ -4934,7 +4954,7 @@
       "type": "function",
       "position": {
         "x": 1160,
-        "y": 114
+        "y": 158.0
       },
       "data": {
         "node": {
@@ -4993,8 +5013,8 @@
       "id": "center/internal/nodelogic/eyequery.go#QueryEye#1",
       "type": "function",
       "position": {
-        "x": 648,
-        "y": 75
+        "x": 400,
+        "y": 550.0
       },
       "data": {
         "node": {
@@ -5054,8 +5074,8 @@
       "id": "center/internal/nodelogic/delay.go#Delay",
       "type": "function",
       "position": {
-        "x": 268,
-        "y": 98
+        "x": 20,
+        "y": 573.0
       },
       "data": {
         "node": {
@@ -5096,8 +5116,8 @@
       "id": "center/internal/nodelogic/delay.go#Delay#1",
       "type": "function",
       "position": {
-        "x": 268,
-        "y": 56
+        "x": 20,
+        "y": 100.0
       },
       "data": {
         "node": {
@@ -5138,8 +5158,8 @@
       "id": "center/internal/nodelogic/extract.go#Extract",
       "type": "function",
       "position": {
-        "x": 268,
-        "y": 681.58
+        "x": 20,
+        "y": 687.0
       },
       "data": {
         "node": {
@@ -5189,8 +5209,8 @@
       "id": "center/internal/nodelogic/executor.go#SendReminder",
       "type": "function",
       "position": {
-        "x": 1028,
-        "y": 34.5
+        "x": 1160,
+        "y": 643.72
       },
       "data": {
         "node": {
@@ -5244,8 +5264,8 @@
       "id": "center/internal/nodelogic/executor.go#SendReminder#1",
       "type": "function",
       "position": {
-        "x": 648,
-        "y": 219.25
+        "x": 400,
+        "y": 612.0
       },
       "data": {
         "node": {
@@ -5299,8 +5319,8 @@
       "id": "center/internal/nodelogic/executor.go#SendReminder#2",
       "type": "function",
       "position": {
-        "x": 648,
-        "y": 20
+        "x": 400,
+        "y": 64.0
       },
       "data": {
         "node": {
@@ -5355,7 +5375,7 @@
       "type": "function",
       "position": {
         "x": 20,
-        "y": 94
+        "y": 735.0
       },
       "data": {
         "node": {
@@ -5393,7 +5413,7 @@
           "reportsDebug": false
         },
         "values": {
-          "value": "{\"State\":\"working\",\"StateClass\":\"active\",\"StateColor\":\"#4cc157\"}",
+          "value": "{\"State\":\"working\",\"StateColor\":\"#4cc157\"}",
           "valueType": "json"
         },
         "customTitle": "新建会话默认值",
@@ -5404,8 +5424,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#32",
       "type": "function",
       "position": {
-        "x": 648,
-        "y": 556.25
+        "x": 400,
+        "y": 64.0
       },
       "data": {
         "node": {
@@ -5522,8 +5542,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#2",
       "type": "function",
       "position": {
-        "x": 1408,
-        "y": 520.5
+        "x": 1540,
+        "y": 420.67
       },
       "data": {
         "node": {
@@ -5562,7 +5582,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"working\",\"StateClass\":\"active\",\"LastValidAt\":\"now\",\"ReminderedCount\":\"0\",\"StateColor\":\"#4cc157\",\"SessionName\":\"{sessionName}\",\"Model\":\"{model}\",\"ParentSessionID\":\"{reportedParentSessionID}\",\"RemindFailedCount\":\"0\"}"
+          "value": "{\"State\":\"working\",\"LastValidAt\":\"now\",\"ReminderedCount\":\"0\",\"StateColor\":\"#4cc157\",\"SessionName\":\"{sessionName}\",\"Model\":\"{model}\",\"ParentSessionID\":\"{reportedParentSessionID}\",\"RemindFailedCount\":\"0\"}"
         },
         "customTitle": "working 写入值",
         "parent": "group-default-0"
@@ -5572,8 +5592,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#3",
       "type": "function",
       "position": {
-        "x": 268,
-        "y": 393.33
+        "x": 400,
+        "y": 723.0
       },
       "data": {
         "node": {
@@ -5612,7 +5632,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"stopped\",\"StateClass\":\"terminal\",\"EndAt\":\"now\",\"Freezing\":\"5\",\"StateColor\":\"#f07900\",\"ProgressPercent\":null,\"RemainingSeconds\":null,\"ProgressReportedAt\":null,\"ProgressRemindedAt\":null}"
+          "value": "{\"State\":\"stopped\",\"EndAt\":\"now\",\"Freezing\":\"5\",\"StateColor\":\"#f07900\",\"ProgressPercent\":null,\"RemainingSeconds\":null,\"ProgressReportedAt\":null,\"ProgressRemindedAt\":null}"
         },
         "customTitle": "stopped 写入值",
         "parent": "group-default-2"
@@ -5622,8 +5642,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#4",
       "type": "function",
       "position": {
-        "x": 780,
-        "y": 461.33
+        "x": 400,
+        "y": 556.0
       },
       "data": {
         "node": {
@@ -5662,7 +5682,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"working\",\"StateClass\":\"active\",\"StateColor\":\"#4cc157\"}"
+          "value": "{\"State\":\"working\",\"StateColor\":\"#4cc157\"}"
         },
         "customTitle": "回调写入值",
         "parent": "group-default-1"
@@ -5673,7 +5693,7 @@
       "type": "function",
       "position": {
         "x": 400,
-        "y": 622.88
+        "y": 159.64
       },
       "data": {
         "node": {
@@ -5722,8 +5742,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#6",
       "type": "function",
       "position": {
-        "x": 2928,
-        "y": 988.58
+        "x": 3060,
+        "y": 1173.03
       },
       "data": {
         "node": {
@@ -5762,7 +5782,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"working\",\"StateClass\":\"active\",\"NotFoundStreak\":\"0\",\"NotFoundStreakAt\":\"0\",\"StateColor\":\"#4cc157\",\"PollErrorStreak\":\"0\",\"PollErrorStreakAt\":\"0\"}"
+          "value": "{\"State\":\"working\",\"NotFoundStreak\":\"0\",\"NotFoundStreakAt\":\"0\",\"StateColor\":\"#4cc157\",\"PollErrorStreak\":\"0\",\"PollErrorStreakAt\":\"0\"}"
         },
         "customTitle": "故障写入值",
         "parent": "foreach-2"
@@ -5772,8 +5792,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#7",
       "type": "function",
       "position": {
-        "x": 2928,
-        "y": 1250.58
+        "x": 3060,
+        "y": 1796.03
       },
       "data": {
         "node": {
@@ -5822,8 +5842,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#8",
       "type": "function",
       "position": {
-        "x": 2928,
-        "y": 1512.58
+        "x": 1920,
+        "y": 1877.7
       },
       "data": {
         "node": {
@@ -5862,7 +5882,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"system_error\",\"StateClass\":\"terminal\",\"StateColor\":\"#868686\"}"
+          "value": "{\"State\":\"system_error\",\"StateColor\":\"#868686\"}"
         },
         "customTitle": "出错后 working 写入值",
         "parent": "foreach-2"
@@ -5872,8 +5892,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#9",
       "type": "function",
       "position": {
-        "x": 1028,
-        "y": 1419.67
+        "x": 1160,
+        "y": 2485.2
       },
       "data": {
         "node": {
@@ -5922,8 +5942,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#10",
       "type": "function",
       "position": {
-        "x": 1028,
-        "y": 1681.67
+        "x": 1160,
+        "y": 2787.2
       },
       "data": {
         "node": {
@@ -5972,8 +5992,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#11",
       "type": "function",
       "position": {
-        "x": 2168,
-        "y": 611.58
+        "x": 1160,
+        "y": 65.2
       },
       "data": {
         "node": {
@@ -6012,7 +6032,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"deleted\",\"StateClass\":\"terminal\",\"StateColor\":\"#868686\"}"
+          "value": "{\"State\":\"deleted\",\"StateColor\":\"#868686\"}"
         },
         "customTitle": "重查结束写入值",
         "parent": "foreach-2"
@@ -6022,8 +6042,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#12",
       "type": "function",
       "position": {
-        "x": 2168,
-        "y": 873.58
+        "x": 1160,
+        "y": 1862.2
       },
       "data": {
         "node": {
@@ -6062,7 +6082,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"archived\",\"StateClass\":\"terminal\",\"StateColor\":\"#868686\"}"
+          "value": "{\"State\":\"archived\",\"StateColor\":\"#868686\"}"
         },
         "customTitle": "归档写入值",
         "parent": "foreach-2"
@@ -6072,8 +6092,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#13",
       "type": "function",
       "position": {
-        "x": 2548,
-        "y": 213.45
+        "x": 1540,
+        "y": 1910.0
       },
       "data": {
         "node": {
@@ -6123,7 +6143,7 @@
       "type": "function",
       "position": {
         "x": 20,
-        "y": 334
+        "y": 1195.0
       },
       "data": {
         "node": {
@@ -6172,8 +6192,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#15",
       "type": "function",
       "position": {
-        "x": 1160,
-        "y": 577.25
+        "x": 780,
+        "y": 706.0
       },
       "data": {
         "node": {
@@ -6212,7 +6232,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"sick\",\"StateClass\":null,\"EndAt\":\"now\",\"Freezing\":\"5\",\"StateColor\":\"#f07900\"}"
+          "value": "{\"State\":\"sick\",\"EndAt\":\"now\",\"Freezing\":\"5\",\"StateColor\":\"#f07900\"}"
         },
         "customTitle": "sick 写入值",
         "parent": "group-default-9"
@@ -6222,8 +6242,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#16",
       "type": "function",
       "position": {
-        "x": 532,
-        "y": 788
+        "x": 400,
+        "y": 265.17
       },
       "data": {
         "node": {
@@ -6262,7 +6282,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"subsession_working\",\"StateClass\":\"waiting\",\"StateColor\":\"#4cc157\"}"
+          "value": "{\"State\":\"subsession_working\",\"StateColor\":\"#4cc157\"}"
         },
         "customTitle": "subsession 写入值",
         "parent": "group-default-6"
@@ -6272,8 +6292,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#17",
       "type": "function",
       "position": {
-        "x": 1028,
-        "y": 621.88
+        "x": 780,
+        "y": 810.0
       },
       "data": {
         "node": {
@@ -6322,8 +6342,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#18",
       "type": "function",
       "position": {
-        "x": 268,
-        "y": 419.58
+        "x": 20,
+        "y": 385.0
       },
       "data": {
         "node": {
@@ -6372,8 +6392,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#19",
       "type": "function",
       "position": {
-        "x": 912,
-        "y": 1133
+        "x": 780,
+        "y": 893.0
       },
       "data": {
         "node": {
@@ -6412,7 +6432,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"working\",\"StateClass\":\"active\",\"StateColor\":\"#4cc157\"}"
+          "value": "{\"State\":\"working\",\"StateColor\":\"#4cc157\"}"
         },
         "customTitle": "working 写入值（退回）",
         "parent": "group-default-6"
@@ -6423,7 +6443,7 @@
       "type": "function",
       "position": {
         "x": 20,
-        "y": 596
+        "y": 1497.0
       },
       "data": {
         "node": {
@@ -6472,8 +6492,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#21",
       "type": "function",
       "position": {
-        "x": 1160,
-        "y": 839.25
+        "x": 780,
+        "y": 1008.0
       },
       "data": {
         "node": {
@@ -6512,7 +6532,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"remind_failed\",\"StateClass\":\"terminal\",\"EndAt\":\"now\",\"Freezing\":\"5\",\"StateColor\":\"#f07900\"}"
+          "value": "{\"State\":\"remind_failed\",\"EndAt\":\"now\",\"Freezing\":\"5\",\"StateColor\":\"#f07900\"}"
         },
         "customTitle": "remind_failed 写入值",
         "parent": "group-default-9"
@@ -6522,8 +6542,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#22",
       "type": "function",
       "position": {
-        "x": 268,
-        "y": 733.25
+        "x": 20,
+        "y": 712.62
       },
       "data": {
         "node": {
@@ -6562,7 +6582,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"stopped\",\"StateClass\":\"terminal\",\"EndAt\":\"now\",\"Freezing\":\"5\",\"StateColor\":\"#f07900\",\"ProgressPercent\":null,\"RemainingSeconds\":null,\"ProgressReportedAt\":null,\"ProgressRemindedAt\":null}"
+          "value": "{\"State\":\"stopped\",\"EndAt\":\"now\",\"Freezing\":\"5\",\"StateColor\":\"#f07900\",\"ProgressPercent\":null,\"RemainingSeconds\":null,\"ProgressReportedAt\":null,\"ProgressRemindedAt\":null}"
         },
         "customTitle": "兜底停止写入值",
         "parent": "group-default-8"
@@ -6572,8 +6592,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#19",
       "type": "function",
       "position": {
-        "x": 1028,
-        "y": 74.62
+        "x": 780,
+        "y": 177.97
       },
       "data": {
         "node": {
@@ -6620,8 +6640,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#33",
       "type": "function",
       "position": {
-        "x": 1408,
-        "y": 197.06
+        "x": 1160,
+        "y": 599.72
       },
       "data": {
         "node": {
@@ -6737,8 +6757,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#34",
       "type": "function",
       "position": {
-        "x": 1788,
-        "y": 357.25
+        "x": 780,
+        "y": 638.97
       },
       "data": {
         "node": {
@@ -6856,8 +6876,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#23",
       "type": "function",
       "position": {
-        "x": 1028,
-        "y": 495.62
+        "x": 780,
+        "y": 1147.97
       },
       "data": {
         "node": {
@@ -6906,8 +6926,8 @@
       "id": "loop-1",
       "type": "foreach",
       "position": {
-        "x": 2168,
-        "y": 1135.58
+        "x": 1160,
+        "y": 367.2
       },
       "data": {
         "title": "Loop",
@@ -6933,8 +6953,8 @@
       "id": "port-in-loop-1-1",
       "type": "group-input",
       "position": {
-        "x": 48,
-        "y": 74.62
+        "x": -200,
+        "y": 64
       },
       "data": {
         "portOf": "loop-1",
@@ -6947,8 +6967,8 @@
       "id": "port-out-loop-1-2",
       "type": "group-output",
       "position": {
-        "x": 2128,
-        "y": 74.62
+        "x": 1500,
+        "y": 64
       },
       "data": {
         "portOf": "loop-1",
@@ -6961,8 +6981,8 @@
       "id": "port-out-loop-1-3",
       "type": "group-output",
       "position": {
-        "x": 2128,
-        "y": 134.62
+        "x": 1500,
+        "y": 124
       },
       "data": {
         "portOf": "loop-1",
@@ -6974,8 +6994,8 @@
       "id": "port-out-loop-1-4",
       "type": "group-output",
       "position": {
-        "x": 2128,
-        "y": 194.62
+        "x": 1500,
+        "y": 184
       },
       "data": {
         "portOf": "loop-1",
@@ -6987,8 +7007,8 @@
       "id": "port-out-loop-1-5",
       "type": "group-output",
       "position": {
-        "x": 2128,
-        "y": 254.62
+        "x": 1500,
+        "y": 244
       },
       "data": {
         "portOf": "loop-1",
@@ -7000,8 +7020,8 @@
       "id": "loop-2",
       "type": "foreach",
       "position": {
-        "x": 1032,
-        "y": 229
+        "x": 780,
+        "y": 612.62
       },
       "data": {
         "title": "Loop",
@@ -7023,8 +7043,8 @@
       "id": "port-in-loop-2-6",
       "type": "group-input",
       "position": {
-        "x": 48,
-        "y": 20
+        "x": -200,
+        "y": 64
       },
       "data": {
         "portOf": "loop-2",
@@ -7037,8 +7057,8 @@
       "id": "port-out-loop-2-7",
       "type": "group-output",
       "position": {
-        "x": 1368,
-        "y": 20
+        "x": 1120,
+        "y": 64
       },
       "data": {
         "portOf": "loop-2",
@@ -7051,8 +7071,8 @@
       "id": "port-out-loop-2-8",
       "type": "group-output",
       "position": {
-        "x": 1368,
-        "y": 80
+        "x": 1120,
+        "y": 124
       },
       "data": {
         "portOf": "loop-2",
@@ -7064,8 +7084,8 @@
       "id": "port-out-loop-2-9",
       "type": "group-output",
       "position": {
-        "x": 1368,
-        "y": 140
+        "x": 1120,
+        "y": 184
       },
       "data": {
         "portOf": "loop-2",
@@ -7078,7 +7098,7 @@
       "type": "group",
       "position": {
         "x": 780,
-        "y": 104.5
+        "y": 857.0
       },
       "data": {
         "title": "读会话/复活",
@@ -7099,8 +7119,8 @@
       "id": "port-in-group-default-0-10",
       "type": "group-input",
       "position": {
-        "x": 48,
-        "y": 20
+        "x": -200,
+        "y": 64
       },
       "data": {
         "portOf": "group-default-0",
@@ -7112,8 +7132,8 @@
       "id": "port-in-group-default-0-11",
       "type": "group-input",
       "position": {
-        "x": 48,
-        "y": 88
+        "x": -200,
+        "y": 124
       },
       "data": {
         "portOf": "group-default-0",
@@ -7125,8 +7145,8 @@
       "id": "group-default-1",
       "type": "group",
       "position": {
-        "x": 1162,
-        "y": 835.5
+        "x": 1160,
+        "y": 628.07
       },
       "data": {
         "title": "boss 回调",
@@ -7147,7 +7167,7 @@
       "type": "group-input",
       "position": {
         "x": -200,
-        "y": 20
+        "y": 64
       },
       "data": {
         "portOf": "group-default-1",
@@ -7160,7 +7180,7 @@
       "type": "group",
       "position": {
         "x": 780,
-        "y": 351.5
+        "y": 572.0
       },
       "data": {
         "title": "停止收尾",
@@ -7179,8 +7199,8 @@
       "id": "port-in-group-default-2-13",
       "type": "group-input",
       "position": {
-        "x": 48,
-        "y": 95.33
+        "x": -200,
+        "y": 64
       },
       "data": {
         "portOf": "group-default-2",
@@ -7192,8 +7212,8 @@
       "id": "port-in-group-default-2-14",
       "type": "group-input",
       "position": {
-        "x": 48,
-        "y": 163.32999999999998
+        "x": -200,
+        "y": 124
       },
       "data": {
         "portOf": "group-default-2",
@@ -7205,8 +7225,8 @@
       "id": "port-out-group-default-2-15",
       "type": "group-output",
       "position": {
-        "x": 988,
-        "y": 95.33
+        "x": 1120,
+        "y": 64
       },
       "data": {
         "portOf": "group-default-2",
@@ -7218,8 +7238,8 @@
       "id": "group-default-3",
       "type": "group",
       "position": {
-        "x": 20,
-        "y": 20
+        "x": 40,
+        "y": 354.0
       },
       "data": {
         "title": "入口 1：EYE 活动",
@@ -7240,8 +7260,8 @@
       "id": "group-default-4",
       "type": "group",
       "position": {
-        "x": 20,
-        "y": 250
+        "x": 40,
+        "y": 84.0
       },
       "data": {
         "title": "入口 2：Center轮询 EYE",
@@ -7260,8 +7280,8 @@
       "id": "group-default-5",
       "type": "group",
       "position": {
-        "x": 20,
-        "y": 480
+        "x": 420,
+        "y": 354.0
       },
       "data": {
         "title": "入口 3：Center轮询 Session Sheet",
@@ -7277,8 +7297,8 @@
       "id": "group-default-6",
       "type": "group",
       "position": {
-        "x": 268,
-        "y": 319
+        "x": 20,
+        "y": 975.7
       },
       "data": {
         "title": "Subsession Check",
@@ -7299,8 +7319,8 @@
       "id": "port-in-group-default-6-16",
       "type": "group-input",
       "position": {
-        "x": 48,
-        "y": 413.02
+        "x": -200,
+        "y": 64
       },
       "data": {
         "portOf": "group-default-6",
@@ -7312,8 +7332,8 @@
       "id": "port-out-group-default-6-17",
       "type": "group-output",
       "position": {
-        "x": 1748,
-        "y": 413.02
+        "x": 1500,
+        "y": 64
       },
       "data": {
         "portOf": "group-default-6",
@@ -7325,8 +7345,8 @@
       "id": "group-default-7",
       "type": "group",
       "position": {
-        "x": 650,
-        "y": 309.08
+        "x": 400,
+        "y": 600.0
       },
       "data": {
         "title": "静默提醒",
@@ -7348,8 +7368,8 @@
       "id": "port-in-group-default-7-18",
       "type": "group-input",
       "position": {
-        "x": 48,
-        "y": 31
+        "x": -200,
+        "y": 64
       },
       "data": {
         "portOf": "group-default-7",
@@ -7361,8 +7381,8 @@
       "id": "port-out-group-default-7-19",
       "type": "group-output",
       "position": {
-        "x": 1748,
-        "y": 31
+        "x": 1880,
+        "y": 64
       },
       "data": {
         "portOf": "group-default-7",
@@ -7374,8 +7394,8 @@
       "id": "port-out-group-default-7-20",
       "type": "group-output",
       "position": {
-        "x": 1748,
-        "y": 99
+        "x": 1880,
+        "y": 124
       },
       "data": {
         "portOf": "group-default-7",
@@ -7387,8 +7407,8 @@
       "id": "group-default-8",
       "type": "group",
       "position": {
-        "x": 650,
-        "y": 82.08
+        "x": 400,
+        "y": 885.0
       },
       "data": {
         "title": "进度提醒",
@@ -7409,8 +7429,8 @@
       "id": "port-in-group-default-8-21",
       "type": "group-input",
       "position": {
-        "x": 48,
-        "y": 140
+        "x": -200,
+        "y": 64
       },
       "data": {
         "portOf": "group-default-8",
@@ -7422,8 +7442,8 @@
       "id": "group-default-9",
       "type": "group",
       "position": {
-        "x": 1412,
-        "y": 812.25
+        "x": 1160,
+        "y": 710.41
       },
       "data": {
         "title": "提醒结果处理",
@@ -7450,7 +7470,7 @@
       "type": "group-input",
       "position": {
         "x": -200,
-        "y": 15.25
+        "y": 64
       },
       "data": {
         "portOf": "group-default-9",
@@ -7463,7 +7483,7 @@
       "type": "group-input",
       "position": {
         "x": -200,
-        "y": 83.25
+        "y": 124
       },
       "data": {
         "portOf": "group-default-9",
@@ -7476,7 +7496,7 @@
       "type": "foreach",
       "position": {
         "x": 780,
-        "y": 111.5
+        "y": 65.5
       },
       "data": {
         "title": "Foreach",
@@ -7489,37 +7509,12 @@
           "group-default-8",
           "group-default-9",
           "loop-2",
+          "group-default-11",
+          "group-default-13",
           "center/internal/nodelogic/datatable.go#SessionSheet#41",
           "center/internal/nodelogic/constant.go#Constant#27",
           "center/internal/nodelogic/constant.go#Constant#28",
-          "center/internal/nodelogic/constant.go#Constant#29",
-          "center/internal/nodelogic/condition.go#Condition#26",
-          "center/internal/nodelogic/constant.go#Constant#30",
-          "center/internal/nodelogic/datatable.go#SessionSheet#42",
-          "center/internal/nodelogic/condition.go#Condition#28",
-          "center/internal/nodelogic/condition.go#Condition#29",
-          "center/internal/nodelogic/datatable.go#SessionSheet#45",
-          "center/internal/nodelogic/datatable.go#SessionSheet#46",
-          "center/internal/nodelogic/datatable.go#SessionSheet#47",
-          "center/internal/nodelogic/constant.go#Constant#32",
-          "center/internal/nodelogic/constant.go#Constant#33",
-          "center/internal/nodelogic/constant.go#Constant#34",
-          "center/internal/nodelogic/constant.go#Constant#35",
-          "center/internal/nodelogic/constant.go#Constant#36",
-          "center/internal/nodelogic/childcheck.go#ChildCheck",
-          "center/internal/nodelogic/condition.go#Condition#30",
-          "center/internal/nodelogic/childcheck.go#ChildCheck#1",
-          "center/internal/nodelogic/condition.go#Condition#31",
-          "center/internal/nodelogic/condition.go#Condition#32",
-          "center/internal/nodelogic/condition.go#Condition#33",
-          "center/internal/nodelogic/datatable.go#SessionSheet#48",
-          "center/internal/nodelogic/datatable.go#SessionSheet#49",
-          "center/internal/nodelogic/constant.go#Constant#37",
-          "center/internal/nodelogic/constant.go#Constant#38",
-          "center/internal/nodelogic/constant.go#Constant#39",
-          "center/internal/nodelogic/condition.go#Condition#35",
-          "center/internal/nodelogic/constant.go#Constant#40",
-          "center/internal/nodelogic/datatable.go#SessionSheet#50"
+          "center/internal/nodelogic/constant.go#Constant#29"
         ],
         "exposed": [
           {
@@ -7545,6 +7540,18 @@
               "node": "center/internal/nodelogic/constant.go#Constant#30",
               "param": "value"
             }
+          },
+          {
+            "id": "e3",
+            "label": "子会话活跃状态清单",
+            "type": "string",
+            "value": "working;subsession_working",
+            "help": "Subsession Check 节点统计直接子会话时比对的子会话状态清单（分号分隔多候选，任一命中即算；留空 = 零命中）",
+            "default": "",
+            "src": {
+              "node": "center/internal/nodelogic/subsessioncheck.go#SubsessionCheck",
+              "param": "states"
+            }
           }
         ],
         "arrayField": "",
@@ -7555,8 +7562,8 @@
       "id": "port-in-foreach-1-24",
       "type": "group-input",
       "position": {
-        "x": 48,
-        "y": 82.08
+        "x": -200,
+        "y": 64
       },
       "data": {
         "portOf": "foreach-1",
@@ -7570,7 +7577,7 @@
       "type": "foreach",
       "position": {
         "x": 1540,
-        "y": 124.5
+        "y": 168.5
       },
       "data": {
         "title": "Foreach",
@@ -7623,8 +7630,8 @@
       "id": "port-in-foreach-2-25",
       "type": "group-input",
       "position": {
-        "x": 48,
-        "y": 213.45
+        "x": -200,
+        "y": 64
       },
       "data": {
         "portOf": "foreach-2",
@@ -7637,8 +7644,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#35",
       "type": "function",
       "position": {
-        "x": 2608,
-        "y": 620
+        "x": 1920,
+        "y": 1047.7
       },
       "data": {
         "node": {
@@ -7757,8 +7764,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#20",
       "type": "function",
       "position": {
-        "x": 2788,
-        "y": 620
+        "x": 2300,
+        "y": 1117.2
       },
       "data": {
         "node": {
@@ -7803,8 +7810,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#36",
       "type": "function",
       "position": {
-        "x": 2968,
-        "y": 560
+        "x": 2680,
+        "y": 873.03
       },
       "data": {
         "node": {
@@ -7921,8 +7928,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#24",
       "type": "function",
       "position": {
-        "x": 2788,
-        "y": 780
+        "x": 2300,
+        "y": 1438.2
       },
       "data": {
         "node": {
@@ -7961,7 +7968,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"parent_archived\",\"StateClass\":\"terminal\",\"StateColor\":\"#868686\"}"
+          "value": "{\"State\":\"parent_archived\",\"StateColor\":\"#868686\"}"
         },
         "customTitle": "parent_archived 写入值",
         "parent": "foreach-2",
@@ -7972,8 +7979,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#37",
       "type": "function",
       "position": {
-        "x": 2608,
-        "y": 760
+        "x": 2680,
+        "y": 1381.03
       },
       "data": {
         "node": {
@@ -8092,8 +8099,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#21",
       "type": "function",
       "position": {
-        "x": 438,
-        "y": 1636.5
+        "x": 400,
+        "y": 1515.2
       },
       "data": {
         "node": {
@@ -8137,8 +8144,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#22",
       "type": "function",
       "position": {
-        "x": 608,
-        "y": 1636.5
+        "x": 780,
+        "y": 2275.51
       },
       "data": {
         "node": {
@@ -8182,8 +8189,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#38",
       "type": "function",
       "position": {
-        "x": 3120,
-        "y": 860
+        "x": 1160,
+        "y": 846.2
       },
       "data": {
         "node": {
@@ -8299,8 +8306,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#39",
       "type": "function",
       "position": {
-        "x": 3120,
-        "y": 1000
+        "x": 1160,
+        "y": 1354.2
       },
       "data": {
         "node": {
@@ -8416,8 +8423,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#23",
       "type": "function",
       "position": {
-        "x": 2880,
-        "y": 930
+        "x": 780,
+        "y": 1143.51
       },
       "data": {
         "node": {
@@ -8461,8 +8468,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#24",
       "type": "function",
       "position": {
-        "x": 3380,
-        "y": 930
+        "x": 1540,
+        "y": 1589.0
       },
       "data": {
         "node": {
@@ -8506,8 +8513,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#25",
       "type": "function",
       "position": {
-        "x": 2880,
-        "y": 790
+        "x": 780,
+        "y": 841.51
       },
       "data": {
         "node": {
@@ -8556,8 +8563,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#26",
       "type": "function",
       "position": {
-        "x": 2880,
-        "y": 1060
+        "x": 780,
+        "y": 1464.51
       },
       "data": {
         "node": {
@@ -8606,8 +8613,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#40",
       "type": "function",
       "position": {
-        "x": 3260,
-        "y": 930
+        "x": 20,
+        "y": 64.0
       },
       "data": {
         "node": {
@@ -8725,8 +8732,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#41",
       "type": "function",
       "position": {
-        "x": 480,
-        "y": 648
+        "x": 400,
+        "y": 1422.0
       },
       "data": {
         "node": {
@@ -8844,8 +8851,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#27",
       "type": "function",
       "position": {
-        "x": 300,
-        "y": 500
+        "x": 20,
+        "y": 620.5
       },
       "data": {
         "node": {
@@ -8894,8 +8901,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#28",
       "type": "function",
       "position": {
-        "x": 300,
-        "y": 560
+        "x": 20,
+        "y": 431.7
       },
       "data": {
         "node": {
@@ -8944,8 +8951,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#29",
       "type": "function",
       "position": {
-        "x": 300,
-        "y": 620
+        "x": 400,
+        "y": 64.0
       },
       "data": {
         "node": {
@@ -8996,8 +9003,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#25",
       "type": "function",
       "position": {
-        "x": 460,
-        "y": 20
+        "x": 20,
+        "y": 250.67
       },
       "data": {
         "node": {
@@ -9041,8 +9048,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#26",
       "type": "function",
       "position": {
-        "x": 651,
-        "y": 648
+        "x": 20,
+        "y": 338.0
       },
       "data": {
         "node": {
@@ -9079,15 +9086,15 @@
           "frozen"
         ],
         "customTitle": "判断是否冷冻",
-        "parent": "foreach-1"
+        "parent": "group-default-11"
       }
     },
     {
       "id": "center/internal/nodelogic/constant.go#Constant#30",
       "type": "function",
       "position": {
-        "x": 300,
-        "y": 680
+        "x": 20,
+        "y": 659.0
       },
       "data": {
         "node": {
@@ -9131,15 +9138,15 @@
           }
         },
         "customTitle": "冷冻递减写入值",
-        "parent": "foreach-1"
+        "parent": "group-default-11"
       }
     },
     {
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#42",
       "type": "function",
       "position": {
-        "x": 860,
-        "y": 648
+        "x": 400,
+        "y": 379.17
       },
       "data": {
         "node": {
@@ -9251,15 +9258,15 @@
           "newValues": ""
         },
         "customTitle": "冷冻递减",
-        "parent": "foreach-1"
+        "parent": "group-default-11"
       }
     },
     {
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#43",
       "type": "function",
       "position": {
-        "x": 268,
-        "y": 20
+        "x": 20,
+        "y": 290.0
       },
       "data": {
         "node": {
@@ -9377,8 +9384,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#27",
       "type": "function",
       "position": {
-        "x": 458,
-        "y": 20
+        "x": 400,
+        "y": 64.0
       },
       "data": {
         "node": {
@@ -9422,8 +9429,8 @@
       "id": "group-default-10",
       "type": "group",
       "position": {
-        "x": 1888,
-        "y": 351.5
+        "x": 780,
+        "y": 1144.0
       },
       "data": {
         "title": "会话删除",
@@ -9436,11 +9443,58 @@
       }
     },
     {
+      "id": "group-default-13",
+      "type": "group",
+      "position": {
+        "x": 20,
+        "y": 705.7
+      },
+      "data": {
+        "title": "默认状态回填",
+        "children": [
+          "center/internal/nodelogic/condition.go#Condition#35",
+          "center/internal/nodelogic/constant.go#Constant#40",
+          "center/internal/nodelogic/datatable.go#SessionSheet#50"
+        ],
+        "locked": false,
+        "parent": "foreach-1"
+      }
+    },
+    {
+      "id": "group-default-11",
+      "type": "group",
+      "position": {
+        "x": 400,
+        "y": 1152.0
+      },
+      "data": {
+        "title": "冷冻·解冻",
+        "children": [
+          "center/internal/nodelogic/condition.go#Condition#26",
+          "center/internal/nodelogic/datatable.go#SessionSheet#42",
+          "center/internal/nodelogic/constant.go#Constant#30",
+          "center/internal/nodelogic/childcheck.go#ChildCheck",
+          "center/internal/nodelogic/condition.go#Condition#30",
+          "center/internal/nodelogic/childcheck.go#ChildCheck#1",
+          "center/internal/nodelogic/condition.go#Condition#31",
+          "center/internal/nodelogic/condition.go#Condition#32",
+          "center/internal/nodelogic/condition.go#Condition#33",
+          "center/internal/nodelogic/datatable.go#SessionSheet#48",
+          "center/internal/nodelogic/datatable.go#SessionSheet#49",
+          "center/internal/nodelogic/constant.go#Constant#37",
+          "center/internal/nodelogic/constant.go#Constant#38",
+          "center/internal/nodelogic/constant.go#Constant#39"
+        ],
+        "locked": false,
+        "parent": "foreach-1"
+      }
+    },
+    {
       "id": "port-in-group-default-10-28",
       "type": "group-input",
       "position": {
-        "x": 48,
-        "y": 95.33
+        "x": -200,
+        "y": 64
       },
       "data": {
         "portOf": "group-default-10",
@@ -9452,8 +9506,8 @@
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#44",
       "type": "function",
       "position": {
-        "x": 648,
-        "y": 105.5
+        "x": 400,
+        "y": 64.0
       },
       "data": {
         "node": {
@@ -9569,8 +9623,8 @@
       "id": "center/internal/nodelogic/constant.go#Constant#31",
       "type": "function",
       "position": {
-        "x": 268,
-        "y": 393.33
+        "x": 20,
+        "y": 167.0
       },
       "data": {
         "node": {
@@ -9609,7 +9663,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"deleted\",\"StateClass\":\"terminal\",\"StateColor\":\"#868686\"}"
+          "value": "{\"State\":\"deleted\",\"StateColor\":\"#868686\"}"
         },
         "customTitle": "deleted 写入值",
         "parent": "group-default-10"
@@ -9620,7 +9674,7 @@
       "type": "group-input",
       "position": {
         "x": -200,
-        "y": 151.25
+        "y": 184
       },
       "data": {
         "portOf": "group-default-9",
@@ -9633,7 +9687,7 @@
       "type": "group-input",
       "position": {
         "x": -200,
-        "y": 219.25
+        "y": 244
       },
       "data": {
         "portOf": "group-default-9",
@@ -9642,712 +9696,11 @@
       }
     },
     {
-      "id": "center/internal/nodelogic/condition.go#Condition#28",
-      "type": "function",
-      "position": {
-        "x": 300,
-        "y": 1200
-      },
-      "data": {
-        "node": {
-          "id": "center/internal/nodelogic/condition.go#Condition",
-          "name": "Condition",
-          "language": "go",
-          "filePath": "center/internal/nodelogic/condition.go",
-          "description": "Condition：规则逐条匹配，命中即透传整包（否则走 other 出口）。",
-          "params": [
-            {
-              "name": "data",
-              "type": "map[string]any",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "in",
-              "help": "上游 JSON（如 Session Sheet 记录）"
-            },
-            {
-              "name": "rules",
-              "type": "string",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
-            }
-          ],
-          "returnType": "JSON",
-          "reportsDebug": false
-        },
-        "values": {
-          "rules": "[{\"name\":\"classUnset\",\"match\":\"all\",\"conds\":[{\"field\":\"StateClass\",\"op\":\"empty\",\"value\":\"\"}]}]"
-        },
-        "routeHandles": [
-          "classUnset"
-        ],
-        "customTitle": "判断类别未设",
-        "parent": "foreach-1"
-      }
-    },
-    {
-      "id": "center/internal/nodelogic/condition.go#Condition#29",
-      "type": "function",
-      "position": {
-        "x": 520,
-        "y": 1200
-      },
-      "data": {
-        "node": {
-          "id": "center/internal/nodelogic/condition.go#Condition",
-          "name": "Condition",
-          "language": "go",
-          "filePath": "center/internal/nodelogic/condition.go",
-          "description": "Condition：规则逐条匹配，命中即透传整包（否则走 other 出口）。",
-          "params": [
-            {
-              "name": "data",
-              "type": "map[string]any",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "in",
-              "help": "上游 JSON（如 Session Sheet 记录）"
-            },
-            {
-              "name": "rules",
-              "type": "string",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
-            }
-          ],
-          "returnType": "JSON",
-          "reportsDebug": false
-        },
-        "values": {
-          "rules": "[{\"name\":\"terminal\",\"match\":\"any\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"\"}]},{\"name\":\"stopped\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"\"}]},{\"name\":\"remindFailed\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"remind_failed\"}]},{\"name\":\"activeState\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"\"}]},{\"name\":\"waitingState\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"\"}]}]"
-        },
-        "routeHandles": [
-          "terminal",
-          "stopped",
-          "remindFailed",
-          "activeState",
-          "waitingState"
-        ],
-        "customTitle": "判断状态类别",
-        "parent": "foreach-1"
-      }
-    },
-    {
-      "id": "center/internal/nodelogic/datatable.go#SessionSheet#45",
-      "type": "function",
-      "position": {
-        "x": 760,
-        "y": 1140
-      },
-      "data": {
-        "node": {
-          "id": "center/internal/nodelogic/datatable.go#SessionSheet",
-          "name": "Session Sheet",
-          "language": "go",
-          "filePath": "center/internal/nodelogic/datatable.go",
-          "description": "SessionSheet：读取 / 写入 / 删除 记录，操作由 op 配置显式选择；旧画布 未配置「操作」（空串）时沿用「写入字段是否留空」判断读写。 写入值统一从「写入值」输入口来（连常量、值类型 json）：命中与新建用同一份； 新建时再合并「新建补充」口（仅新建写入）与定位字段的身份值。 读取有 outputMode 两选：first = 按 readFields 逐列输出单条字段值（旧行为）； all = 按 filterField+filterValues 筛出全部命中记录，输出固定为数组（每元素 = 记录字段快照 JSON，形状不可自定义）。 读取（outputMode=all）= items（每元素 = 命中记录的字段快照 JSON）/ count（形状固定，不可自定义）",
-          "params": [
-            {
-              "name": "data",
-              "type": "map[string]any",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "in",
-              "help": "上游整包 JSON（含 matchFields 对应的键）"
-            },
-            {
-              "name": "matchFields",
-              "type": "string",
-              "hasDefault": true,
-              "defaultText": "sessionID;agent;host",
-              "role": "config",
-              "help": "定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法；其他字段按「记录 sessionID == 包内该字段值」定位，支持点路径，如 item.sessionID），空 = 通配"
-            },
-            {
-              "name": "op",
-              "type": "string",
-              "hasDefault": true,
-              "defaultText": "read",
-              "role": "config",
-              "help": "read=只读查询 / write=按写入值改写 / delete=按定位条件删整条记录（未命中跳过）",
-              "enum": [
-                "read",
-                "write",
-                "delete"
-              ]
-            },
-            {
-              "name": "writeFields",
-              "type": "string",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "config",
-              "help": "旧画布逐字段配置：要改写的字段，分号可写多列；留空 = 只读查询",
-              "enum": [
-                "State",
-                "StateColor",
-                "SessionName",
-                "Model",
-                "Project",
-                "ParentSessionID",
-                "LastValidAt",
-                "EndAt",
-                "ReminderedCount",
-                "LastRemindedAt",
-                "RemindFailedCount",
-                "NotFoundStreak",
-                "NotFoundStreakAt",
-                "QuietSeconds",
-                "Frozen",
-                "ProgressPercent",
-                "RemainingSeconds",
-                "ProgressReportedAt",
-                "ProgressRemindedAt"
-              ]
-            },
-            {
-              "name": "newValues",
-              "type": "string",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "config",
-              "help": "旧画布逐字段配置：写入后的值，与 writeFields 按位置成对"
-            },
-            {
-              "name": "createIfMissing",
-              "type": "bool",
-              "hasDefault": true,
-              "defaultText": "false",
-              "role": "config",
-              "help": "定位不到记录时按 sessionID/agentType/hostID 新建一条；写入值照常生效，留空 = 只建不改"
-            },
-            {
-              "name": "createValues",
-              "type": "string",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "in",
-              "help": "仅新建时额外写入的字段（JSON 对象：字段名 → 值；now/+1 照旧）；与写入值重复时写入值优先"
-            },
-            {
-              "name": "writeValues",
-              "type": "string",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "in",
-              "help": "写入值（JSON 对象：字段名 → 值；null = 清空该字段；now = 当前时间；+1 = 自增；{字段} = 取上游数据包的值，支持点路径）。命中与新建共用"
-            }
-          ],
-          "returnType": "JSON",
-          "reportsDebug": false
-        },
-        "values": {
-          "matchFields": "sessionID",
-          "op": "write",
-          "writeFields": "",
-          "newValues": ""
-        },
-        "customTitle": "回填终态类别",
-        "parent": "foreach-1"
-      }
-    },
-    {
-      "id": "center/internal/nodelogic/datatable.go#SessionSheet#46",
-      "type": "function",
-      "position": {
-        "x": 760,
-        "y": 1200
-      },
-      "data": {
-        "node": {
-          "id": "center/internal/nodelogic/datatable.go#SessionSheet",
-          "name": "Session Sheet",
-          "language": "go",
-          "filePath": "center/internal/nodelogic/datatable.go",
-          "description": "SessionSheet：读取 / 写入 / 删除 记录，操作由 op 配置显式选择；旧画布 未配置「操作」（空串）时沿用「写入字段是否留空」判断读写。 写入值统一从「写入值」输入口来（连常量、值类型 json）：命中与新建用同一份； 新建时再合并「新建补充」口（仅新建写入）与定位字段的身份值。 读取有 outputMode 两选：first = 按 readFields 逐列输出单条字段值（旧行为）； all = 按 filterField+filterValues 筛出全部命中记录，输出固定为数组（每元素 = 记录字段快照 JSON，形状不可自定义）。 读取（outputMode=all）= items（每元素 = 命中记录的字段快照 JSON）/ count（形状固定，不可自定义）",
-          "params": [
-            {
-              "name": "data",
-              "type": "map[string]any",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "in",
-              "help": "上游整包 JSON（含 matchFields 对应的键）"
-            },
-            {
-              "name": "matchFields",
-              "type": "string",
-              "hasDefault": true,
-              "defaultText": "sessionID;agent;host",
-              "role": "config",
-              "help": "定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法；其他字段按「记录 sessionID == 包内该字段值」定位，支持点路径，如 item.sessionID），空 = 通配"
-            },
-            {
-              "name": "op",
-              "type": "string",
-              "hasDefault": true,
-              "defaultText": "read",
-              "role": "config",
-              "help": "read=只读查询 / write=按写入值改写 / delete=按定位条件删整条记录（未命中跳过）",
-              "enum": [
-                "read",
-                "write",
-                "delete"
-              ]
-            },
-            {
-              "name": "writeFields",
-              "type": "string",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "config",
-              "help": "旧画布逐字段配置：要改写的字段，分号可写多列；留空 = 只读查询",
-              "enum": [
-                "State",
-                "StateColor",
-                "SessionName",
-                "Model",
-                "Project",
-                "ParentSessionID",
-                "LastValidAt",
-                "EndAt",
-                "ReminderedCount",
-                "LastRemindedAt",
-                "RemindFailedCount",
-                "NotFoundStreak",
-                "NotFoundStreakAt",
-                "QuietSeconds",
-                "Frozen",
-                "ProgressPercent",
-                "RemainingSeconds",
-                "ProgressReportedAt",
-                "ProgressRemindedAt"
-              ]
-            },
-            {
-              "name": "newValues",
-              "type": "string",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "config",
-              "help": "旧画布逐字段配置：写入后的值，与 writeFields 按位置成对"
-            },
-            {
-              "name": "createIfMissing",
-              "type": "bool",
-              "hasDefault": true,
-              "defaultText": "false",
-              "role": "config",
-              "help": "定位不到记录时按 sessionID/agentType/hostID 新建一条；写入值照常生效，留空 = 只建不改"
-            },
-            {
-              "name": "createValues",
-              "type": "string",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "in",
-              "help": "仅新建时额外写入的字段（JSON 对象：字段名 → 值；now/+1 照旧）；与写入值重复时写入值优先"
-            },
-            {
-              "name": "writeValues",
-              "type": "string",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "in",
-              "help": "写入值（JSON 对象：字段名 → 值；null = 清空该字段；now = 当前时间；+1 = 自增；{字段} = 取上游数据包的值，支持点路径）。命中与新建共用"
-            }
-          ],
-          "returnType": "JSON",
-          "reportsDebug": false
-        },
-        "values": {
-          "matchFields": "sessionID",
-          "op": "write",
-          "writeFields": "",
-          "newValues": ""
-        },
-        "customTitle": "回填在跑类别",
-        "parent": "foreach-1"
-      }
-    },
-    {
-      "id": "center/internal/nodelogic/datatable.go#SessionSheet#47",
-      "type": "function",
-      "position": {
-        "x": 760,
-        "y": 1260
-      },
-      "data": {
-        "node": {
-          "id": "center/internal/nodelogic/datatable.go#SessionSheet",
-          "name": "Session Sheet",
-          "language": "go",
-          "filePath": "center/internal/nodelogic/datatable.go",
-          "description": "SessionSheet：读取 / 写入 / 删除 记录，操作由 op 配置显式选择；旧画布 未配置「操作」（空串）时沿用「写入字段是否留空」判断读写。 写入值统一从「写入值」输入口来（连常量、值类型 json）：命中与新建用同一份； 新建时再合并「新建补充」口（仅新建写入）与定位字段的身份值。 读取有 outputMode 两选：first = 按 readFields 逐列输出单条字段值（旧行为）； all = 按 filterField+filterValues 筛出全部命中记录，输出固定为数组（每元素 = 记录字段快照 JSON，形状不可自定义）。 读取（outputMode=all）= items（每元素 = 命中记录的字段快照 JSON）/ count（形状固定，不可自定义）",
-          "params": [
-            {
-              "name": "data",
-              "type": "map[string]any",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "in",
-              "help": "上游整包 JSON（含 matchFields 对应的键）"
-            },
-            {
-              "name": "matchFields",
-              "type": "string",
-              "hasDefault": true,
-              "defaultText": "sessionID;agent;host",
-              "role": "config",
-              "help": "定位字段，分号分隔多键 AND 全等（agent/host 兼容 agentID/hostID 拼法；其他字段按「记录 sessionID == 包内该字段值」定位，支持点路径，如 item.sessionID），空 = 通配"
-            },
-            {
-              "name": "op",
-              "type": "string",
-              "hasDefault": true,
-              "defaultText": "read",
-              "role": "config",
-              "help": "read=只读查询 / write=按写入值改写 / delete=按定位条件删整条记录（未命中跳过）",
-              "enum": [
-                "read",
-                "write",
-                "delete"
-              ]
-            },
-            {
-              "name": "writeFields",
-              "type": "string",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "config",
-              "help": "旧画布逐字段配置：要改写的字段，分号可写多列；留空 = 只读查询",
-              "enum": [
-                "State",
-                "StateColor",
-                "SessionName",
-                "Model",
-                "Project",
-                "ParentSessionID",
-                "LastValidAt",
-                "EndAt",
-                "ReminderedCount",
-                "LastRemindedAt",
-                "RemindFailedCount",
-                "NotFoundStreak",
-                "NotFoundStreakAt",
-                "QuietSeconds",
-                "Frozen",
-                "ProgressPercent",
-                "RemainingSeconds",
-                "ProgressReportedAt",
-                "ProgressRemindedAt"
-              ]
-            },
-            {
-              "name": "newValues",
-              "type": "string",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "config",
-              "help": "旧画布逐字段配置：写入后的值，与 writeFields 按位置成对"
-            },
-            {
-              "name": "createIfMissing",
-              "type": "bool",
-              "hasDefault": true,
-              "defaultText": "false",
-              "role": "config",
-              "help": "定位不到记录时按 sessionID/agentType/hostID 新建一条；写入值照常生效，留空 = 只建不改"
-            },
-            {
-              "name": "createValues",
-              "type": "string",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "in",
-              "help": "仅新建时额外写入的字段（JSON 对象：字段名 → 值；now/+1 照旧）；与写入值重复时写入值优先"
-            },
-            {
-              "name": "writeValues",
-              "type": "string",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "in",
-              "help": "写入值（JSON 对象：字段名 → 值；null = 清空该字段；now = 当前时间；+1 = 自增；{字段} = 取上游数据包的值，支持点路径）。命中与新建共用"
-            }
-          ],
-          "returnType": "JSON",
-          "reportsDebug": false
-        },
-        "values": {
-          "matchFields": "sessionID",
-          "op": "write",
-          "writeFields": "",
-          "newValues": ""
-        },
-        "customTitle": "回填等待类别",
-        "parent": "foreach-1"
-      }
-    },
-    {
-      "id": "center/internal/nodelogic/constant.go#Constant#32",
-      "type": "function",
-      "position": {
-        "x": 80,
-        "y": 1320
-      },
-      "data": {
-        "node": {
-          "id": "center/internal/nodelogic/constant.go#Constant",
-          "name": "Constant",
-          "language": "go",
-          "filePath": "center/internal/nodelogic/constant.go",
-          "description": "Constant：直接填值，作为数据源连到下游节点的外接输入口（每次执行前先求值， 不挂在主链上）。",
-          "params": [
-            {
-              "name": "valueType",
-              "type": "string",
-              "hasDefault": true,
-              "defaultText": "auto",
-              "role": "config",
-              "help": "值类型：auto 自动识别 / string 文本 / number 数值 / bool 布尔 / json JSON 对象",
-              "enum": [
-                "auto",
-                "string",
-                "number",
-                "bool",
-                "json"
-              ]
-            },
-            {
-              "name": "value",
-              "type": "string",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "config",
-              "help": "值文本"
-            }
-          ],
-          "returnType": "JSON",
-          "reportsDebug": false
-        },
-        "values": {
-          "valueType": "string",
-          "value": "working"
-        },
-        "customTitle": "在跑状态清单",
-        "parent": "foreach-1"
-      }
-    },
-    {
-      "id": "center/internal/nodelogic/constant.go#Constant#33",
-      "type": "function",
-      "position": {
-        "x": 80,
-        "y": 1380
-      },
-      "data": {
-        "node": {
-          "id": "center/internal/nodelogic/constant.go#Constant",
-          "name": "Constant",
-          "language": "go",
-          "filePath": "center/internal/nodelogic/constant.go",
-          "description": "Constant：直接填值，作为数据源连到下游节点的外接输入口（每次执行前先求值， 不挂在主链上）。",
-          "params": [
-            {
-              "name": "valueType",
-              "type": "string",
-              "hasDefault": true,
-              "defaultText": "auto",
-              "role": "config",
-              "help": "值类型：auto 自动识别 / string 文本 / number 数值 / bool 布尔 / json JSON 对象",
-              "enum": [
-                "auto",
-                "string",
-                "number",
-                "bool",
-                "json"
-              ]
-            },
-            {
-              "name": "value",
-              "type": "string",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "config",
-              "help": "值文本"
-            }
-          ],
-          "returnType": "JSON",
-          "reportsDebug": false
-        },
-        "values": {
-          "valueType": "string",
-          "value": "subsession_working"
-        },
-        "customTitle": "等待状态清单",
-        "parent": "foreach-1"
-      }
-    },
-    {
-      "id": "center/internal/nodelogic/constant.go#Constant#34",
-      "type": "function",
-      "position": {
-        "x": 80,
-        "y": 1440
-      },
-      "data": {
-        "node": {
-          "id": "center/internal/nodelogic/constant.go#Constant",
-          "name": "Constant",
-          "language": "go",
-          "filePath": "center/internal/nodelogic/constant.go",
-          "description": "Constant：直接填值，作为数据源连到下游节点的外接输入口（每次执行前先求值， 不挂在主链上）。",
-          "params": [
-            {
-              "name": "valueType",
-              "type": "string",
-              "hasDefault": true,
-              "defaultText": "auto",
-              "role": "config",
-              "help": "值类型：auto 自动识别 / string 文本 / number 数值 / bool 布尔 / json JSON 对象",
-              "enum": [
-                "auto",
-                "string",
-                "number",
-                "bool",
-                "json"
-              ]
-            },
-            {
-              "name": "value",
-              "type": "string",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "config",
-              "help": "值文本"
-            }
-          ],
-          "returnType": "JSON",
-          "reportsDebug": false
-        },
-        "values": {
-          "valueType": "json",
-          "value": "{\"StateClass\":\"terminal\"}"
-        },
-        "customTitle": "终态类别写入值",
-        "parent": "foreach-1"
-      }
-    },
-    {
-      "id": "center/internal/nodelogic/constant.go#Constant#35",
-      "type": "function",
-      "position": {
-        "x": 80,
-        "y": 1500
-      },
-      "data": {
-        "node": {
-          "id": "center/internal/nodelogic/constant.go#Constant",
-          "name": "Constant",
-          "language": "go",
-          "filePath": "center/internal/nodelogic/constant.go",
-          "description": "Constant：直接填值，作为数据源连到下游节点的外接输入口（每次执行前先求值， 不挂在主链上）。",
-          "params": [
-            {
-              "name": "valueType",
-              "type": "string",
-              "hasDefault": true,
-              "defaultText": "auto",
-              "role": "config",
-              "help": "值类型：auto 自动识别 / string 文本 / number 数值 / bool 布尔 / json JSON 对象",
-              "enum": [
-                "auto",
-                "string",
-                "number",
-                "bool",
-                "json"
-              ]
-            },
-            {
-              "name": "value",
-              "type": "string",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "config",
-              "help": "值文本"
-            }
-          ],
-          "returnType": "JSON",
-          "reportsDebug": false
-        },
-        "values": {
-          "valueType": "json",
-          "value": "{\"StateClass\":\"active\"}"
-        },
-        "customTitle": "在跑类别写入值",
-        "parent": "foreach-1"
-      }
-    },
-    {
-      "id": "center/internal/nodelogic/constant.go#Constant#36",
-      "type": "function",
-      "position": {
-        "x": 80,
-        "y": 1560
-      },
-      "data": {
-        "node": {
-          "id": "center/internal/nodelogic/constant.go#Constant",
-          "name": "Constant",
-          "language": "go",
-          "filePath": "center/internal/nodelogic/constant.go",
-          "description": "Constant：直接填值，作为数据源连到下游节点的外接输入口（每次执行前先求值， 不挂在主链上）。",
-          "params": [
-            {
-              "name": "valueType",
-              "type": "string",
-              "hasDefault": true,
-              "defaultText": "auto",
-              "role": "config",
-              "help": "值类型：auto 自动识别 / string 文本 / number 数值 / bool 布尔 / json JSON 对象",
-              "enum": [
-                "auto",
-                "string",
-                "number",
-                "bool",
-                "json"
-              ]
-            },
-            {
-              "name": "value",
-              "type": "string",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "config",
-              "help": "值文本"
-            }
-          ],
-          "returnType": "JSON",
-          "reportsDebug": false
-        },
-        "values": {
-          "valueType": "json",
-          "value": "{\"StateClass\":\"waiting\"}"
-        },
-        "customTitle": "等待类别写入值",
-        "parent": "foreach-1"
-      }
-    },
-    {
       "id": "center/internal/nodelogic/childcheck.go#ChildCheck",
       "type": "function",
       "position": {
-        "x": 1100,
-        "y": 1560
+        "x": 20,
+        "y": 925.0
       },
       "data": {
         "node": {
@@ -10355,7 +9708,7 @@
           "name": "Child Check",
           "language": "go",
           "filePath": "center/internal/nodelogic/childcheck.go",
-          "description": "ChildCheck：统计这条会话的直接 child 里，有多少个「状态命中给定清单」。 节点只负责数数、不做是非判断——下游接一个条件判断（如 数量 > 0）去分流， 判断口径随时可调。child 列表优先取上游包的 childSessionIDs（Session Sheet 读取输出的字段）；缺失时按包内 sessionID 查活动表取直接孩子。 状态清单与比对字段都是节点配置（也可「暴露到父级」到所在编组面板上，整组 共用一份口径）：清单留空 = 零命中——节点不再自带硬编码回落清单，判断口径 完全由画布决定；比对字段默认走类别字段 StateClass（状态改名的解耦口径）。 count = 状态命中清单的 child 个数；childCount = 直接 child 总数；matched = 命中的 child ID 列表",
+          "description": "ChildCheck：统计这条会话的直接 child 里，有多少个「状态命中给定清单」。 节点只负责数数、不做是非判断——下游接一个条件判断（如 数量 > 0）去分流， 判断口径随时可调。child 列表优先取上游包的 childSessionIDs（Session Sheet 读取输出的字段）；缺失时按包内 sessionID 查活动表取直接孩子。 状态清单与比对字段都是节点配置（也可「暴露到父级」到所在编组面板上，整组 共用一份口径）：清单留空 = 零命中——节点不再自带硬编码回落清单，判断口径 完全由画布决定；比对字段默认走状态字段 State。 count = 状态命中清单的 child 个数；childCount = 直接 child 总数；matched = 命中的 child ID 列表",
           "params": [
             {
               "name": "data",
@@ -10377,28 +9730,28 @@
               "name": "field",
               "type": "string",
               "hasDefault": true,
-              "defaultText": "StateClass",
+              "defaultText": "State",
               "role": "config",
-              "help": "子会话记录里比对的字段名（支持点路径；StateClass = 状态类别，与具体状态名解耦）"
+              "help": "子会话记录里比对的字段名（支持点路径）"
             }
           ],
           "returnType": "JSON",
           "reportsDebug": false
         },
         "values": {
-          "states": "active;waiting",
-          "field": "StateClass"
+          "states": "working;subsession_working",
+          "field": "State"
         },
         "customTitle": "检查活跃类别子",
-        "parent": "foreach-1"
+        "parent": "group-default-11"
       }
     },
     {
       "id": "center/internal/nodelogic/condition.go#Condition#30",
       "type": "function",
       "position": {
-        "x": 1300,
-        "y": 1560
+        "x": 400,
+        "y": 887.17
       },
       "data": {
         "node": {
@@ -10435,15 +9788,15 @@
           "hasLiveChild"
         ],
         "customTitle": "判断是否有活跃子",
-        "parent": "foreach-1"
+        "parent": "group-default-11"
       }
     },
     {
       "id": "center/internal/nodelogic/childcheck.go#ChildCheck#1",
       "type": "function",
       "position": {
-        "x": 1300,
-        "y": 1680
+        "x": 780,
+        "y": 882.17
       },
       "data": {
         "node": {
@@ -10451,7 +9804,7 @@
           "name": "Child Check",
           "language": "go",
           "filePath": "center/internal/nodelogic/childcheck.go",
-          "description": "ChildCheck：统计这条会话的直接 child 里，有多少个「状态命中给定清单」。 节点只负责数数、不做是非判断——下游接一个条件判断（如 数量 > 0）去分流， 判断口径随时可调。child 列表优先取上游包的 childSessionIDs（Session Sheet 读取输出的字段）；缺失时按包内 sessionID 查活动表取直接孩子。 状态清单与比对字段都是节点配置（也可「暴露到父级」到所在编组面板上，整组 共用一份口径）：清单留空 = 零命中——节点不再自带硬编码回落清单，判断口径 完全由画布决定；比对字段默认走类别字段 StateClass（状态改名的解耦口径）。 count = 状态命中清单的 child 个数；childCount = 直接 child 总数；matched = 命中的 child ID 列表",
+          "description": "ChildCheck：统计这条会话的直接 child 里，有多少个「状态命中给定清单」。 节点只负责数数、不做是非判断——下游接一个条件判断（如 数量 > 0）去分流， 判断口径随时可调。child 列表优先取上游包的 childSessionIDs（Session Sheet 读取输出的字段）；缺失时按包内 sessionID 查活动表取直接孩子。 状态清单与比对字段都是节点配置（也可「暴露到父级」到所在编组面板上，整组 共用一份口径）：清单留空 = 零命中——节点不再自带硬编码回落清单，判断口径 完全由画布决定；比对字段默认走状态字段 State。 count = 状态命中清单的 child 个数；childCount = 直接 child 总数；matched = 命中的 child ID 列表",
           "params": [
             {
               "name": "data",
@@ -10473,9 +9826,9 @@
               "name": "field",
               "type": "string",
               "hasDefault": true,
-              "defaultText": "StateClass",
+              "defaultText": "State",
               "role": "config",
-              "help": "子会话记录里比对的字段名（支持点路径；StateClass = 状态类别，与具体状态名解耦）"
+              "help": "子会话记录里比对的字段名（支持点路径）"
             }
           ],
           "returnType": "JSON",
@@ -10486,15 +9839,15 @@
           "field": "Frozen"
         },
         "customTitle": "检查冷冻子",
-        "parent": "foreach-1"
+        "parent": "group-default-11"
       }
     },
     {
       "id": "center/internal/nodelogic/condition.go#Condition#31",
       "type": "function",
       "position": {
-        "x": 1500,
-        "y": 1680
+        "x": 1160,
+        "y": 863.67
       },
       "data": {
         "node": {
@@ -10532,15 +9885,15 @@
           "needUnfreeze"
         ],
         "customTitle": "判断子级冻结",
-        "parent": "foreach-1"
+        "parent": "group-default-11"
       }
     },
     {
       "id": "center/internal/nodelogic/condition.go#Condition#32",
       "type": "function",
       "position": {
-        "x": 1700,
-        "y": 1560
+        "x": 1540,
+        "y": 1028.67
       },
       "data": {
         "node": {
@@ -10577,15 +9930,15 @@
           "write"
         ],
         "customTitle": "判断需要冻结",
-        "parent": "foreach-1"
+        "parent": "group-default-11"
       }
     },
     {
       "id": "center/internal/nodelogic/condition.go#Condition#33",
       "type": "function",
       "position": {
-        "x": 1700,
-        "y": 1740
+        "x": 1540,
+        "y": 1349.67
       },
       "data": {
         "node": {
@@ -10622,15 +9975,15 @@
           "write"
         ],
         "customTitle": "判断需要解冻",
-        "parent": "foreach-1"
+        "parent": "group-default-11"
       }
     },
     {
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#48",
       "type": "function",
       "position": {
-        "x": 1900,
-        "y": 1560
+        "x": 1920,
+        "y": 530.17
       },
       "data": {
         "node": {
@@ -10741,15 +10094,15 @@
           "newValues": ""
         },
         "customTitle": "写冻结",
-        "parent": "foreach-1"
+        "parent": "group-default-11"
       }
     },
     {
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#49",
       "type": "function",
       "position": {
-        "x": 1900,
-        "y": 1740
+        "x": 1920,
+        "y": 1038.17
       },
       "data": {
         "node": {
@@ -10860,15 +10213,15 @@
           "newValues": ""
         },
         "customTitle": "写解冻",
-        "parent": "foreach-1"
+        "parent": "group-default-11"
       }
     },
     {
       "id": "center/internal/nodelogic/constant.go#Constant#37",
       "type": "function",
       "position": {
-        "x": 1100,
-        "y": 1740
+        "x": 20,
+        "y": 64.0
       },
       "data": {
         "node": {
@@ -10907,18 +10260,18 @@
         },
         "values": {
           "valueType": "string",
-          "value": "active;waiting"
+          "value": "working;subsession_working"
         },
-        "customTitle": "活跃类别清单",
-        "parent": "foreach-1"
+        "customTitle": "活跃子状态清单",
+        "parent": "group-default-11"
       }
     },
     {
       "id": "center/internal/nodelogic/constant.go#Constant#38",
       "type": "function",
       "position": {
-        "x": 1700,
-        "y": 1800
+        "x": 1540,
+        "y": 424.67
       },
       "data": {
         "node": {
@@ -10960,15 +10313,15 @@
           "value": "{\"Frozen\":\"true\"}"
         },
         "customTitle": "冻结写入值",
-        "parent": "foreach-1"
+        "parent": "group-default-11"
       }
     },
     {
       "id": "center/internal/nodelogic/constant.go#Constant#39",
       "type": "function",
       "position": {
-        "x": 1900,
-        "y": 1800
+        "x": 1540,
+        "y": 726.67
       },
       "data": {
         "node": {
@@ -11010,15 +10363,15 @@
           "value": "{\"Frozen\":\"false\"}"
         },
         "customTitle": "解冻写入值",
-        "parent": "foreach-1"
+        "parent": "group-default-11"
       }
     },
     {
       "id": "center/internal/nodelogic/condition.go#Condition#34",
       "type": "function",
       "position": {
-        "x": 268,
-        "y": 268
+        "x": 400,
+        "y": 614.17
       },
       "data": {
         "node": {
@@ -11062,8 +10415,8 @@
       "id": "center/internal/nodelogic/condition.go#Condition#35",
       "type": "function",
       "position": {
-        "x": 300,
-        "y": 1320
+        "x": 20,
+        "y": 64.0
       },
       "data": {
         "node": {
@@ -11100,15 +10453,15 @@
           "stateUnset"
         ],
         "customTitle": "判断状态为空",
-        "parent": "foreach-1"
+        "parent": "group-default-13"
       }
     },
     {
       "id": "center/internal/nodelogic/constant.go#Constant#40",
       "type": "function",
       "position": {
-        "x": 80,
-        "y": 1620
+        "x": 20,
+        "y": 385.0
       },
       "data": {
         "node": {
@@ -11147,18 +10500,18 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"working\",\"StateClass\":\"active\",\"StateColor\":\"#4cc157\"}"
+          "value": "{\"State\":\"working\",\"StateColor\":\"#4cc157\"}"
         },
         "customTitle": "默认状态写入值",
-        "parent": "foreach-1"
+        "parent": "group-default-13"
       }
     },
     {
       "id": "center/internal/nodelogic/datatable.go#SessionSheet#50",
       "type": "function",
       "position": {
-        "x": 760,
-        "y": 1320
+        "x": 400,
+        "y": 126.25
       },
       "data": {
         "node": {
@@ -11269,7 +10622,7 @@
           "newValues": ""
         },
         "customTitle": "回填默认状态",
-        "parent": "foreach-1"
+        "parent": "group-default-13"
       }
     }
   ],
@@ -12442,97 +11795,6 @@
       "target": "center/internal/nodelogic/datatable.go#SessionSheet#44",
       "sourceHandle": "o",
       "targetHandle": "in:data"
-    },
-    {
-      "id": "nw1",
-      "source": "center/internal/nodelogic/condition.go#Condition#28",
-      "sourceHandle": "out:classUnset",
-      "target": "center/internal/nodelogic/condition.go#Condition#29",
-      "targetHandle": "in:data"
-    },
-    {
-      "id": "nw2",
-      "source": "center/internal/nodelogic/condition.go#Condition#29",
-      "sourceHandle": "out:terminal",
-      "target": "center/internal/nodelogic/datatable.go#SessionSheet#45",
-      "targetHandle": "in:data"
-    },
-    {
-      "id": "nw3",
-      "source": "center/internal/nodelogic/condition.go#Condition#29",
-      "sourceHandle": "out:stopped",
-      "target": "center/internal/nodelogic/datatable.go#SessionSheet#45",
-      "targetHandle": "in:data"
-    },
-    {
-      "id": "nw4",
-      "source": "center/internal/nodelogic/condition.go#Condition#29",
-      "sourceHandle": "out:remindFailed",
-      "target": "center/internal/nodelogic/datatable.go#SessionSheet#45",
-      "targetHandle": "in:data"
-    },
-    {
-      "id": "nw5",
-      "source": "center/internal/nodelogic/condition.go#Condition#29",
-      "sourceHandle": "out:activeState",
-      "target": "center/internal/nodelogic/datatable.go#SessionSheet#46",
-      "targetHandle": "in:data"
-    },
-    {
-      "id": "nw6",
-      "source": "center/internal/nodelogic/condition.go#Condition#29",
-      "sourceHandle": "out:waitingState",
-      "target": "center/internal/nodelogic/datatable.go#SessionSheet#47",
-      "targetHandle": "in:data"
-    },
-    {
-      "id": "nw7",
-      "source": "center/internal/nodelogic/constant.go#Constant#27",
-      "sourceHandle": "out",
-      "target": "center/internal/nodelogic/condition.go#Condition#29",
-      "targetHandle": "in:value:0:0"
-    },
-    {
-      "id": "nw8",
-      "source": "center/internal/nodelogic/constant.go#Constant#28",
-      "sourceHandle": "out",
-      "target": "center/internal/nodelogic/condition.go#Condition#29",
-      "targetHandle": "in:value:1:0"
-    },
-    {
-      "id": "nw9",
-      "source": "center/internal/nodelogic/constant.go#Constant#32",
-      "sourceHandle": "out",
-      "target": "center/internal/nodelogic/condition.go#Condition#29",
-      "targetHandle": "in:value:3:0"
-    },
-    {
-      "id": "nw10",
-      "source": "center/internal/nodelogic/constant.go#Constant#33",
-      "sourceHandle": "out",
-      "target": "center/internal/nodelogic/condition.go#Condition#29",
-      "targetHandle": "in:value:4:0"
-    },
-    {
-      "id": "nw11",
-      "source": "center/internal/nodelogic/constant.go#Constant#34",
-      "sourceHandle": "out",
-      "target": "center/internal/nodelogic/datatable.go#SessionSheet#45",
-      "targetHandle": "in:writeValues"
-    },
-    {
-      "id": "nw12",
-      "source": "center/internal/nodelogic/constant.go#Constant#35",
-      "sourceHandle": "out",
-      "target": "center/internal/nodelogic/datatable.go#SessionSheet#46",
-      "targetHandle": "in:writeValues"
-    },
-    {
-      "id": "nw13",
-      "source": "center/internal/nodelogic/constant.go#Constant#36",
-      "sourceHandle": "out",
-      "target": "center/internal/nodelogic/datatable.go#SessionSheet#47",
-      "targetHandle": "in:writeValues"
     },
     {
       "id": "nw20",

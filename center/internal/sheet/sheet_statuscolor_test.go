@@ -17,7 +17,7 @@ func TestStateColorIsNotDerived(t *testing.T) {
 	if get().State != "stopped" || get().StateColor != "#4cc157" {
 		t.Fatalf("stop must not touch color: state=%q color=%q", get().State, get().StateColor)
 	}
-	writeState(s, "S1", "sick", "", 4000, stopFreezeSec)
+	writeState(s, "S1", "sick", 4000, stopFreezeSec)
 	if get().StateColor != "#4cc157" {
 		t.Fatalf("sick must not touch color: %q", get().StateColor)
 	}

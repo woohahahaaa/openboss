@@ -78,8 +78,8 @@ func TestBuiltinFlowBossStopSickGate(t *testing.T) {
 		if !ok {
 			t.Fatal("working row disappeared")
 		}
-		if n.State != "stopped" || n.StateClass != sheet.StateClassTerminal {
-			t.Fatalf("boss_stop 未落 stopped 契约：state=%q class=%q", n.State, n.StateClass)
+		if n.State != "stopped" {
+			t.Fatalf("boss_stop 未落 stopped 契约：state=%q", n.State)
 		}
 		if n.EndAt <= 0 {
 			t.Fatalf("stOP EndAt 未盖时间戳：%d", n.EndAt)

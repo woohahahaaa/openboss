@@ -36,10 +36,10 @@ func TestEntry3ChainReminders(t *testing.T) {
 	}
 	// I is a parent with a live child; J is a stale subsession_working parent.
 	sh.EnsureNodeForHost("opencode", "h1", "I-child", []string{"I"})
-	// The canvas writes the class next to the state; the live-child check reads
-	// only the stored class.
+	// The canvas writes the child's state; the live-child check reads the
+	// configured state list against the stored state.
 	if c, ok := sh.Find("I-child"); ok {
-		c.StateClass = sheet.StateClassActive
+		c.State = "working"
 	}
 	edit := func(id, f, v string) {
 		base.EditSheet(base.SheetOption{Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: id, WriteField: f, NewValue: v, Mode: "writeThenRead"})
@@ -117,7 +117,7 @@ func TestEntry3ProgressFullWithLiveChild(t *testing.T) {
 	sh.EnsureNodeForHost("opencode", "h1", "P", nil)
 	sh.EnsureNodeForHost("opencode", "h1", "PC", []string{"P"})
 	if pc, ok := sh.Find("PC"); ok {
-		pc.StateClass = sheet.StateClassActive // 画布写入的类别
+		pc.State = "working" // 画布写入的状态
 	}
 	now := time.Now().Unix()
 	base.EditSheet(base.SheetOption{
@@ -145,7 +145,7 @@ func TestEntry3ProgressFullWithLiveChild(t *testing.T) {
 	// 子会话停止：先退回 working，下一轮才 stopped + 清空。
 	base.EditSheet(base.SheetOption{
 		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "PC",
-		WriteField: "State;StateClass", NewValue: "stopped;terminal", Mode: "writeThenRead",
+		WriteField: "State", NewValue: "stopped", Mode: "writeThenRead",
 	})
 	if err := eng.RunPoll(map[string]any{}); err != nil {
 		t.Fatalf("RunPoll2: %v", err)
@@ -237,7 +237,7 @@ func entry3TestFlow() string {
 		},
 		// 前置子会话检查：有活跃子 → subsession_working；已是 sub 且无活跃子 → 退回 working；
 		// 其余情况交给后面的既有逻辑。
-		fnNode("scpre", "Subsession Check", 3, 0, map[string]string{}),
+		fnNode("scpre", "Subsession Check", 3, 0, map[string]string{"states": "working;subsession_working", "field": "State"}),
 		fnNode("csubany", "Condition", 4, 0, map[string]string{"rules": e3SubAnyRules()}),
 		fnNode("wsubany", "Session Sheet", 5, 0, sheetCfg("write", "sessionID", "State;StateColor", "subsession_working;#4cc157")),
 		fnNode("cissub", "Condition", 6, 0, map[string]string{"rules": e3IsSubRules()}),

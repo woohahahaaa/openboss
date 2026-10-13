@@ -22,7 +22,7 @@ func TestLogStaleCanvasRebuilds(t *testing.T) {
 	}
 
 	// One stale canvas: the note verbatim + the count.
-	note := "stored canvas lacks deleted-branch, class-backfill, rebuilt from factory default (backup: /tmp/topology.json.bak-20261013-120000)"
+	note := "stored canvas lacks deleted-branch, deadline-trigger, rebuilt from factory default (backup: /tmp/topology.json.bak-20261013-120000)"
 	if got := logStaleCanvasRebuilds([]string{note}, nil, logf); got != 1 {
 		t.Fatalf("rebuilt count = %d, want 1", got)
 	}

@@ -40,25 +40,23 @@ func seedActiveForHost(s *Sheet, agent, hostID, id string, ancestors []string, n
 const stopFreezeSec = 5
 
 // stopNode stamps the canvas 停止写入值 contract on a seeded row: state
-// "stopped" + terminal class + the EndAt anchor + the freezing countdown. The
-// Go-side stop writer (StopOrSubsession / applyStopLocked) was deleted — the
-// canvas's stop branch owns that write — so fixtures that need a stopped row
-// stamp the same fields here.
+// "stopped" + the EndAt anchor + the freezing countdown. The Go-side stop
+// writer (StopOrSubsession / applyStopLocked) was deleted — the canvas's stop
+// branch owns that write — so fixtures that need a stopped row stamp the same
+// fields here.
 func stopNode(s *Sheet, id string, now int64) {
-	writeState(s, id, "stopped", StateClassTerminal, now, stopFreezeSec)
+	writeState(s, id, "stopped", now, stopFreezeSec)
 }
 
 // writeState stamps a lifecycle state directly onto a seeded row. Go declares
 // no state name at all (the production constants are deleted — the canvas owns
 // the vocabulary), so fixtures that need such a row use the literal they want
-// and stamp the same fields the matching canvas 写入值 writes. class="" clears
-// the class.
-func writeState(s *Sheet, id, state, class string, endAt int64, freezing int) {
+// and stamp the same fields the matching canvas 写入值 writes.
+func writeState(s *Sheet, id, state string, endAt int64, freezing int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if n, ok := s.index[id]; ok {
 		n.State = state
-		n.StateClass = class
 		n.EndAt = endAt
 		n.Freezing = freezing
 	}

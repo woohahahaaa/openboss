@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
+	"github.com/woohahahaaa/wogo/center/internal/sheet"
 )
 
 // ChildCheck：统计这条会话的直接 child 里，有多少个「状态命中给定清单」。
@@ -13,18 +14,18 @@ import (
 //
 // 状态清单与比对字段都是节点配置（也可「暴露到父级」到所在编组面板上，整组
 // 共用一份口径）：清单留空 = 零命中——节点不再自带硬编码回落清单，判断口径
-// 完全由画布决定；比对字段默认走类别字段 StateClass（状态改名的解耦口径）。
+// 完全由画布决定；比对字段默认走状态字段 State。
 // @name Child Check
 // - @in data：上游整包 JSON（Session Sheet 读取输出，或含 sessionID）
 //   - @config states=active;waiting：要比对的状态清单（分号分隔多候选，任一命中即算）；留空 = 零命中
-//   - @config field=StateClass：子会话记录里比对的字段名（支持点路径；StateClass = 状态类别，与具体状态名解耦）
+//   - @config field=State：子会话记录里比对的字段名（支持点路径）
 //
 // 输出 JSON：count / childCount / matched / 上游原字段
 //
 //	count = 状态命中清单的 child 个数；childCount = 直接 child 总数；matched = 命中的 child ID 列表
 func ChildCheck(data map[string]any, states string, field string) map[string]any {
 	if strings.TrimSpace(field) == "" {
-		field = "StateClass"
+		field = "State"
 	}
 	// 清单是画布数据：留空 = 零命中（没有硬编码回落清单——不配置就不匹配）。
 	wanted := splitList(states)
@@ -77,6 +78,14 @@ func childStateHits(id, field string, wanted []string) bool {
 	}
 	n, ok := r.Sheet.Find(id)
 	if !ok || n == nil {
+		return false
+	}
+	return nodeFieldHits(n, field, wanted)
+}
+
+// nodeFieldHits 判断一条会话记录的指定字段值是否命中状态清单（任一即命中）。
+func nodeFieldHits(n *sheet.Node, field string, wanted []string) bool {
+	if n == nil {
 		return false
 	}
 	snap := base.SnapshotNode(n)

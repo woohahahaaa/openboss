@@ -428,7 +428,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		if !ok {
 			return ""
 		}
-		return sessionTestState(activitylog.SnapshotFromNode(node, config.DefaultReminderLimit))
+		return node.State
 	})
 
 	// 4c. System notification history. Backed by ~/.wogo/notifications.json so
@@ -459,11 +459,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	}
 	// Stale-canvas safeguard: the feature marker is the only mechanism that
 	// handles an old canvas now. A canvas saved by a build that predates the
-	// current lifecycle branches (deleted分流 / 班级回填 / Frozen / 静默截止触发)
+	// current lifecycle branches (deleted分流 / Frozen / 静默截止触发)
 	// is backed up and rebuilt from the factory default on load — otherwise
-	// classes/frozen would silently stop being maintained and the quiet-deadline
-	// reminder would never fire. Each rebuild keeps its own log line (with the
-	// backup path) plus a one-line count.
+	// the deleted/frozen flags would silently stop being maintained and the
+	// quiet-deadline reminder would never fire. Each rebuild keeps its own log
+	// line (with the backup path) plus a one-line count.
 	logStaleCanvasRebuilds(topoStore.StaleCanvasNotes(), topoStore.StaleCanvasRebuildErr(), logf)
 
 	// 4d. Global monitoring switch. When off, Center stops the poll cycle and
@@ -1219,10 +1219,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
-	// POST /api/session/evaluate — the UI calls this when it observes a
-	// session cross the quiet threshold in its state snapshot, so Center
-	// dispatches the reminder immediately instead of waiting for the next
-	// poll cycle. Idempotent: the reminder queue dedupes by session.
+	// POST /api/session/evaluate — kept as an explicit API for an immediate
+	// per-session evaluation. The UI no longer calls it (the canvas 1s Timer
+	// owns the quiet-deadline trigger); external callers can still ask Center
+	// to run the drawn evaluation now. Idempotent: the reminder queue dedupes
+	// by session.
 	ws.RegisterHandler("/api/session/evaluate", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
@@ -2008,9 +2009,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// UI. kind=monitor enqueues the session into the live reminder queue, so
 	// the send is exactly what the poller would produce (rendered prompt,
 	// eye duplicate-guard window, count increment, activity/decision records,
-	// cap→abort). kind=progress runs the same single-session logic the
-	// periodic progress scan uses (progressRemindNodeOnce), firing on demand
-	// with all of its sheet mutations.
+	// cap→abort). kind=progress triggers the canvas sweep now: the 1s sweep
+	// chain's 「判断进度提醒」 condition decides on the canvas whether a
+	// reminder goes out — no Go-side progress judgement remains.
 	ws.RegisterHandler("/api/session/test/remind", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -2029,11 +2030,6 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			writeJSONError(w, http.StatusBadRequest, "sessionID required")
 			return
 		}
-		if !mon.Enabled() {
-			writeJSONError(w, http.StatusConflict, "全局监控已关闭，提醒不会发送")
-			return
-		}
-		now := time.Now().Unix()
 		switch req.Kind {
 		case "monitor":
 			node, ok := sh.Find(req.SessionID)
@@ -2041,16 +2037,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				writeJSONError(w, http.StatusNotFound, "session 未找到或已删除")
 				return
 			}
-			if node.StateClassValue() != sheet.StateClassActive {
-				writeJSONError(w, http.StatusConflict, "会话未在运行，监工提醒不适用")
-				return
-			}
 			if rmdq == nil {
 				writeJSONError(w, http.StatusServiceUnavailable, "提醒队列未就绪")
-				return
-			}
-			if node.ReminderedCount >= config.DefaultReminderLimit {
-				writeJSONError(w, http.StatusConflict, fmt.Sprintf("已达最大提醒次数（%d），Center 不再催促该会话", config.DefaultReminderLimit))
 				return
 			}
 			// Same entry point the poller uses: the queue owns rendering,
@@ -2062,47 +2050,11 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			rmdq.Notify()
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "监工提醒已按 Center 自动路径入队"})
 		case "progress":
-			cfg, err := config.Load()
-			if err != nil {
-				writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("读取配置失败: %v", err))
-				return
-			}
-			remindSec := int64(cfg.ProgressReportRemindMin) * 60
-			if remindSec <= 0 {
-				writeJSONError(w, http.StatusConflict, "进度汇报提醒间隔未配置")
-				return
-			}
-			var target *sheet.Node
-			for _, root := range sh.SnapshotRoots() {
-				if root.SessionID == req.SessionID {
-					target = root
-					break
-				}
-			}
-			if target == nil {
-				writeJSONError(w, http.StatusConflict, "进度汇报提醒仅适用于主任务（根）会话")
-				return
-			}
-			// Force=true: a manual click must inject even inside an open
-			// eye-side suppress window (an earlier reminder's suppressUntil).
-			// 任务已完成（100% / 0 秒）时的停止写入交给画布：把会话喂给入口1 的
-			// boss_stop 链（状态/EndAt/冷冻由画布节点落表，Go 不写状态）。
-			stopSession := func(sessionID string) {
-				handled, err := nodeGW.runUser(map[string]any{
-					"sessionID": sessionID,
-					"eventType": "boss_stop",
-				})
-				if err != nil {
-					pushErr(errCh, fmt.Sprintf("节点引擎执行 boss_stop 失败: %v", err))
-				} else if !handled {
-					logf("nodelogic: boss_stop 未处理（画布未保存 flow）：session=%s", sessionID)
-				}
-			}
-			if reason := progressRemindNodeOnce(sh, &wsSender{ws: ws, logf: logf, force: true}, target, now, remindSec, cfg.ProgressReportText, sessLog, config.DefaultReminderLimit, dl, logf, false, stopSession); reason != "" {
-				writeJSONError(w, http.StatusConflict, reason)
-				return
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "进度汇报提醒已发送"})
+			// 手动触发不经过任何 Go 判定：立刻跑一轮画布扫表，1s 扫表链上的
+			// 「判断进度提醒」条件节点自行决定是否发送（root、状态、进度字段、
+			// 间隔规则都在画布上）。SweepTimers 尊重全局监控闸门、防重入。
+			nodeGW.SweepTimers(time.Now().Unix())
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "message": "已触发画布扫表，是否发送由画布条件节点判定"})
 		default:
 			writeJSONError(w, http.StatusBadRequest, "kind 必须是 monitor 或 progress")
 		}
@@ -2228,9 +2180,6 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	})
 	rmdq.SetDecisionRecorder(dl)
 	rmdq.SetActivityRecorder(sessLog)
-	// Global monitoring gate: while the switch is off, in-flight queued
-	// reminders are dropped instead of sent.
-	rmdq.SetMonitorEnabled(mon.Enabled)
 
 	// 7. Poller. For a personal single-machine setup the tracked sessions are
 	// few, so each cycle queries them all at once; per-request timeouts bound
@@ -2244,7 +2193,6 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		RequestTimeoutSec: 20,
 		MonitorEnabled:    mon.Enabled,
 	}, ov, rmdq, logf)
-	pol.SetDecisionRecorder(dl)
 	pol.SetActivityRecorder(sessLog)
 	evaluateSession = pol.EvaluateSession
 	// Entry-3 canvas: the poller's per-session decision (reminder gate +

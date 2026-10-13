@@ -64,8 +64,8 @@ func TestBuiltinFlowTerminalGraceEvicts(t *testing.T) {
 	stopRow := func(id string, endAt int64) {
 		base.EditSheet(base.SheetOption{
 			Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: id,
-			WriteField: "State;StateClass;EndAt",
-			NewValue:   fmt.Sprintf("stopped;terminal;%d", endAt),
+			WriteField: "State;EndAt",
+			NewValue:   fmt.Sprintf("stopped;%d", endAt),
 			Mode:       "writeThenRead",
 		})
 	}
@@ -119,10 +119,10 @@ func TestBuiltinFlowRenamedTerminalStateEvicts(t *testing.T) {
 	}
 }
 
-// TestBuiltinFlowWritesLifecycleClass pins the canvas side of the class
-// contract: the state-writing constants write State + StateClass together, so
-// Go's class comparisons keep working when the state name changes.
-func TestBuiltinFlowWritesLifecycleClass(t *testing.T) {
+// TestBuiltinFlowWritesLifecycleState pins the canvas side of the state
+// contract: the state-writing constants write State + StateColor together, so
+// the row carries the canvas's own labels and colours.
+func TestBuiltinFlowWritesLifecycleState(t *testing.T) {
 	sh := newGraceSheet(t)
 	sh.EnsureNodeForHost("opencode", "h1", "E", nil)
 	base.EditSheet(base.SheetOption{
@@ -151,8 +151,8 @@ func TestBuiltinFlowWritesLifecycleClass(t *testing.T) {
 	if n.State != "system_error" {
 		t.Fatalf("State = %q, want %q", n.State, "system_error")
 	}
-	if n.StateClass != sheet.StateClassTerminal {
-		t.Fatalf("StateClass = %q, want %q (canvas must write the class next to the state)", n.StateClass, sheet.StateClassTerminal)
+	if n.StateColor != "#868686" {
+		t.Fatalf("StateColor = %q, want %q (canvas writes the colour with the state)", n.StateColor, "#868686")
 	}
 }
 

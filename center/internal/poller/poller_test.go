@@ -42,13 +42,13 @@ func (e *fakeEnqueuer) Notify()               {}
 // seedActive replaced the deleted activity writer in fixtures: it wires the
 // node chain through the live state-neutral observer and stamps the activity
 // clock (the observer itself never moves it). The canvas-written lifecycle
-// class is stamped too — production rows get it from the canvas's working
-// 写入值, and every class reader (poller deadline filter, frozen recompute)
-// reads only the stored class.
+// tuple is stamped too — production rows get it from the canvas's working
+// 写入值 (state + colour only; the row carries no class).
 func seedActive(s *sheet.Sheet, id string, ancestors []string, now int64) {
 	n := s.EnsureNodeForHost("", "", id, ancestors)
 	if n != nil {
-		n.StateClass = sheet.StateClassActive
+		n.State = "working"
+		n.StateColor = "#4cc157"
 	}
 	s.SetLastActivityAt(id, now)
 	for _, a := range ancestors {
@@ -112,7 +112,7 @@ func TestPollOnceCanvasTakeoverDoesNotTouchDerivedFields(t *testing.T) {
 	// 画布写下的父亲元组：Go 创建行不再写状态，这条断言要验的是 pollOnce 不碰它。
 	if parent, ok := s.Find("parent"); ok {
 		parent.State = "working"
-		parent.StateClass = sheet.StateClassActive
+		parent.StateColor = "#4cc157"
 	}
 
 	enq := &fakeEnqueuer{}

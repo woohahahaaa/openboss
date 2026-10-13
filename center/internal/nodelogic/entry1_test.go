@@ -73,8 +73,8 @@ func Test子会话状态判断Zero(t *testing.T) {
 }
 
 // Test子会话状态判断EmptyStatesZero 状态清单留空 = 零命中（清单是画布数据，
-// 节点不再自带硬编码回落清单）；类别口径（编组面板/调色板预设
-// states=active;waiting + field=StateClass）照常数数。
+// 节点不再自带硬编码回落清单）；状态口径（调色板预设
+// states=working;subsession_working + field=State）照常数数。
 func Test子会话状态判断EmptyStatesZero(t *testing.T) {
 	newChainSheet(t)
 	defer base.SetRuntime(nil)
@@ -89,18 +89,10 @@ func Test子会话状态判断EmptyStatesZero(t *testing.T) {
 	if out["childCount"] != 2 {
 		t.Fatalf("子会话数 = %v, want 2", out["childCount"])
 	}
-	// 预设口径：StateClass = active;waiting 数「活着的子会话」。
-	base.EditSheet(base.SheetOption{
-		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "C1",
-		WriteField: "StateClass", NewValue: sheet.StateClassActive, Mode: "writeThenRead",
-	})
-	base.EditSheet(base.SheetOption{
-		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "C2",
-		WriteField: "StateClass", NewValue: sheet.StateClassTerminal, Mode: "writeThenRead",
-	})
-	out = ChildCheck(data, "active;waiting", "StateClass")
+	// 预设口径：states=working;subsession_working + field=State 数「活着的子会话」。
+	out = ChildCheck(data, "working;subsession_working", "State")
 	if out["count"] != 1 {
-		t.Fatalf("类别口径应命中 C1: %v", out["count"])
+		t.Fatalf("状态口径应命中 C1: %v", out["count"])
 	}
 	hit, _ := out["matched"].([]any)
 	if len(hit) != 1 || hit[0] != "C1" {
@@ -151,21 +143,21 @@ func Test子会话状态判断RunnerDispatchAux(t *testing.T) {
 }
 
 // Test子会话状态判断RunnerConfigStates 分发：状态清单也可以来自节点配置
-// （调色板预设 states=active;waiting，或「暴露到父级」后由编组面板提供的值），
-// 外接输入口仍然优先。
+// （调色板预设 states=working;subsession_working，或「暴露到父级」后由编组
+// 面板提供的值），外接输入口仍然优先。
 func Test子会话状态判断RunnerConfigStates(t *testing.T) {
 	newChainSheet(t)
 	defer base.SetRuntime(nil)
 	data := map[string]any{"sessionID": "P", "childSessionIDs": []string{"C1", "C2"}}
-	// 配置口径：field 留空走节点默认 StateClass，states 走配置值。
+	// 配置口径：field 留空走节点默认 State，states 走配置值。
 	base.EditSheet(base.SheetOption{
 		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "C2",
-		WriteField: "StateClass", NewValue: sheet.StateClassWaiting, Mode: "writeThenRead",
+		WriteField: "State", NewValue: "subsession_working", Mode: "writeThenRead",
 	})
 	out, err := runNode(base.NodeContext{
 		ID:     "test#ChildCheck",
 		Name:   "Child Check",
-		Values: map[string]string{"states": "active;waiting"},
+		Values: map[string]string{"states": "subsession_working"},
 		Packet: data,
 	})
 	if err != nil {
@@ -173,13 +165,18 @@ func Test子会话状态判断RunnerConfigStates(t *testing.T) {
 	}
 	m, _ := out.(map[string]any)
 	if m["count"] != 1 {
-		t.Fatalf("配置清单应命中类别为 waiting 的 C2: %v", m["count"])
+		t.Fatalf("配置清单应命中 subsession_working 的 C2: %v", m["count"])
 	}
-	// 外接输入口（常量节点）仍然优先于配置值。
+	// 外接输入口（常量节点）仍然优先于配置值：把 C2 改成 stopped 后，配置
+	// 清单（subsession_working）已不命中它，外接清单命中 → 证明外接赢。
+	base.EditSheet(base.SheetOption{
+		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "C2",
+		WriteField: "State", NewValue: "stopped", Mode: "writeThenRead",
+	})
 	out, err = runNode(base.NodeContext{
 		ID:     "test#ChildCheck",
 		Name:   "Child Check",
-		Values: map[string]string{"states": "active;waiting", "field": "State"},
+		Values: map[string]string{"states": "subsession_working", "field": "State"},
 		Packet: data,
 		Aux:    map[string]map[string]any{"test#ChildCheck": {"states": map[string]any{"value": "stopped"}}},
 	})
@@ -293,11 +290,10 @@ func TestEntry1ChainBossTool(t *testing.T) {
 			if !tc.childless {
 				sh.EnsureNodeForHost("opencode", "h1", "C1", []string{"P"})
 			}
-			// 行先落在画布的正常在跑写下（State=working + 类别）：Go 创建行
+			// 行先落在画布的正常在跑写下（State=working）：Go 创建行
 			// 不再写任何状态，stop 分支之外的用例就靠这份种子观察「没被改」。
 			n, _ := sh.Find("P")
 			n.State = "working"
-			n.StateClass = sheet.StateClassActive
 			// 预置进度字段，观察 stop 分支是否清空 / 有效进度是否更新。
 			pct, secs := 30, int64(300)
 			sh.UpdateProgress("P", &pct, &secs)

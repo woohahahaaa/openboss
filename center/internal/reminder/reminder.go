@@ -58,7 +58,9 @@ type forceRemindSender interface {
 // write. Only the queue's own bookkeeping (counts, cooldowns) is written to
 // the sheet.
 type SheetAPI interface {
-	// Find re-fetches a node by ID; lets the queue see fresh state at dispatch time.
+	// Find resolves a node for the activity-log snapshot attached to a
+	// dispatch record; a missing node yields a nil snapshot. Dispatch itself
+	// never consults it.
 	Find(id string) (*sheet.Node, bool)
 	// IncReminderedCount atomically increments the reminded count and returns the new value.
 	IncReminderedCount(id string) int
@@ -77,10 +79,11 @@ type DecisionRecorder interface {
 	AppendDecision(agent, sessionID, kind, text string)
 }
 
-// Queue is a thread-safe FIFO of session IDs awaiting reminder dispatch. Each
-// session ID is enqueued at most once: a pending set deduplicates Enqueue calls
-// so a quiet session that qualifies on every poll cycle cannot stack up
-// duplicate reminders in the queue.
+// Queue is a thread-safe FIFO of reminder dispatches. Each session ID is
+// enqueued at most once: a pending set deduplicates Enqueue calls so a quiet
+// session that qualifies on every poll cycle cannot stack up duplicate
+// reminders in the queue. Each item carries the sheet facts the canvas saw at
+// enqueue time; dispatch never re-reads the sheet.
 type Queue struct {
 	sender    Sender
 	sheet     SheetAPI
@@ -89,17 +92,13 @@ type Queue struct {
 	logf      Logger
 	decisions DecisionRecorder
 	activity  activitylog.Recorder
-	// monitorEnabled, when non-nil, is the global monitoring gate (monitor
-	// package): while it reports false, dequeued reminders are dropped instead
-	// of dispatched. nil means monitoring is always on.
-	monitorEnabled func() bool
 	// dispatchState hands a terminal transition to the canvas as an event
 	// (reminder_sick / remind_failed): the drawn flow owns the state write.
 	// nil = no canvas wired; the queue keeps its bookkeeping and logs the gap.
 	dispatchState func(sessionID, eventType string)
 
 	mu      sync.Mutex
-	items   []string
+	items   []queueItem
 	pending map[string]bool
 	// forced marks sessions whose pending item must bypass the eye-side
 	// duplicate-guard window (manual re-trigger from the session UI). Set by
@@ -114,9 +113,34 @@ type Queue struct {
 	failSickCount int
 }
 
+// queueItem is one dispatch payload: the session plus the row facts the canvas
+// saw when it decided to enqueue. Dispatch renders, counts and sends from this
+// snapshot alone — it never re-reads the sheet, because the canvas judged the
+// enqueue (its 静默提醒 condition chain and cap condition gate it) and a row
+// that leaves the sheet afterwards must not cancel the send.
+type queueItem struct {
+	sessionID       string
+	quietSeconds    int
+	reminderedCount int
+	agent           string
+}
+
+// itemFromNode snapshots the facts the dispatch path needs from a sheet node.
+func itemFromNode(n *sheet.Node) queueItem {
+	return queueItem{
+		sessionID:       n.SessionID,
+		quietSeconds:    n.QuietSeconds,
+		reminderedCount: n.ReminderedCount,
+		agent:           n.Agent,
+	}
+}
+
 type retryState struct {
 	failures int
 	retryAt  time.Time
+	// item is the dispatch payload to re-send once the retry window elapses:
+	// the original enqueue snapshot, so a retry never re-reads the sheet.
+	item queueItem
 }
 
 // New constructs a Queue. limit is the per-session cap; pass <=0 to use 10.
@@ -170,13 +194,6 @@ func (q *Queue) SetActivityRecorder(recorder activitylog.Recorder) {
 	q.activity = recorder
 }
 
-// SetMonitorEnabled installs the global monitoring gate: when it reports
-// false, queued reminders are dropped at dispatch time instead of being sent.
-// Nil-safe: without one the queue dispatches normally.
-func (q *Queue) SetMonitorEnabled(f func() bool) {
-	q.monitorEnabled = f
-}
-
 // SetStateDispatch installs the callback that hands the queue's terminal
 // transitions to the canvas: eventType reminder_sick when the per-session
 // reminder cap is reached, remind_failed when the send-failure threshold is
@@ -208,13 +225,14 @@ func (q *Queue) SetTemplate(tpl string) {
 	q.mu.Unlock()
 }
 
-// Enqueue adds a node to the queue. The node is read at dispatch time, not
-// now, so a stale snapshot is fine; nil nodes and already-pending sessions
-// are ignored.
+// Enqueue adds a node to the queue. The node's reminder facts are captured
+// into the dispatch payload now — dispatch never re-reads the sheet — so a
+// stale snapshot is fine; nil nodes and already-pending sessions are ignored.
 func (q *Queue) Enqueue(n *sheet.Node) {
 	if n == nil {
 		return
 	}
+	it := itemFromNode(n)
 	q.mu.Lock()
 	if q.pending[n.SessionID] {
 		q.mu.Unlock()
@@ -225,7 +243,7 @@ func (q *Queue) Enqueue(n *sheet.Node) {
 		return
 	}
 	q.pending[n.SessionID] = true
-	q.items = append(q.items, n.SessionID)
+	q.items = append(q.items, it)
 	q.mu.Unlock()
 	q.signal()
 }
@@ -239,6 +257,7 @@ func (q *Queue) EnqueueForced(n *sheet.Node) {
 	if n == nil {
 		return
 	}
+	it := itemFromNode(n)
 	q.mu.Lock()
 	if q.pending[n.SessionID] {
 		q.forced[n.SessionID] = true
@@ -254,7 +273,7 @@ func (q *Queue) EnqueueForced(n *sheet.Node) {
 	}
 	q.pending[n.SessionID] = true
 	q.forced[n.SessionID] = true
-	q.items = append(q.items, n.SessionID)
+	q.items = append(q.items, it)
 	q.mu.Unlock()
 	q.signal()
 }
@@ -277,7 +296,7 @@ func (q *Queue) signal() {
 func (q *Queue) Run(ctx context.Context) {
 	sem := make(chan struct{}, maxConcurrent)
 	for {
-		id, ok := q.dequeue(ctx)
+		it, ok := q.dequeue(ctx)
 		if !ok {
 			return
 		}
@@ -286,34 +305,41 @@ func (q *Queue) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		}
-		go func(id string) {
+		go func(it queueItem) {
 			defer func() { <-sem }()
-			q.process(ctx, id)
-		}(id)
+			q.process(ctx, it)
+		}(it)
 	}
 }
 
-// dequeue pulls the next session ID, blocking until one is available or the
-// context is cancelled.
-func (q *Queue) dequeue(ctx context.Context) (string, bool) {
+// dequeue pulls the next dispatch payload, blocking until one is available or
+// the context is cancelled.
+func (q *Queue) dequeue(ctx context.Context) (queueItem, bool) {
 	for {
 		q.mu.Lock()
 		if len(q.items) > 0 {
-			id := q.items[0]
+			it := q.items[0]
 			q.items = q.items[1:]
 			q.mu.Unlock()
-			return id, true
+			return it, true
 		}
 		q.mu.Unlock()
 		select {
 		case <-q.wakeCh:
 		case <-ctx.Done():
-			return "", false
+			return queueItem{}, false
 		}
 	}
 }
 
-func (q *Queue) process(ctx context.Context, sessionID string) {
+// process dispatches one queued reminder. It contains no re-check: the canvas
+// judged the enqueue (its 静默提醒 condition chain and cap condition gate it),
+// so a row that left the sheet between enqueue and dispatch does not cancel
+// the send — the counter write is simply a no-op. Everything the text, the
+// cooldown and the bookkeeping need comes from the payload captured at
+// enqueue time.
+func (q *Queue) process(ctx context.Context, it queueItem) {
+	sessionID := it.sessionID
 	forced := false
 	defer func() {
 		q.mu.Lock()
@@ -324,68 +350,32 @@ func (q *Queue) process(ctx context.Context, sessionID string) {
 	q.mu.Lock()
 	forced = q.forced[sessionID]
 	q.mu.Unlock()
-	// Global monitoring gate: a reminder that was enqueued just before the
-	// switch flipped off is dropped here instead of dispatched. The poller
-	// stops enqueueing while the switch is off, so this only covers in-flight
-	// items; it is not a retry. The skip reason is recorded so the session
-	// log shows WHY nothing was sent (safety net — normal operation never
-	// reaches this point).
-	if q.monitorEnabled != nil && !q.monitorEnabled() {
-		if q.decisions != nil {
-			q.decisions.AppendDecision("", sessionID, "remind_skip", "全局监控已关闭")
-		}
-		return
-	}
-	node, ok := q.sheet.Find(sessionID)
-	if !ok {
-		// Node was removed between enqueue and dispatch (stopped, aborted, pruned).
-		if q.decisions != nil {
-			q.decisions.AppendDecision("", sessionID, "remind_skip", "会话已不在监控表")
-		}
-		return
-	}
-	if node.StateClassValue() != sheet.StateClassActive {
-		// Only a session the canvas classifies as active is remindable: stopped
-		// and sick sessions (and any renamed terminal state) are exempt. The
-		// class is written by the canvas next to the state, so renaming a state
-		// never silently disables reminders.
-		if q.decisions != nil {
-			q.decisions.AppendDecision("", sessionID, "remind_skip", fmt.Sprintf("会话未在运行（当前状态 %s）", node.State))
-		}
-		return
-	}
 
-	nextCount := node.ReminderedCount + 1
-	if nextCount > q.limit {
-		if q.decisions != nil {
-			q.decisions.AppendDecision("", sessionID, "remind_skip", fmt.Sprintf("已达最大提醒次数（%d）", q.limit))
-		}
-		return
-	}
+	nextCount := it.reminderedCount + 1
 
 	// The first dispatch of a reminding episode records the transition from
 	// quiet-working into reminding. Written here (not by the poller) so the
 	// log gets exactly one record per actual send attempt and the entry
 	// always precedes the send_reminding success/failure record.
-	if node.ReminderedCount == 0 {
+	if it.reminderedCount == 0 {
 		q.recordActivity(sessionID, activitylog.ActionTimeoutNoActivity, activitylog.ResultNone, "")
 		if q.decisions != nil {
-			q.decisions.AppendDecision(node.Agent, sessionID, "timeout_no_activity", "")
+			q.decisions.AppendDecision(it.agent, sessionID, "timeout_no_activity", "")
 		}
 	}
 
-	text := ReminderText(q.tpl, node.QuietSeconds, nextCount, q.limit)
+	text := ReminderText(q.tpl, it.quietSeconds, nextCount, q.limit)
 
 	// The eye duplicate-guard window: no further reminder for this session
 	// may be executed before now + the session's own quiet threshold. The
-	// cooldown follows the user's custom /boss N value (node.QuietSeconds).
-	suppressUntil := q.now().Unix() + int64(node.QuietSeconds)
+	// cooldown follows the user's custom /boss N value captured at enqueue.
+	suppressUntil := q.now().Unix() + int64(it.quietSeconds)
 
 	sendCtx, sendCancel := context.WithTimeout(ctx, 10*time.Second)
 	sendErr := q.dispatchRemind(sendCtx, sessionID, text, suppressUntil, forced)
 	sendCancel()
 	if sendErr != nil {
-		terminal := q.recordFailure(sessionID, sendErr)
+		terminal := q.recordFailure(sessionID, it, sendErr)
 		q.recordActivity(sessionID, q.remindAction(nextCount), activitylog.ResultFailure, sendErr.Error())
 		if q.decisions != nil {
 			q.decisions.AppendDecision("", sessionID, "remind_send_failed", sendErr.Error())
@@ -453,7 +443,7 @@ func (q *Queue) recordActivity(sessionID, action, result, detail string) {
 // so no further retry should be scheduled. Rate-limited (429) failures are
 // transient gateway throttles: they back off for 60s but never count toward
 // the threshold or the terminal transition.
-func (q *Queue) recordFailure(sessionID string, sendErr error) bool {
+func (q *Queue) recordFailure(sessionID string, it queueItem, sendErr error) bool {
 	rateLimited := sendErr != nil && strings.Contains(sendErr.Error(), "RATE_LIMITED")
 	q.mu.Lock()
 	retry := q.retries[sessionID]
@@ -466,6 +456,7 @@ func (q *Queue) recordFailure(sessionID string, sendErr error) bool {
 		retry.failures = failures
 	}
 	retry.retryAt = q.now().Add(delay)
+	retry.item = it
 	q.retries[sessionID] = retry
 	threshold := q.failSickCount
 	if threshold <= 0 {
@@ -510,8 +501,10 @@ func (q *Queue) scheduleSendRetry(ctx context.Context, sessionID string) {
 
 // requeueIfDue re-adds a session to the queue once its retry window has
 // elapsed, unless it is already pending or the retry was superseded (a later
-// delivery cleared the entry). Shares the Enqueue gates so a still-due
-// session can never be queued twice by the timer and the poller racing.
+// delivery cleared the entry). The requeued payload is the original enqueue
+// snapshot carried by the retry state, so the retry never re-reads the sheet.
+// Shares the Enqueue gates so a still-due session can never be queued twice
+// by the timer and the poller racing.
 func (q *Queue) requeueIfDue(sessionID string) {
 	q.mu.Lock()
 	retry, ok := q.retries[sessionID]
@@ -520,7 +513,7 @@ func (q *Queue) requeueIfDue(sessionID string) {
 		return
 	}
 	q.pending[sessionID] = true
-	q.items = append(q.items, sessionID)
+	q.items = append(q.items, retry.item)
 	q.mu.Unlock()
 	q.signal()
 }
