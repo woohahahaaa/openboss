@@ -1,9 +1,10 @@
 # OpenBoss Session Sheet State Model
 
 Canonical statement of the rule **Go never compares state names**: the drawn
-node flow owns the lifecycle. The state vocabulary, the colour and the
-anti-revive countdown live only in canvas data; Go stores the row as written
-and executes the flow, deriving nothing from a label.
+node flow owns the lifecycle. The state vocabulary and the colour live only in
+canvas data; the anti-revive countdown is the sheet service's per-second
+decrement of the `Freezing` field the canvas arms and reads. Go stores the row
+as written and executes the flow, deriving nothing from a label.
 
 ## The lifecycle fields
 
@@ -11,7 +12,7 @@ and executes the flow, deriving nothing from a label.
 |---|---|---|---|
 | `State` | canvas write values | the lifecycle label shown to the user (`working`, `stopped`, …); free text — the canvas may rename or add labels at will | display, canvas conditions |
 | `StateColor` | canvas write values | dot colour, written alongside the state; never derived by Go | sheet page, logs; the web UI takes palette green as "live" |
-| `Freezing` | canvas write values | anti-revive countdown in seconds; `> 0` = agent activity must not revive the session | canvas conditions, the quiet-deadline gates |
+| `Freezing` | canvas write values (arm); the sheet service's 1s sweep (decrement) | anti-revive countdown in seconds; `> 0` = agent activity must not revive the session | canvas conditions, the quiet-deadline gates |
 
 Every write is a canvas write value — the `<state> 写入值` constants feeding
 `Session Sheet` nodes — executed by the node engine. No Go-side lifecycle
@@ -54,11 +55,14 @@ arm it with `"Freezing":"5"` inside the same JSON value that writes
 `State`/`StateColor`/`EndAt`. The 5-second window is a canvas literal: edit it
 on the constants, no Go change.
 
-The 1s `入口 4：冷冻倒计时` scope arm turns the field into a pure countdown:
-`判断是否冷冻` (fires while `Freezing > 0`) runs `冷冻递减`, whose write value
-`{"Freezing":"-1"}` decrements the field every tick; the condition stops firing
-at 0, so the countdown clamps there. Go keeps no hold state and no revive
-bookkeeping of its own.
+The per-second decrement is engine behavior now, not a canvas branch: the
+sheet service's 1s sweep (`SweepFreezing`, wired to the app's ticker) walks the
+sheet and decrements every row whose `Freezing > 0` by 1, clamping at 0. Go
+touches only the field's numeric semantics — never a state name — and the
+countdown travels with the sheet mirror, so a restart resumes from the last
+persisted value instead of recomputing or re-arming it. The canvas keeps only
+the two ends: it arms the field (the terminal write values) and reads it (the
+gates).
 
 While `Freezing > 0`:
 
@@ -101,7 +105,8 @@ sides (`center/internal/topologystore/stale.go` ↔
 `web/src/components/node/layout.ts`):
 
 - `deleted-branch` — session_deleted → deleted branch;
-- `freeze-countdown` — the `Freezing` decrement sweep;
+- `freeze-countdown` — the canvas's `Freezing` arm/read contract (write `5`,
+  read `0`); the per-second decrement itself runs in the sheet service;
 - `deadline-trigger` — the quiet-deadline reminder gate;
 - `trigger-scopes` — workflows rooted in trigger containers; a canvas without
   them would run nothing.
@@ -121,8 +126,9 @@ marker here instead of churning the version.
 
 ## Ownership
 
-1. **The canvas decides** `State`, `StateColor` and `Freezing`, and every
-   transition between states. Users may rename or add states freely; the
+1. **The canvas decides** `State` and `StateColor`, arms and reads `Freezing`,
+   and every transition between states; the sheet service only decrements
+   `Freezing` once per second. Users may rename or add states freely; the
    engine only executes the drawn write values.
 2. **Go never compares a state name** and holds no class table. It dispatches
    events into the canvas (activity, `session_deleted`, reminder outcomes,

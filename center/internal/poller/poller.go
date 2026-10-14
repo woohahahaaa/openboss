@@ -235,9 +235,9 @@ func (p *Poller) pollOnce(ctx context.Context) {
 		return
 	}
 
-	// The canvas owns State, StateColor and the Freezing countdown (its 1s
-	// sweep carries the freeze-countdown / reminder / grace-eviction chains);
-	// the poller never writes them.
+	// The canvas owns State, StateColor and the Freezing arm/gates (the
+	// per-second decrement is the sheet service's sweep); the poller never
+	// writes them.
 	snapshot := p.sheet.Snapshot()
 	if len(snapshot) == 0 {
 		return

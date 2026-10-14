@@ -32,7 +32,7 @@ export function isCompatibleLayoutV(v: unknown): boolean {
  *  以后再加分支能力只需往这里追加，不必为「缺省即兼容」的改动churn版本号。
  *
  *  deleted-branch     会话删除分流（session_deleted → deleted 状态分支）
- *  freeze-countdown   冷冻倒计时（静默截止前的冻结期：每拍递减 Freezing）
+ *  freeze-countdown   冷冻倒计时（画布写 5 / 读 0；每秒递减由 sheet 服务跑）
  *  deadline-trigger   静默截止到点触发提醒
  *  trigger-scopes     触发器容器（Trigger: Timer / Trigger: Eye Event）：
  *                     工作流的根；旧画布没有触发器容器 = 不会执行 → 必须重建。

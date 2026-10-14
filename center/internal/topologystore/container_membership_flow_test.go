@@ -306,11 +306,12 @@ func TestBuiltinFlowForeachTwoBranchCards(t *testing.T) {
 	}
 }
 
-// TestBuiltinFlowTriggerScopes 钉住出厂画布的触发器容器：四个入口编组迁移成
-// Trigger: Eye Event / Trigger: Timer(30) / Trigger: Timer(1) ×2（会话巡检 +
-// 冷冻倒计时）容器；角色信息（role/triggerKind/periodParam）随扫描定义挂在
-// 容器 data.node 上，引擎按角色识别、不认名字；四个容器的 nickname 按
-// 「入口 N」风格钉住；老的可放置触发节点已从画布消失。
+// TestBuiltinFlowTriggerScopes 钉住出厂画布的触发器容器：三个入口编组迁移成
+// Trigger: Eye Event / Trigger: Timer(30) / Trigger: Timer(1)（会话巡检）容器；
+// 角色信息（role/triggerKind/periodParam）随扫描定义挂在容器 data.node 上，
+// 引擎按角色识别、不认名字；三个容器的 nickname 按「入口 N」风格钉住；老的
+// 可放置触发节点已从画布消失（冷冻倒计时的 1s 触发器容器已删除——每秒递减
+// 归 sheet 服务，画布只写 5 / 读 0）。
 func TestBuiltinFlowTriggerScopes(t *testing.T) {
 	var doc struct {
 		Nodes []struct {
@@ -352,7 +353,6 @@ func TestBuiltinFlowTriggerScopes(t *testing.T) {
 		{"trigger-eye-1", "event", "", "入口 1：EYE 活动", 8},
 		{"trigger-timer-30", "timer", "30", "入口 2：Center 轮询 EYE", 5},
 		{"trigger-timer-1", "timer", "1", "入口 3：Center 轮询 Session Sheet", 2},
-		{"trigger-timer-freeze", "timer", "1", "入口 4：冷冻倒计时", 2},
 	}
 	for _, want := range scopes {
 		i, ok := byID[want.id]

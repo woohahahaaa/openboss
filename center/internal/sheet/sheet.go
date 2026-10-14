@@ -86,10 +86,11 @@ type Node struct {
 	EndAt int64 `json:"endAt" group:"生命周期" desc:"终结时刻（stopped/sick/remind_failed）" kind:"epoch"`
 	// Freezing is the anti-revive countdown (seconds) armed by the canvas when
 	// it stops/pauses a session: while it is > 0, agent-side activity (tool
-	// calls, text output) must not revive the session. The canvas's 1s
-	// 「冷冻倒计时」entrance decrements it to 0. Go never reads it — the gate
-	// is a canvas condition — but it is persisted so the countdown survives a
-	// restart.
+	// calls, text output) must not revive the session. The sheet service
+	// decrements it by one every second (SweepFreezing, clamped at 0) — the
+	// canvas only arms and reads the field, so Go touches no state name. It is
+	// persisted with the sheet mirror, so a restart resumes the countdown from
+	// the last persisted value instead of recomputing it.
 	Freezing int `json:"freezing" group:"生命周期" desc:"反复活冷冻剩余秒数（0=未冷冻）" kind:"num"`
 	// QuietSeconds is the idle threshold after which a reminder is due.
 	QuietSeconds int `json:"quietSeconds" group:"监工提醒" desc:"安静多久后触发提醒（秒）" kind:"num"`

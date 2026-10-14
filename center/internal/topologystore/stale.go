@@ -1,10 +1,14 @@
 // Stale-canvas safeguard: the browser canvas owns a set of lifecycle branches
 // (deleted分流 / 冷冻倒计时 / 静默截止触发) that Go no longer falls back to.
 // A canvas stored by a build that predates those branches would silently stop
-// maintaining the deleted flag and the freeze countdown and never fire the
+// maintaining the deleted flag and the freeze arm/gates and never fire the
 // quiet-deadline reminder — so every canvas saved from now on declares the
 // branches it carries (`features`), and a stored canvas missing any required
 // one is backed up and rebuilt from the embedded factory default on load.
+//
+// 冷冻倒计时的分工：画布只保留两端——终态写入值把 Freezing 置 5、静默门限读
+// Freezing = 0；每秒递减在 sheet 服务里（SweepFreezing）。freeze-countdown
+// 标记照旧必需：老画布既不置 5 也不读 0，倒计时就没有可递减/可放行的对象。
 //
 // trigger-scopes plugs into the same mechanism: the engine now recognizes
 // triggers by role (触发器容器 Trigger: Timer / Trigger: Eye Event) and the

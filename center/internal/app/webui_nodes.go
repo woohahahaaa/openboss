@@ -300,8 +300,8 @@ func activeEventType(p protocol.ActivePayload) string {
 
 // dispatchActiveEvent 是 WS OnActive 与 hook 活动路径共用的画布派发口：事件
 // 原样交给 nodeGW.run。反复活闸门已由画布承担——停止/暂停会话时画布写
-// Freezing 冷冻倒计时，入口 1 的「判断是否冷冻」条件拦下冷冻期间的 agent
-// 活动（用户消息不受影响），Go 侧不再预筛。
+// Freezing=5（每秒递减由 sheet 服务的 sweep 跑），入口 1 的「判断是否冷冻」
+// 条件拦下冷冻期间的 agent 活动（用户消息不受影响），Go 侧不再预筛。
 func dispatchActiveEvent(g *nodeEngineGateway, event map[string]any) (bool, error) {
 	return g.run(event)
 }

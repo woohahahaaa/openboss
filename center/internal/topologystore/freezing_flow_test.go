@@ -1,15 +1,20 @@
-// 反复活冷冻（freezing）端到端回归：freezing 是画布自己的倒计时字段——
-// 入口 1「判断是否冷冻」拦下冷冻期间的 agent 活动（工具调用/文本输出），
-// 用户消息不受影响；入口 4「冷冻倒计时」（独立的 1s Trigger: Timer 容器）
-// 每拍把 freezing 减 1，减到 0 就停手。Go 侧不再有按状态名预筛的反复活
-// 闸门（已删除，改由画布决策），也不再有 Frozen 布尔（连根删除）。
+// 反复活冷冻（freezing）端到端回归：Freezing 仍是画布字段——终态写入值把
+// 它置 5（停止/暂停契约），入口 1「判断是否冷冻（入口门）」拦下冷冻期间的
+// agent 活动（工具调用/文本输出），用户消息不受影响；两处静默门限读
+// Freezing = 0。每秒递减不再由画布做：sheet 服务内建 sweep（SweepFreezing）
+// 把 Freezing > 0 的行每秒减 1，到 0 停手，重启从持久化值续跑（单测见
+// internal/sheet）。Go 侧不再有按状态名预筛的反复活闸门（已删除，改由画布
+// 决策），也不再有 Frozen 布尔（连根删除）。
 package topologystore
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/woohahahaaa/wogo/center/internal/nodelogic"
 	"github.com/woohahahaaa/wogo/center/internal/nodelogic/base"
@@ -90,31 +95,70 @@ func TestBuiltinFlowFreezingGate(t *testing.T) {
 	}
 }
 
-// TestBuiltinFlowFreezingSweepDecrements 1s 冷冻倒计时入口的递减：freezing=3
-// 跑一拍变 2，减到 0 后不再写（不会变负）。递减由入口 4 的
-// 逐行冷冻递减容器驱动（runSweepOnce 会点火画布上每个 1s Timer）。
-func TestBuiltinFlowFreezingSweepDecrements(t *testing.T) {
-	sh := newFreezeSheet(t)
+// TestBuiltinFlowFreezingSweepAndGate 是 sheet 每秒 sweep 的端到端：终态写入
+// 面把 Freezing 置 5 后，静默截止链（门限读 Freezing = 0）整段时间不放行；
+// 5 拍 sweep 归零后，下一拍静默截止链放行提醒。递减本身是 sheet 服务的行为
+// （SweepFreezing），画布不再有点火入口。
+func TestBuiltinFlowFreezingSweepAndGate(t *testing.T) {
+	sh := sheet.New(5, nil)
+	var mu sync.Mutex
+	sent := map[string]int{}
+	base.SetRuntime(&base.Runtime{
+		Sheet: sh,
+		SendReminder: func(sid, _ string) bool {
+			mu.Lock()
+			sent[sid]++
+			mu.Unlock()
+			return true
+		},
+		RemindText:    func(source, sid string) string { return source + "@" + sid },
+		RemoveSession: func(sid string) { sh.Remove(sid) },
+	})
+	t.Cleanup(func() { base.SetRuntime(nil) })
+
+	now := time.Now().Unix()
 	sh.EnsureNodeForHost("opencode", "h1", "S", nil)
+	// 终态写入值同款字段集（State/EndAt/Freezing=5）：这里只让 Freezing 生效，
+	// 静默时钟拨到已过期，验证的是归零前后门限的放行。
 	base.EditSheet(base.SheetOption{
 		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "S",
-		WriteField: "State", NewValue: "working", Mode: "writeThenRead",
+		WriteField: "State;EndAt;Freezing;QuietSeconds;LastValidAt;ReminderedCount;LastRemindedAt",
+		NewValue:   fmt.Sprintf("working;0;5;5;%d;0;0", now-100),
+		Mode:       "writeThenRead",
 	})
-	writeFreezing(t, sh, "S", 3)
+	if n, _ := sh.Find("S"); n.Freezing != 5 {
+		t.Fatalf("终态写入后 Freezing = %d, want 5", n.Freezing)
+	}
 
+	// 冷冻中：静默截止链每拍都不放行。
 	runSweepOnce(t, BuiltinDefaultFlow())
-	if n, _ := sh.Find("S"); n.Freezing != 2 {
-		t.Fatalf("1s 扫表后 freezing = %d, want 2", n.Freezing)
+	mu.Lock()
+	got := sent["S"]
+	mu.Unlock()
+	if got != 0 {
+		t.Fatalf("冷冻中静默截止链放行提醒 %d 次，want 0", got)
 	}
-	runSweepOnce(t, BuiltinDefaultFlow())
-	runSweepOnce(t, BuiltinDefaultFlow())
-	if n, _ := sh.Find("S"); n.Freezing != 0 {
-		t.Fatalf("递减到 0 后 freezing = %d, want 0", n.Freezing)
+
+	// 5 拍 sheet sweep 归零；归零后停手（不会变负）。
+	for i := 0; i < 5; i++ {
+		if n := sh.SweepFreezing(); n != 1 {
+			t.Fatalf("第 %d 拍 sweep 递减 %d 行，want 1", i+1, n)
+		}
 	}
-	// 0 不触发写入：再扫一拍仍是 0（条件不命中、递减节点没有 other 边）。
-	runSweepOnce(t, BuiltinDefaultFlow())
 	if n, _ := sh.Find("S"); n.Freezing != 0 {
-		t.Fatalf("freezing=0 时仍被递减: %d", n.Freezing)
+		t.Fatalf("5 拍后 Freezing = %d, want 0", n.Freezing)
+	}
+	if n := sh.SweepFreezing(); n != 0 {
+		t.Fatalf("归零后 sweep 仍递减 %d 行，want 0", n)
+	}
+
+	// 归零后门限放行：下一拍静默截止链发送提醒。
+	runSweepOnce(t, BuiltinDefaultFlow())
+	mu.Lock()
+	got = sent["S"]
+	mu.Unlock()
+	if got != 1 {
+		t.Fatalf("归零后静默截止链放行提醒 %d 次，want 1", got)
 	}
 }
 
@@ -144,127 +188,55 @@ type freezeDoc struct {
 	} `json:"edges"`
 }
 
-// TestBuiltinFlowFreezeCountdownEntrance pins 入口 4：冷冻倒计时 on the factory
-// canvas: a standalone Trigger: Timer(1s) container holding 读取全部会话 →
-// 逐行冷冻递减 (判断是否冷冻 Freezing>0 → 冷冻递减 {"Freezing":"-1"}), wired
-// only inside the new container (the old 冷冻·解冻 card and its Frozen
-// propagation are gone), and the two reminder thresholds now gate on
-// Freezing = 0.
-func TestBuiltinFlowFreezeCountdownEntrance(t *testing.T) {
-	const (
-		trigger = "trigger-timer-freeze"
-		cont    = "foreach-3"
-		read    = "center/internal/nodelogic/datatable.go#SessionSheet#51"
-		c26     = "center/internal/nodelogic/condition.go#Condition#26"
-		ss42    = "center/internal/nodelogic/datatable.go#SessionSheet#42"
-		co30    = "center/internal/nodelogic/constant.go#Constant#30"
-		port    = "port-in-foreach-3-226"
-	)
+// TestBuiltinFlowFreezeCountdownNotOnCanvas pins the split: the per-second
+// decrement moved into the sheet service, so the factory canvas carries no
+// freeze-countdown branch any more (the 入口 4 trigger container and its
+// members are gone, and no value decrements Freezing — a canvas-side
+// decrement would double-count with the sheet sweep). The canvas keeps its two
+// ends: the terminal write values still arm Freezing=5, and both quiet-deadline
+// gates still read Freezing = 0.
+func TestBuiltinFlowFreezeCountdownNotOnCanvas(t *testing.T) {
 	var doc freezeDoc
 	if err := json.Unmarshal(BuiltinDefaultFlow(), &doc); err != nil {
 		t.Fatalf("flow unmarshal: %v", err)
 	}
+	banned := map[string]bool{
+		"入口 4：冷冻倒计时": true, "逐行冷冻递减": true,
+		"判断是否冷冻": true, "冷冻递减": true, "冷冻递减写入值": true,
+	}
+	for _, n := range doc.Nodes {
+		if banned[n.Data.Nickname] {
+			t.Fatalf("冷冻倒计时分支仍在画布上：%s（%q）", n.ID, n.Data.Nickname)
+		}
+		if n.ID == "trigger-timer-freeze" || n.Data.Parent == "trigger-timer-freeze" {
+			t.Fatalf("冷冻倒计时触发器容器仍在画布上：%s", n.ID)
+		}
+	}
+	raw := string(BuiltinDefaultFlow())
+	if strings.Contains(raw, `\"Freezing\":\"-1\"`) {
+		t.Fatal("画布仍携带 Freezing 递减写入值——倒计时归 sheet 服务的 SweepFreezing")
+	}
+	if !strings.Contains(raw, `\"Freezing\":\"5\"`) {
+		t.Fatal("画布终态写入值必须继续携带 Freezing=5（谁进冷冻/冻几秒是画布数据）")
+	}
+
+	// 两处静默门限照旧读 Freezing = 0（归零后放行的画布口径不变）。
 	byID := map[string]int{}
 	for i, n := range doc.Nodes {
 		byID[n.ID] = i
 	}
-	str := func(ni int, key string) string {
-		t.Helper()
-		var s string
-		if err := json.Unmarshal(doc.Nodes[ni].Data.Values[key], &s); err != nil {
-			t.Fatalf("%s 的 values[%s] 解析失败: %v", doc.Nodes[ni].ID, key, err)
-		}
-		return s
-	}
-
-	// 触发器容器：role=trigger / timer / periodSeconds=1，标题「入口 4：冷冻倒计时」，在顶层。
-	ti, ok := byID[trigger]
-	if !ok {
-		t.Fatal("出厂画布缺少 冷冻倒计时触发容器 trigger-timer-freeze")
-	}
-	tn := doc.Nodes[ti]
-	if tn.Type != "foreach" || tn.Data.Node.Role != "trigger" || tn.Data.Node.TriggerKind != "timer" {
-		t.Fatalf("%s 不是 Trigger: Timer 容器：type=%q role=%q kind=%q", trigger, tn.Type, tn.Data.Node.Role, tn.Data.Node.TriggerKind)
-	}
-	if tn.Data.Nickname != "入口 4：冷冻倒计时" {
-		t.Fatalf("冷冻倒计时触发容器的 nickname = %q", tn.Data.Nickname)
-	}
-	if got := str(ti, "periodSeconds"); got != "1" {
-		t.Fatalf("冷冻倒计时触发容器的 periodSeconds = %q, want 1", got)
-	}
-	if tn.Data.Parent != "" {
-		t.Fatalf("触发器容器不能在别的容器里（parent=%q）", tn.Data.Parent)
-	}
-	if got := strings.Join(tn.Data.Children, ","); got != read+","+cont {
-		t.Fatalf("冷冻倒计时触发容器成员 = %s，want 读取全部会话 + 逐行冷冻递减", got)
-	}
-
-	// 逐行冷冻递减：只装 判断是否冷冻 / 冷冻递减 / 冷冻递减写入值。
-	ci, ok := byID[cont]
-	if !ok {
-		t.Fatal("出厂画布缺少 foreach-3（逐行冷冻递减）")
-	}
-	cn := doc.Nodes[ci]
-	if cn.Type != "foreach" || cn.Data.Parent != trigger {
-		t.Fatalf("foreach-3 type=%q parent=%q，want foreach / %s", cn.Type, cn.Data.Parent, trigger)
-	}
-	if cn.Data.Nickname != "逐行冷冻递减" {
-		t.Fatalf("foreach-3 nickname = %q", cn.Data.Nickname)
-	}
-	if got := strings.Join(cn.Data.Children, ","); got != c26+","+ss42+","+co30 {
-		t.Fatalf("foreach-3 成员 = %s", got)
-	}
-	if got := doc.Nodes[ci].Data.ArrayField; got != "" {
-		t.Fatalf("foreach-3 arrayField = %q，want 空", got)
-	}
-	ri := byID[read]
-	if doc.Nodes[ri].Data.Parent != trigger || str(ri, "op") != "read" || str(ri, "outputMode") != "all" {
-		t.Fatalf("读取全部会话接线错误：parent=%q op=%q outputMode=%q", doc.Nodes[ri].Data.Parent, str(ri, "op"), str(ri, "outputMode"))
-	}
-	if got := str(byID[c26], "rules"); !strings.Contains(got, `"field":"Freezing"`) || !strings.Contains(got, `"op":">"`) {
-		t.Fatalf("判断是否冷冻规则 = %q，want Freezing > 0", got)
-	}
-	if got := str(byID[co30], "valueType"); got != "json" {
-		t.Fatalf("冷冻递减写入值 valueType = %q", got)
-	}
-	if got := str(byID[co30], "value"); got != `{"Freezing":"-1"}` {
-		t.Fatalf("冷冻递减写入值 = %q", got)
-	}
-
-	// 连线：读取 → 容器数组口；数组口 → 条件；条件 → 递减；常量 → 递减写入值。
-	linked := func(src, srcHandle, tgt, tgtHandle string) bool {
-		for _, e := range doc.Edges {
-			if e.Source == src && e.SourceHandle == srcHandle && e.Target == tgt && e.TargetHandle == tgtHandle {
-				return true
-			}
-		}
-		return false
-	}
-	if !linked(read, "out", cont, "gin:"+port) {
-		t.Fatal("读取全部会话没有接到逐行冷冻递减的数组入口")
-	}
-	if !linked(port, "o", c26, "in:data") {
-		t.Fatal("数组入口没有接到 判断是否冷冻")
-	}
-	if !linked(c26, "out:frozen", ss42, "in:data") {
-		t.Fatal("判断是否冷冻的命中口没有接到 冷冻递减")
-	}
-	if !linked(co30, "out", ss42, "in:writeValues") {
-		t.Fatal("冷冻递减写入值没有接到 冷冻递减")
-	}
-	// 卡片外入边必须消失：递减只在入口 4 内执行一次。
-	for _, e := range doc.Edges {
-		if e.Target == c26 && e.Source != port {
-			t.Fatalf("判断是否冷冻仍有卡片外入边：%+v", e)
-		}
-	}
-
-	// 两处静默门限读 Freezing = 0（不再读已删除的 Frozen 布尔）。
 	for _, gate := range []string{
 		"center/internal/nodelogic/condition.go#Condition#9",
 		"center/internal/nodelogic/condition.go#Condition#34",
 	} {
-		got := str(byID[gate], "rules")
+		gi, ok := byID[gate]
+		if !ok {
+			t.Fatalf("出厂画布缺少静默门限 %s", gate)
+		}
+		var got string
+		if err := json.Unmarshal(doc.Nodes[gi].Data.Values["rules"], &got); err != nil {
+			t.Fatalf("%s rules 解析失败: %v", gate, err)
+		}
 		if !strings.Contains(got, `{"field":"Freezing","op":"=","value":"0"}`) {
 			t.Fatalf("%s 的门限 = %q，want Freezing = 0", gate, got)
 		}

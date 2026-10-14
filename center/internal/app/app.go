@@ -461,7 +461,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// handles an old canvas now. A canvas saved by a build that predates the
 	// current lifecycle branches (deleted分流 / 冷冻倒计时 / 静默截止触发)
 	// is backed up and rebuilt from the factory default on load — otherwise
-	// the deleted flag and the freeze countdown would silently stop being
+	// the deleted flag and the freeze arm/gates would silently stop being
 	// maintained and the quiet-deadline reminder would never fire. Each
 	// rebuild keeps its own log line (with the backup path) plus a one-line
 	// count.
@@ -2237,10 +2237,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		defer wg.Done()
 		pol.Run(ctx)
 	}()
-	// Timer 自计时：每秒醒一次，把画布上到期（周期已满）的 Timer 触发器各
-	// 点火一轮。闸门与 poller 一致：全局监控关闭时不扫；没有任何 eye 连接时
-	// 也不扫——避免 eye 断连期间入口2 把全部会话判成 error、入口3 再把它们
-	// 清退（设计规定的 1 小时断连宽限）。
+	// Timer 自计时：每秒醒一次，先把 sheet 内建的冷冻倒计时推一拍（画布只写
+	// 5 / 读 0，每秒递减归 sheet 服务；墙钟照走，不受监控闸门与 eye 连接
+	// 影响——重启后从持久化值续跑，落盘沿用 30s 镜像节流），再把画布上到期
+	// （周期已满）的 Timer 触发器各点火一轮。触发器闸门与 poller 一致：全局
+	// 监控关闭时不扫；没有任何 eye 连接时也不扫——避免 eye 断连期间入口2 把
+	// 全部会话判成 error、入口3 再把它们清退（设计规定的 1 小时断连宽限）。
 	go func() {
 		defer wg.Done()
 		tick := time.NewTicker(1 * time.Second)
@@ -2250,6 +2252,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			case <-ctx.Done():
 				return
 			case <-tick.C:
+				sh.SweepFreezing()
 				if !mon.Enabled() || !ws.IsConnected() {
 					continue
 				}
