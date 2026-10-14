@@ -62,6 +62,8 @@ OpenBoss Center 监工本会话，两大功能：
 
 这不是打断——请坚持你的主线任务，这只是一条旁注。
 
+如果你正在等用户回答、或等用户做决定，那就继续等——这条消息不是你绕过用户继续推进的理由。
+
 How is your current task going? No real progress for %quietSeconds seconds (reminder %reminderedCount/%reminderLimit).
 
 重新读一遍 `boss` 工具描述，按它判断任务是否完成/卡住，并执行对应操作。
@@ -79,6 +81,8 @@ How is your current task going? No real progress for %quietSeconds seconds (remi
 
 这不是打断——请坚持你的主线任务，这只是一条旁注。
 
+如果你正在等用户回答、或等用户做决定，那就继续等——这条消息不是你绕过用户继续推进的理由。
+
 How is your current task going? No progress report %progressReportedAgo (now %currentTime).
 
 重新读一遍 `boss` 工具描述，按它判断任务是否完成/卡住，并执行对应操作。
@@ -86,6 +90,10 @@ How is your current task going? No progress report %progressReportedAgo (now %cu
 
 说明：`%progressReportedAgo` 由 Go 渲染为**实际未上报时长**（`now − progressReportedAt`，
 如 `for 23 minutes`）；从未上报时渲染为 `yet`，整句读作 "No progress report yet (now 14:03)."。
+
+说明：`%reminderedCount`（及旧名 `%cnt`）是**显示口径**，从 1 起——渲染时用
+sheet 字段 `reminderedCount` 的「已发次数 + 1」，首条提醒读 `1/10`；sheet 存储
+的已发次数语义不变。
 信号句读作「你当前的任务，进展得怎么样？已经 %progressReportedAgo 没有进度汇报了
 （现在 %currentTime）。」
 
@@ -97,6 +105,8 @@ How is your current task going? No progress report %progressReportedAgo (now %cu
 [openboss]
 
 这不是打断——请坚持你的主线任务，这只是一条旁注。
+
+如果你正在等用户回答、或等用户做决定，那就继续等——这条消息不是你绕过用户继续推进的理由。
 
 How is your current task going? No real progress for %quietSeconds seconds (reminder %reminderedCount/%reminderLimit); no progress report %progressReportedAgo (now %currentTime).
 

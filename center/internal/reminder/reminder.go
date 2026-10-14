@@ -364,7 +364,9 @@ func (q *Queue) process(ctx context.Context, it queueItem) {
 		}
 	}
 
-	text := ReminderText(q.tpl, it.quietSeconds, nextCount, q.limit)
+	// 渲染传「已发次数」（sheet 存储语义）：ReminderText 的显示口径 +1，
+	// 首条提醒读 1/N。
+	text := ReminderText(q.tpl, it.quietSeconds, it.reminderedCount, q.limit)
 
 	// The eye duplicate-guard window: no further reminder for this session
 	// may be executed before now + the session's own quiet threshold. The
@@ -547,13 +549,14 @@ func (q *Queue) clearFailure(sessionID string) {
 // ReminderText renders the reminder body from tpl. Each placeholder is
 // substituted independently. The canonical names follow the session-activity
 // vocabulary: %quietSeconds (the quiet duration that triggered this reminder,
-// in seconds, a sheet field), %reminderedCount (current reminder count, a
-// sheet field) and %reminderLimit (per-session cap, the activity-log
-// "reminderLimit" value). The legacy names %min (the same duration in minutes,
-// min 1), %cnt and %max stay supported as aliases so templates saved before
-// the rename keep working. A tpl with none of these is preserved verbatim. An
-// empty tpl uses the canonical wording. Exposed for tests and so other
-// surfaces can reuse the rendering.
+// in seconds, a sheet field), %reminderedCount (the ordinal of this reminder:
+// the sheet's sent count + 1, so the first reminder reads 1) and
+// %reminderLimit (per-session cap, the activity-log "reminderLimit" value).
+// The legacy names %min (the same duration in minutes, min 1), %cnt and %max
+// stay supported as aliases so templates saved before the rename keep
+// working. A tpl with none of these is preserved verbatim. An empty tpl uses
+// the canonical wording. Exposed for tests and so other surfaces can reuse
+// the rendering.
 func ReminderText(tpl string, quietSec, remindedCount, limit int) string {
 	minutes := quietSec / 60
 	if minutes < 1 {
@@ -562,12 +565,15 @@ func ReminderText(tpl string, quietSec, remindedCount, limit int) string {
 	if tpl == "" {
 		tpl = config.EmbeddedReminderText()
 	}
+	// 显示口径：sheet 存的 ReminderedCount 是「已发次数」（存储语义不变），
+	// 文案里给的是「这是第几条」——渲染时 +1，首条提醒读 1/N。
+	ordinal := strconv.Itoa(remindedCount + 1)
 	rendered := tpl
 	rendered = strings.ReplaceAll(rendered, "%quietSeconds", strconv.Itoa(quietSec))
-	rendered = strings.ReplaceAll(rendered, "%reminderedCount", strconv.Itoa(remindedCount))
+	rendered = strings.ReplaceAll(rendered, "%reminderedCount", ordinal)
 	rendered = strings.ReplaceAll(rendered, "%reminderLimit", strconv.Itoa(limit))
 	rendered = strings.ReplaceAll(rendered, "%min", strconv.Itoa(minutes))
-	rendered = strings.ReplaceAll(rendered, "%cnt", strconv.Itoa(remindedCount))
+	rendered = strings.ReplaceAll(rendered, "%cnt", ordinal)
 	rendered = strings.ReplaceAll(rendered, "%max", strconv.Itoa(limit))
 	return rendered
 }

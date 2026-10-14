@@ -81,7 +81,7 @@ const PLACEHOLDERS: Placeholder[] = [
         code: '%reminderedCount',
         label: '当前提醒次数',
         description:
-            '本会话已经触发过的提醒次数（从 1 开始），对应 sheet 字段 reminderedCount',
+            '这是第几条提醒（从 1 起）：sheet 字段 reminderedCount 的已发次数 + 1，首条提醒读 1/N',
         colorClass: 'wg-ph-2',
     },
     {

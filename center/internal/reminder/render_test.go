@@ -74,7 +74,8 @@ func TestRenderCustomReminderFromConfigTemplate(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := ReminderText(tc.tpl, 240, 2, 5)
+			// 第三参数 = sheet 的「已发次数」：传 1 → 显示第 2 条（口径 +1）。
+			got := ReminderText(tc.tpl, 240, 1, 5)
 			for _, w := range tc.wantSubs {
 				if !strings.Contains(got, w) {
 					t.Errorf("rendered text missing %q\n--- got ---\n%s\n-----------", w, got)

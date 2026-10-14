@@ -97,6 +97,8 @@ type Node struct {
 	// LastValidAt is the unix-seconds timestamp of the last confirmed activity.
 	LastValidAt int64 `json:"lastWorkingAt" group:"监工提醒" desc:"最后一次确认活动的时刻" kind:"epoch"`
 	// ReminderedCount is how many reminders have been sent for this session.
+	// The reminder text renders it as a 1-based ordinal (sent count + 1):
+	// the display says "this is reminder N", never 0.
 	ReminderedCount int `json:"reminderedCount" group:"监工提醒" desc:"已发送的提醒次数" kind:"num"`
 	// RemindFailedCount is how many reminder sends have failed for this session.
 	RemindFailedCount int `json:"remindFailedCount" group:"监工提醒" desc:"提醒发送失败的次数" kind:"num"`

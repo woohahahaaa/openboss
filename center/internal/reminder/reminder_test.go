@@ -179,8 +179,10 @@ func TestReminderLimitStopsRemindingAndMarksSickWithoutAbort(t *testing.T) {
 	}
 }
 
+// TestReminderTextSubstitutesPlaceholders 第三参数是 sheet 的「已发次数」：
+// 传 1 表示这是第 2 条提醒（显示口径 +1，首条读 1/N）。
 func TestReminderTextSubstitutesPlaceholders(t *testing.T) {
-	got := ReminderText("已安静 %min 分钟\n第 %cnt/%max 次提醒", 300, 2, 10)
+	got := ReminderText("已安静 %min 分钟\n第 %cnt/%max 次提醒", 300, 1, 10)
 	if !strings.HasPrefix(got, "已安静 5 分钟\n第 2/10 次提醒") {
 		t.Errorf("ReminderText = %q, want rendered legacy prefix", got)
 	}
@@ -189,15 +191,21 @@ func TestReminderTextSubstitutesPlaceholders(t *testing.T) {
 	}
 }
 
+// TestReminderTextSubstitutesSheetKeyPlaceholders 显示口径从 1 起：已发 0 条
+// 时渲染首条提醒 1/N。
 func TestReminderTextSubstitutesSheetKeyPlaceholders(t *testing.T) {
-	got := ReminderText("安静 %quietSeconds 秒\n第 %reminderedCount/%max 次", 300, 2, 10)
-	if !strings.HasPrefix(got, "安静 300 秒\n第 2/10 次") {
+	got := ReminderText("安静 %quietSeconds 秒\n第 %reminderedCount/%max 次", 300, 0, 10)
+	if !strings.HasPrefix(got, "安静 300 秒\n第 1/10 次") {
 		t.Errorf("ReminderText = %q, want sheet-key placeholders rendered", got)
+	}
+	second := ReminderText("安静 %quietSeconds 秒\n第 %reminderedCount/%max 次", 300, 1, 10)
+	if !strings.HasPrefix(second, "安静 300 秒\n第 2/10 次") {
+		t.Errorf("ReminderText = %q, want the ordinal to advance with the sent count", second)
 	}
 }
 
 func TestReminderTextSubstitutesActivityVocabularyPlaceholders(t *testing.T) {
-	got := ReminderText("这是本轮的 %reminderedCount/%reminderLimit 次提醒", 300, 2, 10)
+	got := ReminderText("这是本轮的 %reminderedCount/%reminderLimit 次提醒", 300, 1, 10)
 	if !strings.HasPrefix(got, "这是本轮的 2/10 次提醒") {
 		t.Errorf("ReminderText = %q, want activity-vocabulary placeholders rendered", got)
 	}

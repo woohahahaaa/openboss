@@ -119,7 +119,8 @@ type Config struct {
 	ScanRoot string `json:"scanRoot,omitempty"`
 	// ReminderText is the reminder body template sent to quiet sessions.
 	// Placeholders: %quietSeconds (alias %min, minutes), %reminderedCount
-	// (alias %cnt) and %reminderLimit (alias %max).
+	// (alias %cnt; the ordinal of this reminder = the sheet's sent count + 1,
+	// so the first reminder reads 1) and %reminderLimit (alias %max).
 	ReminderText string `json:"reminderText"`
 	// ProgressReportText is the progress-report prompt sent to the main
 	// session's eye when the remind interval elapses without a new report.
