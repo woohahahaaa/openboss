@@ -30,8 +30,8 @@ import (
 func TestStateAndSelectEndpointsExposeExactGroups(t *testing.T) {
 	sh, _, _ := newTestSheet(t)
 	ws := wsserver.New(wsserver.Config{})
-	registerStateHandler(ws, sh, 1_700_000_000_000, newAgentMdStore(), agentregistry.New(filepath.Join(t.TempDir(), "agents.json")), "", func() (string, string, string, string) {
-		return config.DefaultProgressDisplayStates, config.DefaultQuietCountdownHiddenStates, config.DefaultAbnormalStates, config.DefaultErrorStates
+	registerStateHandler(ws, sh, 1_700_000_000_000, newAgentMdStore(), agentregistry.New(filepath.Join(t.TempDir(), "agents.json")), "", func() (string, string) {
+		return config.DefaultProgressDisplayStates, config.DefaultQuietCountdownHiddenStates
 	})
 	registerSelectHandler(ws)
 	httpServer := httptest.NewServer(ws.Handler())

@@ -269,8 +269,6 @@ func TestStateListDefaults(t *testing.T) {
 	}{
 		{"progressDisplayStates", d.ProgressDisplayStates, DefaultProgressDisplayStates},
 		{"quietCountdownHiddenStates", d.QuietCountdownHiddenStates, DefaultQuietCountdownHiddenStates},
-		{"abnormalStates", d.AbnormalStates, DefaultAbnormalStates},
-		{"errorStates", d.ErrorStates, DefaultErrorStates},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("%s = %q, want %q", tc.name, tc.got, tc.want)
@@ -290,8 +288,6 @@ func TestStateListRoundTrip(t *testing.T) {
 	c := mustDefaults(t)
 	c.ProgressDisplayStates = "working;subsession_working;custom_state"
 	c.QuietCountdownHiddenStates = "stopped"
-	c.AbnormalStates = "sick;remind_failed"
-	c.ErrorStates = "system_error;error;query_failed"
 	if err := SaveTo(path, c); err != nil {
 		t.Fatal(err)
 	}
@@ -305,12 +301,6 @@ func TestStateListRoundTrip(t *testing.T) {
 	if got.QuietCountdownHiddenStates != c.QuietCountdownHiddenStates {
 		t.Errorf("QuietCountdownHiddenStates = %q, want %q", got.QuietCountdownHiddenStates, c.QuietCountdownHiddenStates)
 	}
-	if got.AbnormalStates != c.AbnormalStates {
-		t.Errorf("AbnormalStates = %q, want %q", got.AbnormalStates, c.AbnormalStates)
-	}
-	if got.ErrorStates != c.ErrorStates {
-		t.Errorf("ErrorStates = %q, want %q", got.ErrorStates, c.ErrorStates)
-	}
 }
 
 // TestStateListExplicitEmptySurvivesRoundTrip is the empty-list contract: an
@@ -321,8 +311,6 @@ func TestStateListExplicitEmptySurvivesRoundTrip(t *testing.T) {
 	c := mustDefaults(t)
 	c.ProgressDisplayStates = ""
 	c.QuietCountdownHiddenStates = ""
-	c.AbnormalStates = ""
-	c.ErrorStates = ""
 	if err := SaveTo(path, c); err != nil {
 		t.Fatal(err)
 	}
@@ -330,14 +318,13 @@ func TestStateListExplicitEmptySurvivesRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
-	if got.ProgressDisplayStates != "" || got.QuietCountdownHiddenStates != "" ||
-		got.AbnormalStates != "" || got.ErrorStates != "" {
-		t.Fatalf("explicit empty lists came back as progress=%q quiet=%q abnormal=%q error=%q",
-			got.ProgressDisplayStates, got.QuietCountdownHiddenStates, got.AbnormalStates, got.ErrorStates)
+	if got.ProgressDisplayStates != "" || got.QuietCountdownHiddenStates != "" {
+		t.Fatalf("explicit empty lists came back as progress=%q quiet=%q",
+			got.ProgressDisplayStates, got.QuietCountdownHiddenStates)
 	}
 }
 
-// TestStateListOmittedFromDiskWhenDefault verifies the four keys stay off the
+// TestStateListOmittedFromDiskWhenDefault verifies the two keys stay off the
 // config file while they equal the source default — including a hand-typed
 // value that only differs in spacing or duplicates.
 func TestStateListOmittedFromDiskWhenDefault(t *testing.T) {
@@ -350,7 +337,7 @@ func TestStateListOmittedFromDiskWhenDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"progressDisplayStates", "quietCountdownHiddenStates", "abnormalStates", "errorStates"} {
+	for _, k := range []string{"progressDisplayStates", "quietCountdownHiddenStates"} {
 		if strings.Contains(string(raw), `"`+k+`"`) {
 			t.Errorf("on-disk file should not contain untouched default key %q", k)
 		}
@@ -373,11 +360,13 @@ func TestStateListOmittedFromDiskWhenDefault(t *testing.T) {
 	}
 }
 
-// TestStateListNormalizedOnLoad verifies a hand-edited config file with stray
-// spaces, blank segments and duplicates loads as the canonical list.
+// TestStateListNormalizedOnLoad verifies a hand-edited config file loads as
+// canonical lists: stray spaces/blank segments/duplicates are normalized, an
+// explicit empty list stays empty, and an absent key falls through to the
+// default.
 func TestStateListNormalizedOnLoad(t *testing.T) {
 	path := t.TempDir() + "/config.json"
-	if err := writeTestConfig(path, `{"progressDisplayStates":" working ;; subsession_working ","abnormalStates":"","errorStates":"sick;sick;stopped"}`); err != nil {
+	if err := writeTestConfig(path, `{"progressDisplayStates":" working ;; subsession_working ","quietCountdownHiddenStates":""}`); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := LoadFrom(path)
@@ -387,15 +376,24 @@ func TestStateListNormalizedOnLoad(t *testing.T) {
 	if cfg.ProgressDisplayStates != "working;subsession_working" {
 		t.Errorf("ProgressDisplayStates = %q, want %q", cfg.ProgressDisplayStates, "working;subsession_working")
 	}
-	if cfg.AbnormalStates != "" {
-		t.Errorf("AbnormalStates = %q, want empty (explicit empty list)", cfg.AbnormalStates)
+	if cfg.QuietCountdownHiddenStates != "" {
+		t.Errorf("QuietCountdownHiddenStates = %q, want empty (explicit empty list)", cfg.QuietCountdownHiddenStates)
 	}
-	if cfg.ErrorStates != "sick;stopped" {
-		t.Errorf("ErrorStates = %q, want %q", cfg.ErrorStates, "sick;stopped")
+
+	path2 := t.TempDir() + "/config.json"
+	if err := writeTestConfig(path2, `{"quietCountdownHiddenStates":"sick;sick;stopped"}`); err != nil {
+		t.Fatal(err)
+	}
+	cfg2, err := LoadFrom(path2)
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg2.QuietCountdownHiddenStates != "sick;stopped" {
+		t.Errorf("QuietCountdownHiddenStates = %q, want %q", cfg2.QuietCountdownHiddenStates, "sick;stopped")
 	}
 	// A key that is absent from the file still falls through to the default.
-	if cfg.QuietCountdownHiddenStates != DefaultQuietCountdownHiddenStates {
-		t.Errorf("QuietCountdownHiddenStates = %q, want the default", cfg.QuietCountdownHiddenStates)
+	if cfg2.ProgressDisplayStates != DefaultProgressDisplayStates {
+		t.Errorf("ProgressDisplayStates = %q, want the default", cfg2.ProgressDisplayStates)
 	}
 }
 

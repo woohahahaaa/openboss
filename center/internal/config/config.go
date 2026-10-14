@@ -75,15 +75,6 @@ const (
 	// countdown. The rest of the tail (the model name) is unaffected. An
 	// empty list means every state shows the countdown.
 	DefaultQuietCountdownHiddenStates = "stopped;sick;system_error;remind_failed;archived;deleted;parent_archived"
-	// DefaultAbnormalStates is the shipped 状态清单 for the session list's
-	// abnormal rule: a semicolon-separated list of session states counted as
-	// sick (橙灯口径) by the per-agent session census. An empty list counts
-	// nothing as sick.
-	DefaultAbnormalStates = "stopped;sick;system_error;remind_failed"
-	// DefaultErrorStates is the shipped 状态清单 for the agent status lamp's
-	// red tone (红灯口径): a session whose state is in the list turns its
-	// agent's lamp red. An empty list means no state ever turns it red.
-	DefaultErrorStates = "system_error"
 )
 
 // BuildPort, when non-empty and valid, overrides DefaultPort. Build tooling
@@ -155,7 +146,7 @@ type Config struct {
 	SessionEyePairTimeoutSec int `json:"sessionEyePairTimeoutSec"`
 	// EyeDisplayRetentionSec is how long a disconnected eye remains visible.
 	EyeDisplayRetentionSec int `json:"eyeDisplayRetentionSec"`
-	// The four 状态清单 below drive the session list's display rules from
+	// The two 状态清单 below drive the session list's display rules from
 	// state names instead of the canvas-written dot colour. Each is a
 	// semicolon-separated list of session states (NormalizeStateList drops
 	// blank/duplicate segments); an empty list is a meaningful "no state
@@ -163,15 +154,11 @@ type Config struct {
 	//
 	// ProgressDisplayStates: states that show the progress segment (bar +
 	// 「预计完成」countdown) while fresh progress data exists. Doubles as the
-	// "alive" set behind the census' working count and the lamp's green tone.
+	// "alive" set behind the census' working count.
 	ProgressDisplayStates string `json:"progressDisplayStates"`
 	// QuietCountdownHiddenStates: states that do NOT show the tail's
 	// 「已 X/N 无输出」idle countdown.
 	QuietCountdownHiddenStates string `json:"quietCountdownHiddenStates"`
-	// AbnormalStates: states counted as sick (橙灯口径) in the census.
-	AbnormalStates string `json:"abnormalStates"`
-	// ErrorStates: states that turn the agent lamp red (红灯口径).
-	ErrorStates string `json:"errorStates"`
 }
 
 // Overrides is the user-customized subset of Config that gets persisted to
@@ -203,8 +190,6 @@ type Overrides struct {
 	// the empty value and load would silently restore the default.
 	ProgressDisplayStates      *string `json:"progressDisplayStates,omitempty"`
 	QuietCountdownHiddenStates *string `json:"quietCountdownHiddenStates,omitempty"`
-	AbnormalStates             *string `json:"abnormalStates,omitempty"`
-	ErrorStates                *string `json:"errorStates,omitempty"`
 }
 
 // Defaults returns a Config populated with every documented default. The
@@ -238,8 +223,6 @@ func DefaultsFrom(stateDir string) (Config, error) {
 		EyeDisplayRetentionSec:     DefaultEyeDisplayRetentionSec,
 		ProgressDisplayStates:      DefaultProgressDisplayStates,
 		QuietCountdownHiddenStates: DefaultQuietCountdownHiddenStates,
-		AbnormalStates:             DefaultAbnormalStates,
-		ErrorStates:                DefaultErrorStates,
 	}, nil
 }
 
@@ -344,12 +327,6 @@ func applyOverrides(o Overrides) (Config, error) {
 	if o.QuietCountdownHiddenStates != nil {
 		c.QuietCountdownHiddenStates = NormalizeStateList(*o.QuietCountdownHiddenStates)
 	}
-	if o.AbnormalStates != nil {
-		c.AbnormalStates = NormalizeStateList(*o.AbnormalStates)
-	}
-	if o.ErrorStates != nil {
-		c.ErrorStates = NormalizeStateList(*o.ErrorStates)
-	}
 	return c, nil
 }
 
@@ -360,8 +337,7 @@ func applyOverrides(o Overrides) (Config, error) {
 // "值等于默认就不落盘" hold for hand-typed spacing. The empty result is the
 // explicit empty list: for ProgressDisplayStates it means "no state ever shows
 // the progress segment", for QuietCountdownHiddenStates "every state shows the
-// countdown", for AbnormalStates "nothing counts as sick" and for ErrorStates
-// "nothing turns the lamp red".
+// countdown".
 func NormalizeStateList(s string) string {
 	out := make([]string, 0, 4)
 	seen := make(map[string]bool)
@@ -498,12 +474,6 @@ func overridesOf(c Config) (Overrides, error) {
 	}
 	if v := NormalizeStateList(c.QuietCountdownHiddenStates); v != d.QuietCountdownHiddenStates {
 		o.QuietCountdownHiddenStates = &v
-	}
-	if v := NormalizeStateList(c.AbnormalStates); v != d.AbnormalStates {
-		o.AbnormalStates = &v
-	}
-	if v := NormalizeStateList(c.ErrorStates); v != d.ErrorStates {
-		o.ErrorStates = &v
 	}
 	return o, nil
 }
