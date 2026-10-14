@@ -15,6 +15,8 @@ export interface ConfigSnapshot {
     version: string;
     reminderText: string;
     progressReportText: string;
+    /** 「监工&进度汇报提示语」合并版（预留文案，暂无提醒通道使用）。 */
+    mergedReminderText?: string;
     agentMdText?: string;
     toolGuideText?: string;
     /** True when the guide text differs from the copy deployed at last install —
@@ -62,6 +64,7 @@ export async function saveConfig(
     values?: Record<string, number>,
     reminderText?: string,
     progressReportText?: string,
+    mergedReminderText?: string,
     agentMdText?: string,
     toolGuideText?: string,
 ): Promise<string | null> {
@@ -70,6 +73,7 @@ export async function saveConfig(
         if (values !== undefined) body.values = values;
         if (reminderText !== undefined) body.reminderText = reminderText;
         if (progressReportText !== undefined) body.progressReportText = progressReportText;
+        if (mergedReminderText !== undefined) body.mergedReminderText = mergedReminderText;
         if (agentMdText !== undefined) body.agentMdText = agentMdText;
         if (toolGuideText !== undefined) body.toolGuideText = toolGuideText;
         const res = await fetch('/api/config', {
@@ -115,7 +119,7 @@ export async function saveStatusDisplay(lists: {
  * failure, so callers never need to throw.
  */
 export async function resetConfig(
-    scope: 'fields' | 'prompt' | 'progress' | 'agentmd' | 'toolguide' | 'all' = 'all',
+    scope: 'fields' | 'prompt' | 'progress' | 'merged' | 'agentmd' | 'toolguide' | 'all' = 'all',
 ): Promise<{ ok: boolean; message?: string }> {
     try {
         const res = await fetch('/api/config/reset', {

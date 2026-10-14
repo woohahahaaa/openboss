@@ -136,6 +136,11 @@ type Config struct {
 	// (alias %last_pct), %progressReportedAt (alias %last_at) and
 	// %currentTime (alias %now).
 	ProgressReportText string `json:"progressReportText"`
+	// MergedReminderText is the merged wording of ReminderText and
+	// ProgressReportText: one body that reads correctly for both the quiet
+	// reminder and the progress check-in, carrying both placeholder sets.
+	// It is a spare body — no reminder channel sends it yet.
+	MergedReminderText string `json:"mergedReminderText"`
 	// ProgressReportRemindMin is the interval in minutes after which a working
 	// main session with no fresh progress report is reminded.
 	ProgressReportRemindMin int `json:"progressReportRemindMin"`
@@ -185,6 +190,7 @@ type Overrides struct {
 	ScanRoot                 string `json:"scanRoot,omitempty"`
 	ReminderText             string `json:"reminderText,omitempty"`
 	ProgressReportText       string `json:"progressReportText,omitempty"`
+	MergedReminderText       string `json:"mergedReminderText,omitempty"`
 	ProgressReportRemindMin  int    `json:"progressReportRemindMin,omitempty"`
 	AgentMdText              string `json:"agentMdText,omitempty"`
 	ToolGuideText            string `json:"toolGuideText,omitempty"`
@@ -202,9 +208,9 @@ type Overrides struct {
 }
 
 // Defaults returns a Config populated with every documented default. The
-// prompt bodies (ReminderText, ProgressReportText, AgentMdText, ToolGuideText)
-// come from the embedded Markdown, overridden by a state-directory
-// auto-prompt/ file only when one exists — see auto_prompt.go.
+// prompt bodies (ReminderText, ProgressReportText, MergedReminderText,
+// AgentMdText, ToolGuideText) come from the embedded Markdown, overridden by a
+// state-directory auto-prompt/ file only when one exists — see auto_prompt.go.
 func Defaults() (Config, error) {
 	stateDir, err := StateDir()
 	if err != nil {
@@ -214,7 +220,7 @@ func Defaults() (Config, error) {
 }
 
 // DefaultsFrom returns a Config populated with every documented default,
-// reading the three prompt bodies from stateDir/auto-prompt/. Exposed for
+// reading the prompt bodies from stateDir/auto-prompt/. Exposed for
 // tests that need to point at a temp directory.
 func DefaultsFrom(stateDir string) (Config, error) {
 	bodies := loadAutoPrompt(stateDir)
@@ -224,6 +230,7 @@ func DefaultsFrom(stateDir string) (Config, error) {
 		Port:                       defaultPort(),
 		ReminderText:               bodies["ReminderText"],
 		ProgressReportText:         bodies["ProgressReportText"],
+		MergedReminderText:         bodies["MergedReminderText"],
 		ProgressReportRemindMin:    DefaultProgressReportRemindMin,
 		AgentMdText:                bodies["AgentMdText"],
 		ToolGuideText:              bodies["ToolGuideText"],
@@ -312,6 +319,9 @@ func applyOverrides(o Overrides) (Config, error) {
 	}
 	if o.ProgressReportText != "" {
 		c.ProgressReportText = o.ProgressReportText
+	}
+	if o.MergedReminderText != "" {
+		c.MergedReminderText = o.MergedReminderText
 	}
 	if o.ProgressReportRemindMin != 0 {
 		c.ProgressReportRemindMin = o.ProgressReportRemindMin
@@ -464,6 +474,9 @@ func overridesOf(c Config) (Overrides, error) {
 	}
 	if c.ProgressReportText != d.ProgressReportText {
 		o.ProgressReportText = c.ProgressReportText
+	}
+	if c.MergedReminderText != d.MergedReminderText {
+		o.MergedReminderText = c.MergedReminderText
 	}
 	if c.ProgressReportRemindMin != d.ProgressReportRemindMin {
 		o.ProgressReportRemindMin = c.ProgressReportRemindMin

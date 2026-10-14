@@ -1294,6 +1294,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				"version":              Version,
 				"reminderText":         cfg.ReminderText,
 				"progressReportText":   cfg.ProgressReportText,
+				"mergedReminderText":   cfg.MergedReminderText,
 				"agentMdText":          cfg.AgentMdText,
 				"toolGuideText":        cfg.ToolGuideText,
 				"toolGuideStale":       toolGuideStale,
@@ -1309,6 +1310,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				Values                     map[string]int `json:"values"`
 				ReminderText               *string        `json:"reminderText"`
 				ProgressReportText         *string        `json:"progressReportText"`
+				MergedReminderText         *string        `json:"mergedReminderText"`
 				AgentMdText                *string        `json:"agentMdText"`
 				ToolGuideText              *string        `json:"toolGuideText"`
 				ProgressDisplayStates      *string        `json:"progressDisplayStates"`
@@ -1355,6 +1357,9 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			if req.ProgressReportText != nil {
 				loaded.ProgressReportText = *req.ProgressReportText
+			}
+			if req.MergedReminderText != nil {
+				loaded.MergedReminderText = *req.MergedReminderText
 			}
 			if req.AgentMdText != nil {
 				loaded.AgentMdText = *req.AgentMdText

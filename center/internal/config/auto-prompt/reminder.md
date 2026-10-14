@@ -1,5 +1,7 @@
 [openboss]
 
-No real progress for %quietSeconds seconds (reminder %reminderedCount/%reminderLimit).
+This is not an interruption — keep at your main task; it is only a side note.
 
-Follow the `boss` tool description now — it holds the full contract (stop vs keep going, what to inspect).
+How is your current task going? No real progress for %quietSeconds seconds (reminder %reminderedCount/%reminderLimit).
+
+Re-read the `boss` tool description, use it to decide whether the task is done or stuck, and take the matching action.

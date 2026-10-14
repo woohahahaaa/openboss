@@ -22,8 +22,10 @@ func TestRenderCustomReminderFromConfigTemplate(t *testing.T) {
 			name: "default-from-disk",
 			tpl:  config.EmbeddedReminderText(),
 			wantSubs: []string{
-				"made no real progress for 240 seconds",
-				"This is reminder 2/5",
+				// The shipped default must open with the "not a stop" line:
+				// the agent may act on the first line alone.
+				"This is not an interruption",
+				"No real progress for 240 seconds (reminder 2/5)",
 			},
 		},
 		{

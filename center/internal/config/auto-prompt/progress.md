@@ -1,5 +1,7 @@
 [openboss]
 
-Progress check-in — not an interruption. Report via `boss` action "progress" (fields and skip rules are in the tool description), then resume immediately; never stop just because you reported.
+This is not an interruption — keep at your main task; it is only a side note.
 
-No report for %progressReportRemindMin minutes (last: %progressPercent% at %progressReportedAt; now %currentTime).
+How is your current task going? No progress report %progressReportedAgo (now %currentTime).
+
+Re-read the `boss` tool description, use it to decide whether the task is done or stuck, and take the matching action.

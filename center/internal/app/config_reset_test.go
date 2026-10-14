@@ -78,6 +78,7 @@ func customConfig() config.Config {
 		EyeDisplayRetentionSec:   d.EyeDisplayRetentionSec + 19,
 		ReminderText:             "custom reminder kept",
 		ProgressReportText:       "custom progress kept",
+		MergedReminderText:       "custom merged kept",
 		ProgressReportRemindMin:  d.ProgressReportRemindMin + 1,
 		AgentMdText:              "custom agentmd text",
 		ToolGuideText:            "custom tool guide text",
@@ -226,6 +227,45 @@ func TestConfigReset_progressRestoresProgressKeepsReminder(t *testing.T) {
 	}
 }
 
+// TestConfigReset_mergedRestoresMergedKeepsOthers covers scope "merged":
+// MergedReminderText returns to the default while the two reminder bodies it
+// merges keep their custom values.
+func TestConfigReset_mergedRestoresMergedKeepsOthers(t *testing.T) {
+	cfg := customConfig()
+	// Same layout requirement as the progress scope: the auto-prompt folder
+	// is derived from the home above the config file.
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".openboss"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".openboss", "config.json")
+	if err := config.SaveTo(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	srv := resetTestServer(t, path)
+
+	res := postReset(t, srv, `{"scope":"merged"}`)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", res.StatusCode)
+	}
+	if ok, _ := decodeResetResponse(t, res); !ok {
+		t.Fatal("response ok must be true")
+	}
+	got, err := config.LoadFrom(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := cfg
+	mdef, err := config.DefaultsFrom(filepath.Dir(filepath.Dir(path)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want.MergedReminderText = mdef.MergedReminderText
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("after merged reset = %+v, want custom with default MergedReminderText", got)
+	}
+}
+
 // TestConfigReset_promptRestoresReleaseDefault 断言「恢复默认」恢复的是
 // release 内置文案：磁盘上那份旧 override 被删除、config.json 不留覆盖、
 // 数字字段保持自定义值。老安装机点一次即可对齐新默认。
@@ -286,8 +326,8 @@ func TestConfigReset_promptRestoresReleaseDefault(t *testing.T) {
 	}
 }
 
-// TestConfigReset_allDropsAllPromptOverrides 断言 all 会把四个 auto-prompt
-// override 全部清掉，四个文案都回到 release 内置版本。
+// TestConfigReset_allDropsAllPromptOverrides 断言 all 会把 auto-prompt
+// override 全部清掉，每份文案都回到 release 内置版本。
 func TestConfigReset_allDropsAllPromptOverrides(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -297,7 +337,7 @@ func TestConfigReset_allDropsAllPromptOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(home, ".openboss", "config.json")
-	for _, name := range []string{"reminder.md", "progress.md", "agentmd.md", "toolguide.md"} {
+	for _, name := range []string{"reminder.md", "progress.md", "merged.md", "agentmd.md", "toolguide.md"} {
 		if err := os.WriteFile(filepath.Join(pdir, name), []byte("stale "+name), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -324,6 +364,7 @@ func TestConfigReset_allDropsAllPromptOverrides(t *testing.T) {
 	}
 	if got.ReminderText != config.EmbeddedReminderText() ||
 		got.ProgressReportText != config.EmbeddedProgressReportText() ||
+		got.MergedReminderText != config.EmbeddedMergedReminderText() ||
 		got.AgentMdText != config.EmbeddedAgentMdText() ||
 		got.ToolGuideText != config.EmbeddedToolGuideText() {
 		t.Fatal("all scopes must restore the embedded prompt bodies")

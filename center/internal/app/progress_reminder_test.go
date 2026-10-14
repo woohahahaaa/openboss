@@ -50,3 +50,31 @@ func TestRenderProgressTextSubstitutesContext(t *testing.T) {
 		t.Fatalf("never-reported render = %q", never)
 	}
 }
+
+// TestRenderProgressTextAgo asserts the %progressReportedAgo phrasing: the
+// value carries its own "for" so "No progress report %progressReportedAgo"
+// reads as a full clause, a never-reported session gets "yet", and a report
+// less than a minute old never renders "for 0 minutes".
+func TestRenderProgressTextAgo(t *testing.T) {
+	base := time.Date(2026, 1, 2, 9, 4, 0, 0, time.Local)
+	now := base.Add(23 * time.Minute)
+	cases := []struct {
+		name   string
+		lastAt int64
+		now    int64
+		want   string
+	}{
+		{"minutes", base.Unix(), now.Unix(), "No progress report for 23 minutes (now " + now.Format("15:04") + ")."},
+		{"never reported", 0, now.Unix(), "No progress report yet (now " + now.Format("15:04") + ")."},
+		{"one minute", base.Unix(), base.Add(time.Minute).Unix(), "No progress report for 1 minute (now " + base.Add(time.Minute).Format("15:04") + ")."},
+		{"under a minute", base.Unix(), base.Add(20 * time.Second).Unix(), "No progress report for 1 minute (now " + base.Add(20*time.Second).Format("15:04") + ")."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := renderProgressText("[openboss] No progress report %progressReportedAgo (now %currentTime).", 20*60, 0, tc.lastAt, tc.now)
+			if got != "[openboss] "+tc.want {
+				t.Fatalf("render = %q, want %q", got, "[openboss] "+tc.want)
+			}
+		})
+	}
+}

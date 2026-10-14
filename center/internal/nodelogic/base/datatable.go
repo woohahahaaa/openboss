@@ -16,8 +16,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/woohahahaaa/wogo/center/internal/config"
 	"github.com/woohahahaaa/wogo/center/internal/sheet"
 )
 
@@ -286,6 +288,28 @@ func SetNowFn(fn func() time.Time) {
 // NowFn returns the current derived-field clock.
 func NowFn() time.Time { return nowFn() }
 
+// progressRemindSec 是进度提醒的间隔秒数（配置 progressReportMin）。节点系统
+// 持有的是装配时的配置快照（与 boss 分派捕获 cfg 同口径），app 在装配节点
+// 网关时写入一次；未写入时用源码默认，画布测试 / 面板预览不因缺配置而空转。
+var progressRemindSec atomic.Int64
+
+// SetProgressRemindSec 设置进度提醒间隔（秒）；<=0 恢复源码默认。
+func SetProgressRemindSec(sec int) {
+	if sec <= 0 {
+		progressRemindSec.Store(0)
+		return
+	}
+	progressRemindSec.Store(int64(sec))
+}
+
+// ProgressRemindSec 返回当前进度提醒间隔（秒）。
+func ProgressRemindSec() int64 {
+	if sec := progressRemindSec.Load(); sec > 0 {
+		return sec
+	}
+	return config.DefaultProgressReportRemindMin * 60
+}
+
 // SnapshotNode flattens one real sheet.Node into the uppercase-camel field map
 // the canvas nodes and conditional splitters operate on.
 func SnapshotNode(n *sheet.Node) map[string]any {
@@ -361,6 +385,18 @@ func SnapshotNode(n *sheet.Node) map[string]any {
 		n.ProgressReportedAt+*n.RemainingSeconds <= nowUnix &&
 		n.ProgressRemindedAt < n.ProgressReportedAt {
 		out["progressEstimateDue"] = true
+	}
+	// 进度提醒到期：距「上次汇报或上次提醒」中较晚者已满配置间隔
+	// （progressRemindSec，默认 20 分钟）——汇报新鲜时从汇报起算（报告没过期
+	// 就不打扰），提醒后按间隔重复（锚点随发送推进，不会每轮重发）；从未汇报
+	// 的会话由画布的 remindUnset 分支先写锚点（D=now），同样按间隔心跳。
+	out["progressRemindDue"] = false
+	remindAnchor := n.ProgressReportedAt
+	if n.ProgressRemindedAt > remindAnchor {
+		remindAnchor = n.ProgressRemindedAt
+	}
+	if remindAnchor > 0 && nowUnix-remindAnchor >= ProgressRemindSec() {
+		out["progressRemindDue"] = true
 	}
 	// 衍生字段：子会话 ID 数组（直接孩子）。活树指针是运行时事实源
 	// （ensureLocked/detach 维护），ChildSessionID 只在持久化/快照时回填，

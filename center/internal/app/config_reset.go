@@ -31,9 +31,9 @@ var errUnknownScope = errors.New("unknown scope")
 // server's mux. path is the config file to rewrite; an empty path falls back
 // to the usual ~/.openboss/config.json location (config.Save semantics).
 //
-//	POST /api/config/reset {"scope":"fields"|"prompt"|"progress"|"agentmd"|"all"} -> 200 {"ok":true}
-//	unknown scope or malformed body                                              -> 400 {"ok":false,"message":...}
-//	load/save failure                                                            -> 500 {"ok":false,"message":...}
+//	POST /api/config/reset {"scope":"fields"|"prompt"|"progress"|"merged"|"agentmd"|"toolguide"|"all"} -> 200 {"ok":true}
+//	unknown scope or malformed body                                                                   -> 400 {"ok":false,"message":...}
+//	load/save failure                                                                                 -> 500 {"ok":false,"message":...}
 //
 // onReset, when non-nil, is called with the freshly written Config so the
 // running reminder queue can hot-reload its template without a restart.
@@ -78,6 +78,7 @@ func registerConfigResetHandler(ws *wsserver.Server, path string, onReset func(c
 //	              auto-prompt override file is deleted); numeric fields keep
 //	              their current values; returns the reloaded Config
 //	"progress":   same idea for ProgressReportText
+//	"merged":     same idea for MergedReminderText
 //	"agentmd":    same idea for AgentMdText
 //	"toolguide":  same idea for ToolGuideText
 //	other:        errUnknownScope
@@ -124,7 +125,7 @@ func resetConfigTo(scope, path string) (config.Config, error) {
 		}
 		return config.DefaultsFrom(dir)
 	}
-	// restorePrompt is the shared body of the four prompt scopes: delete the
+	// restorePrompt is the shared body of the prompt scopes: delete the
 	// on-disk override, then pin the embedded body on the in-memory config.
 	// save() omits a field that equals the default, so config.json does not
 	// keep a stale override around.
@@ -141,6 +142,8 @@ func resetConfigTo(scope, path string) (config.Config, error) {
 			cfg.ReminderText = embedded
 		case "ProgressReportText":
 			cfg.ProgressReportText = embedded
+		case "MergedReminderText":
+			cfg.MergedReminderText = embedded
 		case "AgentMdText":
 			cfg.AgentMdText = embedded
 		case "ToolGuideText":
@@ -155,7 +158,7 @@ func resetConfigTo(scope, path string) (config.Config, error) {
 	case "", "all":
 		// Every prompt body returns to the embedded default: drop the
 		// on-disk overrides first, then write the (now embedded) defaults.
-		for _, field := range []string{"ReminderText", "ProgressReportText", "AgentMdText", "ToolGuideText"} {
+		for _, field := range []string{"ReminderText", "ProgressReportText", "MergedReminderText", "AgentMdText", "ToolGuideText"} {
 			if err := removePrompt(field); err != nil {
 				return config.Config{}, err
 			}
@@ -188,6 +191,8 @@ func resetConfigTo(scope, path string) (config.Config, error) {
 		return restorePrompt("ReminderText", config.EmbeddedReminderText())
 	case "progress":
 		return restorePrompt("ProgressReportText", config.EmbeddedProgressReportText())
+	case "merged":
+		return restorePrompt("MergedReminderText", config.EmbeddedMergedReminderText())
 	case "agentmd":
 		return restorePrompt("AgentMdText", config.EmbeddedAgentMdText())
 	case "toolguide":

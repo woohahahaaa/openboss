@@ -1475,6 +1475,7 @@
 }
 .wg-prompt-tabs {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
     margin-bottom: 10px;
 }
@@ -1989,7 +1990,7 @@
 .wg-agp-hint {
     color: var(--ok, #1a7f37);
     border: 1px solid currentColor;
-    border-radius: 999px;
+    border-radius: 0;
     padding: 0 8px;
     font-size: 12px;
     line-height: 18px;
@@ -3421,7 +3422,7 @@
     margin: 0 0 10px;
     padding: 8px 10px;
     border: 1px solid var(--destructive, #e5484d);
-    border-radius: 8px;
+    border-radius: 0;
     color: var(--destructive, #e5484d);
     font-size: 13px;
     line-height: 1.5;

@@ -99,6 +99,27 @@ func TestDefaultsReminderText(t *testing.T) {
 	}
 }
 
+// TestDefaultsMergedReminderText verifies the merged (quiet + progress) body
+// is non-empty and carries both placeholder sets, so one template reads
+// correctly whichever reminder channel renders it.
+func TestDefaultsMergedReminderText(t *testing.T) {
+	d, err := DefaultsFrom(t.TempDir())
+	if err != nil {
+		t.Fatalf("DefaultsFrom: %v", err)
+	}
+	if d.MergedReminderText == "" {
+		t.Fatal("Defaults().MergedReminderText is empty")
+	}
+	for _, ph := range []string{
+		"%quietSeconds", "%reminderedCount", "%reminderLimit",
+		"%progressReportedAgo", "%currentTime",
+	} {
+		if got := countVerb(d.MergedReminderText, ph); got != 1 {
+			t.Errorf("merged template has %d %s placeholders, want 1", got, ph)
+		}
+	}
+}
+
 // TestLoadFromFillsReminderText verifies an on-disk config without the new
 // reminderText key is filled with the default on load. HOME is redirected to a
 // temp dir with a seeded auto-prompt body so the expectation does not depend on

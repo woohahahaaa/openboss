@@ -31,6 +31,10 @@ func TestEntry3ChainReminders(t *testing.T) {
 	defer base.SetRuntime(nil)
 
 	now := time.Now().Unix()
+	// 进度提醒间隔按配置口径进派生字段（生产默认 20 分钟；这里 600 秒让 F 的
+	// 700 秒陈旧报告正好到期）。
+	base.SetProgressRemindSec(600)
+	defer base.SetProgressRemindSec(0)
 	for _, id := range []string{"A", "B", "C", "D", "E", "F", "G", "H", "I", "J"} {
 		sh.EnsureNodeForHost("opencode", "h1", id, nil)
 	}
@@ -359,5 +363,5 @@ func e3IsSubRules() string {
 }
 
 func e3ProgRules() string {
-	return `[{"name":"progressFull","match":"all","conds":[{"field":"isRoot","op":"=","value":"true"},{"field":"State","op":"=","value":"working;subsession_working"},{"field":"ProgressPercent","op":">=","value":"100"}]},{"name":"estimateDue","match":"all","conds":[{"field":"isRoot","op":"=","value":"true"},{"field":"State","op":"=","value":"working;subsession_working"},{"field":"progressEstimateDue","op":"=","value":"true"}]},{"name":"intervalDue","match":"all","conds":[{"field":"isRoot","op":"=","value":"true"},{"field":"State","op":"=","value":"working;subsession_working"},{"field":"sinceProgressRemindSec","op":">=","value":"600"}]},{"name":"remindUnset","match":"all","conds":[{"field":"isRoot","op":"=","value":"true"},{"field":"State","op":"=","value":"working;subsession_working"},{"field":"ProgressRemindedAt","op":"=","value":"0"}]}]`
+	return `[{"name":"progressFull","match":"all","conds":[{"field":"isRoot","op":"=","value":"true"},{"field":"State","op":"=","value":"working;subsession_working"},{"field":"ProgressPercent","op":">=","value":"100"}]},{"name":"estimateDue","match":"all","conds":[{"field":"isRoot","op":"=","value":"true"},{"field":"State","op":"=","value":"working;subsession_working"},{"field":"progressEstimateDue","op":"=","value":"true"}]},{"name":"intervalDue","match":"all","conds":[{"field":"isRoot","op":"=","value":"true"},{"field":"State","op":"=","value":"working;subsession_working"},{"field":"progressRemindDue","op":"=","value":"true"}]},{"name":"remindUnset","match":"all","conds":[{"field":"isRoot","op":"=","value":"true"},{"field":"State","op":"=","value":"working;subsession_working"},{"field":"ProgressRemindedAt","op":"=","value":"0"}]}]`
 }

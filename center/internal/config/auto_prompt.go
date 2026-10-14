@@ -1,8 +1,9 @@
 // Package config — auto-prompt storage.
 //
-// The prompts Center injects (ReminderText, ProgressReportText, AgentMdText,
-// ToolGuideText) ship as Markdown files under auto-prompt/ and are compiled
-// into the binary via go:embed. The embedded copies ARE the defaults.
+// The prompts Center injects (ReminderText, ProgressReportText,
+// MergedReminderText, AgentMdText, ToolGuideText) ship as Markdown files under
+// auto-prompt/ and are compiled into the binary via go:embed. The embedded
+// copies ARE the defaults.
 //
 // ~/.openboss/auto-prompt/*.md exists only as an optional user override: a
 // file that is present and non-empty wins over the embedded default, so hand
@@ -26,6 +27,9 @@ var embeddedReminder string
 //go:embed auto-prompt/progress.md
 var embeddedProgress string
 
+//go:embed auto-prompt/merged.md
+var embeddedMerged string
+
 //go:embed auto-prompt/agentmd.md
 var embeddedAgentmd string
 
@@ -38,6 +42,7 @@ var embeddedToolGuide string
 var autoPromptName = map[string]string{
 	"ReminderText":       "reminder.md",
 	"ProgressReportText": "progress.md",
+	"MergedReminderText": "merged.md",
 	"AgentMdText":        "agentmd.md",
 	"ToolGuideText":      "toolguide.md",
 }
@@ -45,6 +50,7 @@ var autoPromptName = map[string]string{
 var embeddedByField = map[string]string{
 	"ReminderText":       embeddedReminder,
 	"ProgressReportText": embeddedProgress,
+	"MergedReminderText": embeddedMerged,
 	"AgentMdText":        embeddedAgentmd,
 	"ToolGuideText":      embeddedToolGuide,
 }
@@ -129,6 +135,10 @@ func EmbeddedReminderText() string { return embeddedReminder }
 // into the binary, ignoring any on-disk overrides.
 func EmbeddedProgressReportText() string { return embeddedProgress }
 
+// EmbeddedMergedReminderText returns the merged quiet+progress body as
+// compiled into the binary, ignoring any on-disk overrides.
+func EmbeddedMergedReminderText() string { return embeddedMerged }
+
 // EmbeddedAgentMdText returns the agent-md body as compiled into the
 // binary, ignoring any on-disk overrides. The installer uses this as a
 // fallback when no user-customised block is available.
@@ -139,7 +149,7 @@ func EmbeddedAgentMdText() string { return embeddedAgentmd }
 // (tool-guide.md) and it is the default body for the ToolGuideText setting.
 func EmbeddedToolGuideText() string { return embeddedToolGuide }
 
-// loadAutoPrompt returns the three prompt bodies for stateDir, keyed by
+// loadAutoPrompt returns the prompt bodies for stateDir, keyed by
 // Config field name. Each body is read from the on-disk file if present
 // and non-empty; otherwise the embedded copy is used. A missing auto-prompt
 // directory is treated like every file being missing.

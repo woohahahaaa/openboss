@@ -2418,7 +2418,7 @@
           "reportsDebug": false
         },
         "values": {
-          "rules": "[{\"name\":\"progressFull\",\"match\":\"all\",\"conds\":[{\"field\":\"isRoot\",\"op\":\"=\",\"value\":\"true\"},{\"field\":\"State\",\"op\":\"=\",\"value\":\"working;subsession_working\"},{\"field\":\"ProgressPercent\",\"op\":\">=\",\"value\":\"100\"}]},{\"name\":\"estimateDue\",\"match\":\"all\",\"conds\":[{\"field\":\"isRoot\",\"op\":\"=\",\"value\":\"true\"},{\"field\":\"State\",\"op\":\"=\",\"value\":\"working;subsession_working\"},{\"field\":\"progressEstimateDue\",\"op\":\"=\",\"value\":\"true\"}]},{\"name\":\"intervalDue\",\"match\":\"all\",\"conds\":[{\"field\":\"isRoot\",\"op\":\"=\",\"value\":\"true\"},{\"field\":\"State\",\"op\":\"=\",\"value\":\"working;subsession_working\"},{\"field\":\"sinceProgressRemindSec\",\"op\":\">=\",\"value\":\"600\"}]},{\"name\":\"remindUnset\",\"match\":\"all\",\"conds\":[{\"field\":\"isRoot\",\"op\":\"=\",\"value\":\"true\"},{\"field\":\"State\",\"op\":\"=\",\"value\":\"working;subsession_working\"},{\"field\":\"ProgressRemindedAt\",\"op\":\"=\",\"value\":\"0\"}]}]"
+          "rules": "[{\"name\":\"progressFull\",\"match\":\"all\",\"conds\":[{\"field\":\"isRoot\",\"op\":\"=\",\"value\":\"true\"},{\"field\":\"State\",\"op\":\"=\",\"value\":\"working;subsession_working\"},{\"field\":\"ProgressPercent\",\"op\":\">=\",\"value\":\"100\"}]},{\"name\":\"estimateDue\",\"match\":\"all\",\"conds\":[{\"field\":\"isRoot\",\"op\":\"=\",\"value\":\"true\"},{\"field\":\"State\",\"op\":\"=\",\"value\":\"working;subsession_working\"},{\"field\":\"progressEstimateDue\",\"op\":\"=\",\"value\":\"true\"}]},{\"name\":\"intervalDue\",\"match\":\"all\",\"conds\":[{\"field\":\"isRoot\",\"op\":\"=\",\"value\":\"true\"},{\"field\":\"State\",\"op\":\"=\",\"value\":\"working;subsession_working\"},{\"field\":\"progressRemindDue\",\"op\":\"=\",\"value\":\"true\"}]},{\"name\":\"remindUnset\",\"match\":\"all\",\"conds\":[{\"field\":\"isRoot\",\"op\":\"=\",\"value\":\"true\"},{\"field\":\"State\",\"op\":\"=\",\"value\":\"working;subsession_working\"},{\"field\":\"ProgressRemindedAt\",\"op\":\"=\",\"value\":\"0\"}]}]"
         },
         "routeHandles": [
           "progressFull",
@@ -2475,9 +2475,9 @@
                   "conds.1.field": "State",
                   "conds.1.op": "=",
                   "conds.1.value": "working;subsession_working",
-                  "conds.2.field": "sinceProgressRemindSec",
-                  "conds.2.op": ">=",
-                  "conds.2.value": "600"
+                  "conds.2.field": "progressRemindDue",
+                  "conds.2.op": "=",
+                  "conds.2.value": "true"
                 }
               },
               {
@@ -9784,20 +9784,6 @@
         "dir": "in",
         "label": "数据",
         "dataPort": true
-      }
-    },
-    {
-      "id": "port-out-loop-2-7",
-      "type": "group-output",
-      "position": {
-        "x": 230,
-        "y": 492.625
-      },
-      "data": {
-        "portOf": "loop-2",
-        "dir": "out",
-        "label": "跳出",
-        "breakPort": true
       }
     },
     {

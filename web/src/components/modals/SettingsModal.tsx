@@ -130,6 +130,13 @@ const PLACEHOLDERS: Placeholder[] = [
         colorClass: 'wg-ph-6',
     },
     {
+        code: '%progressReportedAgo',
+        label: '未上报时长',
+        description:
+            '距上次进度汇报过了多久，值自带介词：for 23 minutes；从未上报显示 yet。整句读作 No progress report for 23 minutes (now 14:03).',
+        colorClass: 'wg-ph-4',
+    },
+    {
         code: '%progressReportRemindMin',
         label: '进度提醒间隔',
         description:
@@ -893,20 +900,31 @@ function SpecialStatesPanel() {
     );
 }
 
-type PromptTab = 'monitor' | 'progress' | 'agentmd' | 'toolguide';
+type PromptTab = 'agentmd' | 'toolguide' | 'merged' | 'monitor' | 'progress';
 
 const PROMPT_TABS: Array<{ id: PromptTab; label: string }> = [
-    { id: 'monitor', label: '监工提示语' },
-    { id: 'progress', label: '进度汇报提示语' },
     { id: 'agentmd', label: 'Agent.md 全局提示' },
     { id: 'toolguide', label: 'Agent 侧 Tool 说明' },
+    { id: 'monitor', label: '监工提示语' },
+    { id: 'progress', label: '进度汇报提示语' },
+    { id: 'merged', label: '监工&进度汇报提示语' },
 ];
+
+/** 每个 tab 对应的「恢复默认」scope（监工提示语的 scope 名是 prompt）。 */
+const PROMPT_TAB_RESET_SCOPE: Record<PromptTab, 'prompt' | 'progress' | 'merged' | 'agentmd' | 'toolguide'> = {
+    agentmd: 'agentmd',
+    toolguide: 'toolguide',
+    monitor: 'prompt',
+    progress: 'progress',
+    merged: 'merged',
+};
 
 function PromptPanel({ state }: { state: CenterState | null }) {
     const { push } = useNotifications();
     const [promptTab, setPromptTab] = useState<PromptTab>('monitor');
     const [text, setText] = useState<string | null>(null);
     const [progressText, setProgressText] = useState<string | null>(null);
+    const [mergedText, setMergedText] = useState<string | null>(null);
     const [agentMdText, setAgentMdText] = useState<string | null>(null);
     const [toolGuideText, setToolGuideText] = useState<string | null>(null);
     const [toolGuideStale, setToolGuideStale] = useState(false);
@@ -925,12 +943,14 @@ function PromptPanel({ state }: { state: CenterState | null }) {
             setMsg('无法读取配置');
             setText('');
             setProgressText('');
+            setMergedText('');
             setAgentMdText('');
             setToolGuideText('');
             return;
         }
         setText(snap.reminderText ?? '');
         setProgressText(snap.progressReportText ?? '');
+        setMergedText(snap.mergedReminderText ?? '');
         setAgentMdText(snap.agentMdText ?? '');
         setToolGuideText(snap.toolGuideText ?? '');
         setToolGuideStale(snap.toolGuideStale ?? false);
@@ -941,8 +961,7 @@ function PromptPanel({ state }: { state: CenterState | null }) {
     }, [loadText]);
 
     const handleReset = async () => {
-        const scope = promptTab === 'monitor' ? 'prompt' : promptTab === 'progress' ? 'progress' : promptTab === 'agentmd' ? 'agentmd' : 'toolguide';
-        const res = await resetConfig(scope);
+        const res = await resetConfig(PROMPT_TAB_RESET_SCOPE[promptTab]);
         if (!res.ok) {
             push({ text: res.message ?? '恢复默认失败', kind: 'error' });
             return;
@@ -953,8 +972,8 @@ function PromptPanel({ state }: { state: CenterState | null }) {
     };
 
     const handleSave = async () => {
-        if (text === null || progressText === null || agentMdText === null || toolGuideText === null) return;
-        const err = await saveConfig(undefined, text, progressText, agentMdText, toolGuideText);
+        if (text === null || progressText === null || mergedText === null || agentMdText === null || toolGuideText === null) return;
+        const err = await saveConfig(undefined, text, progressText, mergedText, agentMdText, toolGuideText);
         setMsg(err ? `保存失败: ${err}` : '已保存（重启 center 后生效）');
         push({
             text: err ? `提示语保存失败：${err}` : '提示语已保存（重启 center 后生效）',
@@ -963,20 +982,40 @@ function PromptPanel({ state }: { state: CenterState | null }) {
     };
 
     const monitorTab = promptTab === 'monitor';
+    const progressTab = promptTab === 'progress';
+    const mergedTab = promptTab === 'merged';
     const toolGuideTab = promptTab === 'toolguide';
-    const value = monitorTab
-        ? (text ?? '')
-        : promptTab === 'progress'
-            ? (progressText ?? '')
-            : toolGuideTab
-                ? (toolGuideText ?? '')
-                : (agentMdText ?? '');
-    const ready = text !== null && progressText !== null && agentMdText !== null && toolGuideText !== null;
+
+    // tab → 编辑框内容 / 回写 setter / textarea id 三张表：加一个说明文档
+    // 只要在三张表里各补一行，不必再往条件链里塞分支。
+    const tabText: Record<PromptTab, string> = {
+        agentmd: agentMdText ?? '',
+        toolguide: toolGuideText ?? '',
+        monitor: text ?? '',
+        progress: progressText ?? '',
+        merged: mergedText ?? '',
+    };
+    const tabSetters: Record<PromptTab, (next: string) => void> = {
+        agentmd: setAgentMdText,
+        toolguide: setToolGuideText,
+        monitor: setText,
+        progress: setProgressText,
+        merged: setMergedText,
+    };
+    const tabTextareaIds: Record<PromptTab, string> = {
+        agentmd: 'agentmd-text',
+        toolguide: 'toolguide-text',
+        monitor: 'reminder-text',
+        progress: 'progress-text',
+        merged: 'merged-text',
+    };
+    const value = tabText[promptTab];
+    const ready =
+        text !== null && progressText !== null && mergedText !== null && agentMdText !== null && toolGuideText !== null;
 
     const usedPlaceholders = PLACEHOLDERS.filter((p) => value.includes(p.code));
 
-    const progressTab = promptTab === 'progress';
-    const textareaId = monitorTab ? 'reminder-text' : progressTab ? 'progress-text' : toolGuideTab ? 'toolguide-text' : 'agentmd-text';
+    const textareaId = tabTextareaIds[promptTab];
 
     return (
         <div>
@@ -1003,7 +1042,7 @@ function PromptPanel({ state }: { state: CenterState | null }) {
                 <HighlightedTextarea
                     id={textareaId}
                     value={value}
-                    onChange={monitorTab ? setText : progressTab ? setProgressText : toolGuideTab ? setToolGuideText : setAgentMdText}
+                    onChange={tabSetters[promptTab]}
                     rows={12}
                     placeholder={ready ? '' : '加载中…'}
                     disabled={!ready}
@@ -1014,6 +1053,8 @@ function PromptPanel({ state }: { state: CenterState | null }) {
                         '每个变量在文本框里都有独立的颜色和代号，可以重复使用，顺序不影响语义；变量命名沿用 Session Sheet 的字段风格，能对上的与 sheet 字段同名。统一的 boss 工具（以及文案里出现的旧别名）会自动以标签样式高亮，便于检查拼写。'
                     ) : progressTab ? (
                         '主会话距上次 progress 汇报超过设定间隔时，Center 按此文案向会话注入进度提醒。变量（如 %progressReportRemindMin、%progressPercent、%progressReportedAt、%currentTime）会被替换为实际值。boss 工具会自动以标签样式高亮。'
+                    ) : mergedTab ? (
+                        '「监工提示语」与「进度汇报提示语」的合并版：一条文案同时说清静默时长与进度检查，两套变量都可以用。当前没有提醒通道发送它，是给需要统一措辞时备用的文案。'
                     ) : toolGuideTab ? (
                         '这份文案是 Agent 侧统一的 boss 工具说明（含 action 参数契约：stop | progress | quiet）。保存后 Center 会在下次安装插件时把它写到各插件目录的 tool-guide.md，插件启动时读取作为工具说明——修改后需要重新安装 Agent 插件才会生效。'
                     ) : (
