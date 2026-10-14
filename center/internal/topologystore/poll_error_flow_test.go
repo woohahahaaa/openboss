@@ -10,14 +10,12 @@ import (
 
 // Poll-error debounce, driven through the shipped default canvas: one or two
 // consecutive query errors no longer flip a working session (a transient blip
-// must not kill a live session), and the third writes system_error — the
-// terminal state the existing grace eviction reclaims (stopGraceMin, no
-// activity), so a session whose owner eye never comes back is eventually
-// removed instead of lingering forever.
-//
-// This is the canvas-side answer to "fallback answers must not delete a
-// session": the reclaim is driven by the session's OWN unanswered polls, never
-// by another eye's "not found".
+// must not kill a live session), and the third writes the terminal `error`
+// state (with both poll-error streak fields reset) and leaves the poll list —
+// `error` is not in 查询请求常量, so the session is never polled again. That is
+// the canvas-side answer to "fallback answers must not delete a session": the
+// terminal state is driven by the session's OWN unanswered polls, never by
+// another eye's "not found".
 func TestBuiltinFlowPollErrorDebounce(t *testing.T) {
 	// Given — one working session whose owner never answers.
 	sh := sheet.New(5, nil)
@@ -25,13 +23,14 @@ func TestBuiltinFlowPollErrorDebounce(t *testing.T) {
 	defer base.SetRuntime(nil)
 	sh.EnsureNodeForHost("opencode", "h1", "E", nil)
 	base.EditSheet(base.SheetOption{Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "E", WriteField: "State", NewValue: "working", Mode: "writeThenRead"})
+	queries := 0
 	base.SetRuntime(&base.Runtime{
 		Sheet: sh,
 		QuerySession: func(_, _, sid string) (string, string, map[string]string) {
 			if sid == "E" {
-				return "error", "owner eye did not answer", nil
+				queries++
 			}
-			return "ok", "", nil
+			return "error", "owner eye did not answer", nil
 		},
 	})
 	eng, err := base.NewEngine(BuiltinDefaultFlow(), nodelogic.NodeRunner)
@@ -69,20 +68,30 @@ func TestBuiltinFlowPollErrorDebounce(t *testing.T) {
 	// When — the third error crosses the threshold.
 	cycle(1)
 
-	// Then — system_error.
-	if s := state(); s != "system_error" {
-		t.Fatalf("after 3 error cycles → %q, want system_error", s)
+	// Then — the terminal `error` state, with both streak fields reset so a
+	// session re-reported by its EYE starts counting from scratch.
+	if s := state(); s != "error" {
+		t.Fatalf("after 3 error cycles → %q, want error", s)
+	}
+	if n, _ := sh.Find("E"); n.PollErrorStreak != 0 || n.PollErrorStreakAt != 0 {
+		t.Fatalf("streaks after the error write = %d/%d, want 0/0", n.PollErrorStreak, n.PollErrorStreakAt)
+	}
+	if n, _ := sh.Find("E"); n.StateColor != "#868686" {
+		t.Fatalf("StateColor after the error write = %q, want #868686", n.StateColor)
+	}
+	if got := queries; got != 3 {
+		t.Fatalf("queries before the terminal state = %d, want 3", got)
 	}
 
-	// Then — the session lands in the terminal system_error state. The terminal
-	// grace (stopGraceMin, no activity) then evicts it — that eviction is the
-	// poller's WalkAndEnqueue path, covered by
-	// TestWalkAndEnqueueEvictsStaleErrorAndDeleted; the canvas itself only
-	// decides the state, which is what this test pins.
-	if s := state(); s != "system_error" {
-		t.Fatalf("after 3 error cycles → %q, want system_error", s)
+	// When — the next poll sweep runs.
+	cycle(1)
+
+	// Then — `error` is terminal and out of 查询请求常量: the session is not
+	// polled (and therefore never touched) again.
+	if got := queries; got != 3 {
+		t.Fatalf("queries after the terminal state = %d, want 3 (error must leave the poll list)", got)
 	}
-	if n, _ := sh.Find("E"); n.PollErrorStreak != 3 {
-		t.Fatalf("streak after threshold = %d, want 3", n.PollErrorStreak)
+	if s := state(); s != "error" {
+		t.Fatalf("after a further sweep → %q, want error (terminal)", s)
 	}
 }
