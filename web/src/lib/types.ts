@@ -204,7 +204,7 @@ export interface CenterState {
     /** Sheet node field metadata from Center: group (column order) + remark
      *  (header tooltip) for every field of the raw session sheet. */
     sheetFields?: SheetFieldMeta[];
-    /** 特殊状态标记（系统设置）：四份分号分隔的状态清单，会话列表按清单判定
+    /** 特殊 state 标记（系统设置）：四份分号分隔的状态清单，会话列表按清单判定
      *  显示。缺省（旧 Center 未下发）时走 DEFAULT_STATUS_* 常量。 */
     progressDisplayStates?: string;
     quietCountdownHiddenStates?: string;
@@ -274,7 +274,7 @@ export function statusLabel(n: SheetNode): string {
     return n.state;
 }
 
-// --- 特殊状态标记 (system settings → 特殊状态标记) --------------------------
+// --- 特殊 state 标记 (system settings → 特殊 state 标记) --------------------------
 // 会话列表的两条显示判定与 Agent 状态灯/会话计数过去看 stateColor（画布写入的
 // 颜色：绿=活、橙=sick、红=错误）。颜色只是「显示兜底」，判定改读这四份状态
 // 清单：清单命中与否由状态名决定，颜色怎么改都不影响这些判断。
@@ -344,7 +344,7 @@ export function resolveStatusDisplay(
 }
 
 /** Total / working / sick counts for an agent's session snapshot. working and
- *  sick are read from the 特殊状态标记 lists (never from stateColor): a state
+ *  sick are read from the 特殊 state 标记 lists (never from stateColor): a state
  *  in progressStates counts as working, a state in abnormalStates counts as
  *  sick; every other state counts only in the total. */
 export function sessionCensus(
@@ -361,7 +361,7 @@ export function sessionCensus(
 }
 
 /** One-line status dot for an agent, aggregated from the sessions' states via
- *  the 特殊状态标记 lists: red when any session's state is in errorStates,
+ *  the 特殊 state 标记 lists: red when any session's state is in errorStates,
  *  green when any is in progressStates (and none is an error), gray
  *  otherwise. Never derived from stateColor. */
 export function agentTone(
@@ -398,7 +398,7 @@ export interface MetaLineParts {
 /**
  * Status line split for rendering. A progress segment (dot-matrix bar +
  * countdown) replaces the state word while the agent reports progress: the
- * segment only appears for sessions whose state is in the 特殊状态标记
+ * segment only appears for sessions whose state is in the 特殊 state 标记
  * 「有任务进度数据时优先显示进度的状态」list AND that carry fresh progress data
  * (progressReportedAt + remainingSeconds). Any other state falls back to the
  * plain status line. The tail's 「已 X/N 无输出」countdown is omitted for states

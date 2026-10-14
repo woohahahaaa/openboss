@@ -23,7 +23,7 @@ export interface ConfigSnapshot {
      *  the installed plugins still teach the old tool description. */
     toolGuideStale?: boolean;
     toolGuideInstalledAt?: number;
-    /** 特殊状态标记的四份状态清单（分号分隔；空串 = 显式空清单）。 */
+    /** 特殊 state 标记的四份状态清单（分号分隔；空串 = 显式空清单）。 */
     progressDisplayStates?: string;
     quietCountdownHiddenStates?: string;
     abnormalStates?: string;
@@ -89,7 +89,7 @@ export async function saveConfig(
 }
 
 /**
- * POST /api/config — persists the 特殊状态标记 lists (system settings → 特殊
+ * POST /api/config — persists the 特殊 state 标记 lists (system settings → 特殊
  * 状态标记). Returns null on success, or the server's message on failure: the
  * backend validates every list (semicolon-separated state names) and answers
  * 400 with a human-readable text that is shown as-is in the settings page.

@@ -108,7 +108,7 @@ function AppInner() {
     const isMobile = useIsMobile();
 
     const agents = useMemo(() => listAgents(state), [state]);
-    // 特殊状态标记：进度段/静默倒计时/计数/状态灯共用同一份判定清单（随
+    // 特殊 state 标记：进度段/静默倒计时/计数/状态灯共用同一份判定清单（随
     // /api/state 每秒轮询更新，改设置即时生效）。
     const statusDisplay = useMemo(() => resolveStatusDisplay(state), [state]);
     // 侧边栏「插件有更新」：轮询每个 eye 的已安装版本 vs 库内版本。

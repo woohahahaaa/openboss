@@ -1299,7 +1299,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				"toolGuideText":        cfg.ToolGuideText,
 				"toolGuideStale":       toolGuideStale,
 				"toolGuideInstalledAt": toolGuideAt,
-				// 特殊状态标记的四份状态清单（会话列表按清单判定显示）。
+				// 特殊 state 标记的四份状态清单（会话列表按清单判定显示）。
 				"progressDisplayStates":      cfg.ProgressDisplayStates,
 				"quietCountdownHiddenStates": cfg.QuietCountdownHiddenStates,
 				"abnormalStates":             cfg.AbnormalStates,
@@ -1367,7 +1367,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			if req.ToolGuideText != nil {
 				loaded.ToolGuideText = *req.ToolGuideText
 			}
-			// 特殊状态标记：先校验状态名再落盘（分号分隔、去空白、空清单
+			// 特殊 state 标记：先校验状态名再落盘（分号分隔、去空白、空清单
 			// 表示「没有状态命中」）。校验失败原样回 400 + 文案，设置页直接显示。
 			lists := []struct {
 				label string
@@ -2526,7 +2526,7 @@ func sessionTestLogHandler(dl *debuglog.Log, sh *sheet.Sheet, reminderLimit int)
 }
 
 // registerStateHandler wires GET /api/state. displayCfg returns the live
-// 特殊状态标记 state lists (progress/quiet/abnormal/error) so the session list
+// 特殊 state 标记 state lists (progress/quiet/abnormal/error) so the session list
 // follows a settings change within one poll (1s) instead of a page reload.
 func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64, amd *agentMdStore, reg *agentregistry.Registry, scanRoot string, displayCfg func() (progress, quiet, abnormal, bad string)) {
 	ws.RegisterHandler("/api/state", func(w http.ResponseWriter, r *http.Request) {

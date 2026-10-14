@@ -119,7 +119,7 @@ export function SessionTree({
      *  session-detail modal so the sub-function panel can read that agent's
      *  plugin capabilities. */
     agent?: string;
-    /** 特殊状态标记：进度段/静默倒计时的判定清单（缺省走 shipped 默认）。 */
+    /** 特殊 state 标记：进度段/静默倒计时的判定清单（缺省走 shipped 默认）。 */
     statusDisplay?: StatusDisplayConfig;
 }) {
     const [editing, setEditing] = useState<SheetNode | null>(null);

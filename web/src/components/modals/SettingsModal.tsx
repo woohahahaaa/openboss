@@ -38,7 +38,7 @@ type Tab = 'center' | 'prompt' | 'specialStates' | 'pairing' | 'pluginTest';
 const TABS: { id: Tab; label: string }[] = [
     { id: 'center', label: 'OpenBoss Center' },
     { id: 'prompt', label: '提示语' },
-    { id: 'specialStates', label: '特殊状态标记' },
+    { id: 'specialStates', label: '特殊 state 标记' },
     { id: 'pairing', label: '配对支持' },
     { id: 'pluginTest', label: '测试记录' },
 ];
@@ -775,7 +775,7 @@ function HighlightedTextarea({
     );
 }
 
-// --- 特殊状态标记 -----------------------------------------------------------
+// --- 特殊 state 标记 -----------------------------------------------------------
 // 会话列表/计数/状态灯的判定改读状态清单（不再看画布写入的 stateColor）：
 // 四份清单在这里编辑，保存后随 /api/state 的 1s 轮询即时生效——不用重启
 // Center，也不用刷新页面。
@@ -846,15 +846,15 @@ function SpecialStatesPanel() {
         setMsg(err ? `保存失败: ${err}` : '已保存（会话列表立即生效）');
         push({
             text: err
-                ? `特殊状态标记保存失败：${err}`
-                : '特殊状态标记已保存（会话列表立即生效）',
+                ? `特殊 state 标记保存失败：${err}`
+                : '特殊 state 标记已保存（会话列表立即生效）',
             kind: err ? 'error' : 'success',
         });
     };
 
     return (
         <div>
-            <div className="wg-section-title">特殊状态标记</div>
+            <div className="wg-section-title">特殊 state 标记</div>
             <div className="wg-help">
                 会话列表的进度段与静默倒计时、会话计数的 working/sick，以及 Agent
                 状态灯，都按状态清单判定，不再依赖画布写入的状态颜色。每份清单用分号分隔状态名（如
