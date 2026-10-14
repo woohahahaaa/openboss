@@ -70,6 +70,11 @@ export type TriggerFlowNode = Node<TriggerData & Record<string, unknown>, 'trigg
 const accentRing = 'border-white bg-card';
 const accentHead = 'bg-card';
 const accentText = 'text-foreground/80';
+// 卡片头部的蓝色点缀（图标圆底板 + 「触发器」徽标底板共用这两个常量）：绿色已被
+// foreach 容器占用，避免撞色。换色只改这两行——例如换绿 = 'bg-emerald-400/15' +
+// 'text-emerald-300'。
+const accentChipBg = 'bg-blue-400/15';
+const accentChipText = 'text-blue-300';
 // 端口 handle：贴卡片左/右边框；实线中性口（编组的虚线灰口才是容器通用形态）。
 const handleCls =
     '!size-3 !rounded-full !border-2 !border-solid !border-primary !bg-background nodrag';
@@ -114,14 +119,17 @@ export function TriggerNode({ data, selected, id }: NodeProps<TriggerFlowNode>) 
         >
             <CardHeader className={cn('grid-cols-[minmax(0,1fr)] gap-0 rounded-t-xl px-3 py-2', accentHead)}>
                 <div className="flex min-w-0 items-center gap-2">
-                    <span aria-hidden="true" className={cn('inline-flex size-4 shrink-0 items-center justify-center rounded-full', 'bg-muted')}>
+                    <span aria-hidden="true" className={cn('inline-flex size-4 shrink-0 items-center justify-center rounded-full', accentChipBg)}>
                         {isTimer ? (
-                            <Clock className="size-2.5 text-muted-foreground" aria-hidden="true" />
+                            <Clock className={cn('size-2.5', accentChipText)} aria-hidden="true" />
                         ) : (
-                            <Zap className="size-2.5 text-muted-foreground" aria-hidden="true" />
+                            <Zap className={cn('size-2.5', accentChipText)} aria-hidden="true" />
                         )}
                     </span>
-                    <span className="shrink-0 rounded bg-muted px-1 py-px font-mono text-[9px] font-semibold text-muted-foreground" title="触发器容器：工作流的根">
+                    <span
+                        className={cn('shrink-0 rounded px-1 py-px font-mono text-[9px] font-semibold', accentChipBg, accentChipText)}
+                        title="触发器容器：工作流的根"
+                    >
                         触发器
                     </span>
                     {editingTitle ? (
