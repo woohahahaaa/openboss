@@ -272,7 +272,8 @@ function sessionModel(model: unknown): string | undefined {
  *  and can never be claimed by a foreign workspace. `projectName` is the
  *  human-readable name Center shows beside the opaque project key: the caller
  *  passes the host's own project name when it has one, otherwise the basename
- *  of the project path is used. */
+ *  of the project path is used. Callers must pass the SESSION's own directory
+ *  as `project`, never the answering instance's (see pinProject). */
 function withProject(
   session: OCSession,
   project: string | undefined,
@@ -287,6 +288,27 @@ function withProject(
     project: project || NO_PROJECT,
     ...(name !== "" ? { projectName: name } : {}),
   };
+}
+
+/** The session's OWN host directory from its raw host record ("" when the host
+ *  exposes none). This is the session's own fact: one opencode process can
+ *  serve several project slots and any slot may answer a poll, so the
+ *  answering instance's directory is never a substitute when the record
+ *  carries the session's own. Two runtime shapes are accepted: the SDK
+ *  Session's top-level `directory` and opencode 2.x's `location.directory`. */
+export function sessionDirectoryOf(raw: unknown): string {
+  const rec = asRecord(raw);
+  if (rec === undefined) return "";
+  const direct = stringOf(rec.directory);
+  if (direct !== undefined) return direct;
+  return stringOf(asRecord(rec.location)?.directory) ?? "";
+}
+
+/** The session's OWN host project id from its raw host record ("" when the
+ *  host exposes none). Compared against this instance's project id to tell an
+ *  owned session from a sibling slot's before stamping a project name. */
+export function sessionProjectIDOf(raw: unknown): string {
+  return stringOf(asRecord(raw)?.projectID) ?? "";
 }
 
 /** The host's human-readable project name: opencode's own project name when it
@@ -481,6 +503,35 @@ export class CtxOpenCodeAdapter implements OpenCodeAdapter {
     return typeof id === "string" ? id : "";
   }
 
+  /** Directories this instance legitimately owns: its loaded directory and its
+   *  project worktree (when the host exposes one). Used only for records that
+   *  carry no project id of their own. */
+  private ownDirectories(): string[] {
+    const dirs: string[] = [];
+    if (this.directory !== "") dirs.push(this.directory);
+    const worktree = this.ctx.location?.project?.worktree;
+    if (typeof worktree === "string" && worktree !== "" && worktree !== this.directory) {
+      dirs.push(worktree);
+    }
+    return dirs;
+  }
+
+  /** Pin a session to its OWN host directory: the project key and the display
+   *  name must follow the session, never the answering eye slot. This
+   *  instance's own project name is authoritative only for sessions that
+   *  really belong to it (their own project id matches, or — for records
+   *  without one — they live in this instance's directory/worktree); a sibling
+   *  slot's session is named from its own directory instead, so a same-process
+   *  fallback answer can never relabel it with another project's name. A record
+   *  without its own directory (legacy host) keeps the old behaviour: the
+   *  instance directory and its project name. */
+  private pinProject(session: OCSession, ownDirectory: string, ownProjectID: string): OCSession {
+    if (ownDirectory === "") return withProject(session, this.directory, this.projectName);
+    const owned =
+      ownProjectID !== "" ? ownProjectID === this.ownProjectID() : this.ownDirectories().includes(ownDirectory);
+    return withProject(session, ownDirectory, owned ? this.projectName : undefined);
+  }
+
   /** Whether this plugin instance owns the session: the session's own host
    *  project id equals this instance's project. The host broadcasts every
    *  session's events to every plugin instance, so only the owning instance
@@ -519,11 +570,15 @@ export class CtxOpenCodeAdapter implements OpenCodeAdapter {
       case "session.created":
       case "session.updated": {
         const data = info ?? props;
-        const mapped = withProject(toOCSession(data), this.directory, this.projectName);
+        const mapped = this.pinProject(
+          toOCSession(data),
+          sessionDirectoryOf(data),
+          sessionProjectIDOf(data),
+        );
         if (mapped.id !== "") {
           this.sessions.set(mapped.id, mapped);
-          const projectID = stringOf(asRecord(data)?.projectID);
-          if (projectID !== undefined) this.sessionProject.set(mapped.id, projectID);
+          const projectID = sessionProjectIDOf(data);
+          if (projectID !== "") this.sessionProject.set(mapped.id, projectID);
         }
         return;
       }
@@ -547,7 +602,9 @@ export class CtxOpenCodeAdapter implements OpenCodeAdapter {
       try {
         const res = unwrapData(await list.call(this.ctx.session, { directory: this.directory }));
         if (Array.isArray(res) && res.length > 0) {
-          return res.map((s) => withProject(toOCSession(s), this.directory, this.projectName));
+          return res.map((s) =>
+            this.pinProject(toOCSession(s), sessionDirectoryOf(s), sessionProjectIDOf(s)),
+          );
         }
       } catch {
         // Fall through to the registry: a host without a list method, or one
@@ -561,7 +618,13 @@ export class CtxOpenCodeAdapter implements OpenCodeAdapter {
     let session: OCSession | undefined;
     try {
       const res = unwrapData(await this.ctx.session?.get?.({ sessionID: id }));
-      if (res !== undefined && res !== null) session = withProject(toOCSession(res), this.directory, this.projectName);
+      if (res !== undefined && res !== null) {
+        session = this.pinProject(
+          toOCSession(res),
+          sessionDirectoryOf(res),
+          sessionProjectIDOf(res),
+        );
+      }
     } catch (err) {
       if (!isNotFound(err)) throw err;
     }

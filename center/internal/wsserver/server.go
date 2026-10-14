@@ -3396,13 +3396,28 @@ func (s *Server) RequestSessionGetForHost(ctx context.Context, host, agent, id s
 // only differs by project slot, so its null is not authoritative either.
 // Those answers surface as ErrOwnerUnreachable so the caller keeps the
 // session's state and retries later.
+//
+// A non-owner answer that DOES carry a session is usable for delivery, but its
+// project facts are dropped: the responder may be a same-process eye of another
+// project slot, and its idea of the session's project is that slot's, not the
+// session's own. The sheet keeps the session's own project (the drawn poll
+// chain writes Project only when the answer carries one), so a fallback answer
+// can never re-group a session under a foreign project.
 func (s *Server) sessionAnswer(sessionID, answeringEyeID, ownerEyeID string, env protocol.Envelope) (*protocol.OCSession, error) {
 	session, err := decodeSessionGetEnv(env)
 	if err != nil {
 		return nil, err
 	}
-	if session == nil && ownerEyeID != "" && (answeringEyeID != ownerEyeID || s.isFallbackSessionEye(sessionID)) {
-		return nil, ErrOwnerUnreachable
+	nonOwner := ownerEyeID != "" && (answeringEyeID != ownerEyeID || s.isFallbackSessionEye(sessionID))
+	if session == nil {
+		if nonOwner {
+			return nil, ErrOwnerUnreachable
+		}
+		return nil, nil
+	}
+	if nonOwner {
+		session.Project = ""
+		session.ProjectName = ""
 	}
 	return session, nil
 }

@@ -60,6 +60,10 @@ export type FlatNode =
 // 跨项目子会话跟真实父走（按根祖先的项目归组）。有项目的会话整体下移一级
 // （项目行 = 一级，根会话 = 二级，子会话 = 三级…）；没 projectName 的会话
 // 不分组、保持原层级，排在分组之后。项目行是合成行，不参与点击/编辑。
+//
+// 归属只认会话自己的字段：分组键 = 该会话自己的 projectID，标签 = 自己的
+// projectName（EYE 没报名字时按自己的项目路径取 basename 兜底）——绝不因为
+// 别的会话或别的 eye 槽位而改变一个会话的归属。
 export function flattenTree(nodes: SheetNode[]): FlatNode[] {
     const parentOf = parentOfMap(nodes);
     const present = new Set<string>();
@@ -98,12 +102,12 @@ export function flattenTree(nodes: SheetNode[]): FlatNode[] {
     const groups = new Map<string, { label: string; members: SheetNode[] }>();
     const ungrouped: SheetNode[] = [];
     for (const root of roots) {
-        const label = (root.projectName ?? '').trim();
+        const rawKey = (root.projectID ?? '').trim();
+        const label = (root.projectName ?? '').trim() || projectNameFromKey(rawKey);
         if (label === '') {
             ungrouped.push(root);
             continue;
         }
-        const rawKey = (root.projectID ?? '').trim();
         const key = rawKey === '' || rawKey === '-1' ? label : rawKey;
         const g = groups.get(key);
         if (g) g.members.push(root);
@@ -128,6 +132,16 @@ export function flattenTree(nodes: SheetNode[]): FlatNode[] {
         walk(n, 0);
     }
     return out;
+}
+
+/** 项目行标签的兜底：EYE 没报项目名时，按项目键（会话自己的目录）取 basename，
+ *  让会话仍归到自己目录那一组。不是路径（空 / 无项目哨兵 "-1" / 哈希）返回空
+ *  ——宁可保持不分组，也不凭空造名字。 */
+export function projectNameFromKey(key: string): string {
+    const trimmed = key.trim().replace(/[\\/]+$/, '');
+    if (trimmed === '' || trimmed === '-1') return '';
+    const i = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+    return i >= 0 ? trimmed.slice(i + 1) : '';
 }
 
 // --- 竖线（trunk）几何 ------------------------------------------------------

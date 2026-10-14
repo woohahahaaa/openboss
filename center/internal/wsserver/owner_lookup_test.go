@@ -194,6 +194,122 @@ func TestFallbackBoundOwnerNullIsNotAuthoritative(t *testing.T) {
 	}
 }
 
+// TestFallbackBoundOwnerFoundKeepsSessionDropsProject pins that a FOUND answer
+// from a same-process fallback eye is usable for delivery but never rewrites
+// the session's project attribution: the fallback slot answers with its OWN
+// directory as the session's project (an eye that does not own the session can
+// only know its own), and Center must drop those facts so the sheet keeps the
+// session's own project instead of re-grouping it under the fallback slot.
+func TestFallbackBoundOwnerFoundKeepsSessionDropsProject(t *testing.T) {
+	var mu sync.Mutex
+	binding := "test-host_100_5"
+	s := New(Config{
+		SessionEye: func(sessionID string) string {
+			if sessionID != "S1" {
+				return ""
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			return binding
+		},
+		OnSessionEye: func(sessionID, eyeID string) {
+			if sessionID != "S1" {
+				return
+			}
+			mu.Lock()
+			binding = eyeID
+			mu.Unlock()
+		},
+	})
+	s.sleep = func(time.Duration) {}
+	wsSlot := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", HostID: protocol.HostID(testStampedHost), EyeProcessId: 100, ParentProcessId: 9000, Directory: "/b", EyeInstanceID: "slot", EyeID: "test-host_100_9"})
+	if !selectTestEye(s, "opencode", 100) {
+		t.Fatal("selection failed")
+	}
+
+	result := make(chan *protocol.OCSession, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		sess, err := s.RequestSessionGetForHost(context.Background(), testStampedHost, "opencode", "S1")
+		if err != nil {
+			errCh <- err
+			return
+		}
+		result <- sess
+	}()
+
+	env := readFrame(t, wsSlot, "fallback poll")
+	if env.Type != protocol.FrameOCSessionGet {
+		t.Fatalf("frame type = %q, want oc.session.get", env.Type)
+	}
+	registerOCSessionGetAck(t, wsSlot, env, &protocol.OCSession{
+		ID:          "S1",
+		Title:       "你好问候",
+		Model:       "p/m",
+		Project:     "/b",
+		ProjectName: "b",
+	})
+
+	select {
+	case sess := <-result:
+		if sess == nil || sess.ID != "S1" {
+			t.Fatalf("session = %+v, want S1 from the fallback eye", sess)
+		}
+		if sess.Project != "" || sess.ProjectName != "" {
+			t.Fatalf("fallback answer kept project facts: project=%q projectName=%q, want both dropped", sess.Project, sess.ProjectName)
+		}
+		if sess.Title != "你好问候" || sess.Model != "p/m" {
+			t.Fatalf("delivery facts must survive: %+v", sess)
+		}
+	case err := <-errCh:
+		t.Fatalf("RequestSessionGetForHost: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("poll did not settle")
+	}
+	if !s.isFallbackSessionEye("S1") {
+		t.Fatal("fallback binding was not marked as a guess")
+	}
+}
+
+// TestOwnerAnswerKeepsProjectFacts pins the other half: when the recorded owner
+// itself answers, its project facts are the session's own and must pass through.
+func TestOwnerAnswerKeepsProjectFacts(t *testing.T) {
+	s := New(Config{
+		SessionEye: func(sessionID string) string {
+			if sessionID != "S1" {
+				return ""
+			}
+			return "test-host_100_9"
+		},
+	})
+	wsOwner := mustRegisterEye(t, s, protocol.RegisterPayload{Agent: "opencode", HostID: protocol.HostID(testStampedHost), EyeProcessId: 100, ParentProcessId: 9000, Directory: "/a", EyeInstanceID: "owner", EyeID: "test-host_100_9"})
+	if !selectTestEye(s, "opencode", 100) {
+		t.Fatal("selection failed")
+	}
+
+	result := make(chan *protocol.OCSession, 1)
+	go func() {
+		sess, _ := s.RequestSessionGetForHost(context.Background(), testStampedHost, "opencode", "S1")
+		result <- sess
+	}()
+
+	env := readFrame(t, wsOwner, "owner poll")
+	registerOCSessionGetAck(t, wsOwner, env, &protocol.OCSession{
+		ID:          "S1",
+		Project:     "/a",
+		ProjectName: "a",
+	})
+
+	select {
+	case sess := <-result:
+		if sess == nil || sess.Project != "/a" || sess.ProjectName != "a" {
+			t.Fatalf("owner answer lost project facts: %+v", sess)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("poll did not settle")
+	}
+}
+
 // TestRecordedEyeLookupMatchesSlotWithUnderscores pins the same-process match
 // when the recorded project slot itself contains underscores: the eyeID cannot
 // be split by its last "_", so the prefix must come from the candidate's

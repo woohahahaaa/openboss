@@ -259,6 +259,105 @@ describe("CtxOpenCodeAdapter V2 projectName", () => {
   });
 });
 
+// One opencode process serves several project slots, and the host broadcasts
+// every session's events to every slot, so any slot can be asked to poll any
+// session. The answer must carry the SESSION's own directory/name — never the
+// answering slot's — or Center's project attribution (and its UI grouping)
+// flips to whichever slot happened to answer.
+describe("CtxOpenCodeAdapter own-directory pinning", () => {
+  function adapterWithSession(
+    session: Record<string, unknown>,
+    location: unknown,
+    directory: string,
+  ) {
+    const ctx = {
+      session: {
+        get: async () => ({ data: session }),
+        list: async () => ({ data: [session] }),
+        context: async () => ({ data: [] }),
+      },
+      location,
+    };
+    return new CtxOpenCodeAdapter(ctx, directory);
+  }
+
+  test("a sibling slot's poll answer carries the session's own directory and name", async () => {
+    const adapter = adapterWithSession(
+      {
+        id: "ses_1",
+        projectID: "other-prj",
+        // opencode 2.x runtime shape: the session's own directory is
+        // location.directory (the SDK type's top-level directory is also read).
+        location: { directory: "/other/chats/session-abc" },
+        title: "你好问候",
+        time: { created: 1 },
+      },
+      { directory: "/work/wocanvas", project: { id: "wocanvas-prj", name: "wocanvas" } },
+      "/work/wocanvas",
+    );
+    const oc = await adapter.getSession("ses_1");
+    expect(oc?.project).toBe("/other/chats/session-abc");
+    expect(oc?.projectName).toBe("session-abc");
+    expect(await adapter.isSessionOwned("ses_1")).toBe(false);
+    const [listed] = await adapter.listSessions();
+    expect(listed?.project).toBe("/other/chats/session-abc");
+    expect(listed?.projectName).toBe("session-abc");
+  });
+
+  test("an owned session keeps this instance's project name", async () => {
+    const adapter = adapterWithSession(
+      { id: "ses_1", projectID: "prj", directory: "/work/foo", title: "T", time: { created: 1 } },
+      { directory: "/work/foo", project: { id: "prj", name: "Foo Project" } },
+      "/work/foo",
+    );
+    const oc = await adapter.getSession("ses_1");
+    expect(oc?.project).toBe("/work/foo");
+    expect(oc?.projectName).toBe("Foo Project");
+    expect(await adapter.isSessionOwned("ses_1")).toBe(true);
+  });
+
+  test("a session inside this instance's project worktree keeps the project name", async () => {
+    const adapter = adapterWithSession(
+      { id: "ses_1", projectID: "prj", directory: "/work/foo/sub", title: "T", time: { created: 1 } },
+      { directory: "/work/foo", project: { id: "prj", worktree: "/work/foo", name: "Foo Project" } },
+      "/work/foo",
+    );
+    const oc = await adapter.getSession("ses_1");
+    expect(oc?.project).toBe("/work/foo/sub");
+    expect(oc?.projectName).toBe("Foo Project");
+  });
+
+  test("a record without its own directory keeps the legacy instance pin", async () => {
+    const adapter = adapterWithSession(
+      { id: "ses_1", title: "T", time: { created: 1 } },
+      { directory: "/work/foo", project: { id: "prj", name: "Foo Project" } },
+      "/work/foo",
+    );
+    const oc = await adapter.getSession("ses_1");
+    expect(oc?.project).toBe("/work/foo");
+    expect(oc?.projectName).toBe("Foo Project");
+  });
+
+  test("the event registry pins a foreign session to its own directory too", async () => {
+    const adapter = new CtxOpenCodeAdapter({}, "/work/wocanvas");
+    adapter.noteEvent({
+      id: "evt1",
+      type: "session.created",
+      data: {
+        id: "ses_1",
+        sessionID: "ses_1",
+        title: "你好问候",
+        projectID: "other-prj",
+        location: { directory: "/other/chats/session-abc" },
+        time: { created: 1 },
+      },
+    });
+    const [listed] = await adapter.listSessions();
+    expect(listed?.project).toBe("/other/chats/session-abc");
+    expect(listed?.projectName).toBe("session-abc");
+  });
+});
+
 describe("CtxOpenCodeAdapter V2 events", () => {  test("registry captures raw session.created and tracks status", async () => {
     const adapter = new CtxOpenCodeAdapter({}, "/dir");
     adapter.noteEvent({

@@ -1019,6 +1019,18 @@ function withProject(session, project, projectName) {
     ...name !== "" ? { projectName: name } : {}
   };
 }
+function sessionDirectoryOf(raw) {
+  const rec = asRecord2(raw);
+  if (rec === undefined)
+    return "";
+  const direct = stringOf(rec.directory);
+  if (direct !== undefined)
+    return direct;
+  return stringOf(asRecord2(rec.location)?.directory) ?? "";
+}
+function sessionProjectIDOf(raw) {
+  return stringOf(asRecord2(raw)?.projectID) ?? "";
+}
 function projectNameOf(loc) {
   const project = loc?.project;
   const named = project?.name;
@@ -1130,6 +1142,22 @@ class CtxOpenCodeAdapter {
     const id = this.ctx.location?.project?.id;
     return typeof id === "string" ? id : "";
   }
+  ownDirectories() {
+    const dirs = [];
+    if (this.directory !== "")
+      dirs.push(this.directory);
+    const worktree = this.ctx.location?.project?.worktree;
+    if (typeof worktree === "string" && worktree !== "" && worktree !== this.directory) {
+      dirs.push(worktree);
+    }
+    return dirs;
+  }
+  pinProject(session, ownDirectory, ownProjectID) {
+    if (ownDirectory === "")
+      return withProject(session, this.directory, this.projectName);
+    const owned = ownProjectID !== "" ? ownProjectID === this.ownProjectID() : this.ownDirectories().includes(ownDirectory);
+    return withProject(session, ownDirectory, owned ? this.projectName : undefined);
+  }
   async isSessionOwned(id) {
     const own = this.ownProjectID();
     if (own === "" || id === "")
@@ -1161,11 +1189,11 @@ class CtxOpenCodeAdapter {
       case "session.created":
       case "session.updated": {
         const data = info ?? props;
-        const mapped = withProject(toOCSession(data), this.directory, this.projectName);
+        const mapped = this.pinProject(toOCSession(data), sessionDirectoryOf(data), sessionProjectIDOf(data));
         if (mapped.id !== "") {
           this.sessions.set(mapped.id, mapped);
-          const projectID = stringOf(asRecord2(data)?.projectID);
-          if (projectID !== undefined)
+          const projectID = sessionProjectIDOf(data);
+          if (projectID !== "")
             this.sessionProject.set(mapped.id, projectID);
         }
         return;
@@ -1191,7 +1219,7 @@ class CtxOpenCodeAdapter {
       try {
         const res = unwrapData(await list.call(this.ctx.session, { directory: this.directory }));
         if (Array.isArray(res) && res.length > 0) {
-          return res.map((s) => withProject(toOCSession(s), this.directory, this.projectName));
+          return res.map((s) => this.pinProject(toOCSession(s), sessionDirectoryOf(s), sessionProjectIDOf(s)));
         }
       } catch {}
     }
@@ -1201,8 +1229,9 @@ class CtxOpenCodeAdapter {
     let session;
     try {
       const res = unwrapData(await this.ctx.session?.get?.({ sessionID: id }));
-      if (res !== undefined && res !== null)
-        session = withProject(toOCSession(res), this.directory, this.projectName);
+      if (res !== undefined && res !== null) {
+        session = this.pinProject(toOCSession(res), sessionDirectoryOf(res), sessionProjectIDOf(res));
+      }
     } catch (err) {
       if (!isNotFound(err))
         throw err;
@@ -2934,7 +2963,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.35";
+var EYE_VERSION = "0.2.36";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [
