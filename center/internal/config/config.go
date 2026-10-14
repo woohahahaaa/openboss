@@ -127,9 +127,10 @@ type Config struct {
 	ReminderText string `json:"reminderText"`
 	// ProgressReportText is the progress-report prompt sent to the main
 	// session's eye when the remind interval elapses without a new report.
-	// Placeholders: %progressReportRemindMin (alias %min), %progressPercent
-	// (alias %last_pct), %progressReportedAt (alias %last_at) and
-	// %currentTime (alias %now).
+	// Placeholders: %progressReportedAgo (the actual unreported duration, a
+	// self-contained phrase: "for 23 minutes" / "yet"), %progressReportRemindMin
+	// (alias %min), %progressPercent (alias %last_pct), %progressReportedAt
+	// (alias %last_at) and %currentTime (alias %now).
 	ProgressReportText string `json:"progressReportText"`
 	// MergedReminderText is the merged wording of ReminderText and
 	// ProgressReportText: one body that reads correctly for both the quiet
