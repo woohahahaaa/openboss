@@ -1,6 +1,7 @@
 // 反复活冷冻（freezing）端到端回归：Freezing 仍是画布字段——终态写入值把
 // 它置 5（停止/暂停契约），入口 1「判断是否冷冻（入口门）」拦下冷冻期间的
-// agent 活动（工具调用/文本输出），用户消息不受影响；两处静默门限读
+// agent 工具调用，用户消息不受影响；agent 文字输出不再经过入口门，直接走
+// 「刷新活动（不复活）」只刷新字段、绝不写 State；两处静默门限读
 // Freezing = 0。每秒递减不再由画布做：sheet 服务内建 sweep（SweepFreezing）
 // 把 Freezing > 0 的行每秒减 1，到 0 停手，重启从持久化值续跑（单测见
 // internal/sheet）。Go 侧不再有按状态名预筛的反复活闸门（已删除，改由画布
@@ -52,9 +53,10 @@ func entry1Engine(t *testing.T) *base.Engine {
 	return eng
 }
 
-// TestBuiltinFlowFreezingGate 入口 1 的反复活矩阵：冷冻中只有真实用户消息
-// 能复活会话；工具调用与 agent 文本被「判断是否冷冻」拦下；未冷冻时工具
-// 调用照常复活。
+// TestBuiltinFlowFreezingGate 入口 1 的反复活矩阵：agent 文字输出一律不复活
+// （走「刷新活动（不复活）」，只刷新字段、绝不写 State）；工具调用在冷冻中
+// 被「判断是否冷冻（入口门）」拦下、未冷冻照常复活（真实活动）；真实用户
+// 消息永远复活（绕过入口门）。
 func TestBuiltinFlowFreezingGate(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -66,6 +68,8 @@ func TestBuiltinFlowFreezingGate(t *testing.T) {
 		{"frozen user message revives", "user_text_input", 5, "working"},
 		{"unfrozen tool call revives", "agent_tool_call", 0, "working"},
 		{"frozen agent text stays stopped", "agent_text_output", 2, "stopped"},
+		{"unfrozen agent text stays stopped", "agent_text_output", 0, "stopped"},
+		{"unfrozen user message revives", "user_text_input", 0, "working"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -92,6 +96,71 @@ func TestBuiltinFlowFreezingGate(t *testing.T) {
 				t.Fatalf("State = %q, want %q", n.State, tc.want)
 			}
 		})
+	}
+}
+
+// TestBuiltinFlowTextOutputRefreshesWithoutReviving：agent_text_output 对
+// 已停会话只刷新字段（LastValidAt / ReminderedCount / SessionName / Model），
+// State 与 StateColor 原样保留——「boss_stop 之后 agent 输出文字又把会话写回
+// working」的回归钉在这里（agent_text_output 不再进复活链）。
+func TestBuiltinFlowTextOutputRefreshesWithoutReviving(t *testing.T) {
+	sh := newFreezeSheet(t)
+	sh.EnsureNodeForHost("opencode", "h1", "S", nil)
+	old := time.Now().Unix() - 100
+	base.EditSheet(base.SheetOption{
+		Sheet: "会话活动表", SheetID: "t", KeyField: "sessionID", KeyValue: "S",
+		WriteField: "State;StateColor;LastValidAt;ReminderedCount;SessionName",
+		NewValue:   fmt.Sprintf("stopped;#f07900;%d;3;旧标题", old),
+		Mode:       "writeThenRead",
+	})
+
+	eng := entry1Engine(t)
+	if err := eng.Run(map[string]any{
+		"sessionID": "S", "eventType": "agent_text_output",
+		"agent": "opencode", "host": "h1",
+		"sessionName": "新标题", "model": "m1",
+	}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	n, ok := sh.Find("S")
+	if !ok {
+		t.Fatal("session row disappeared")
+	}
+	if n.State != "stopped" || n.StateColor != "#f07900" {
+		t.Fatalf("文字输出不许写回状态: State=%q StateColor=%q, want stopped/#f07900", n.State, n.StateColor)
+	}
+	if n.LastValidAt <= old {
+		t.Fatalf("文字输出应刷新活动时间: LastValidAt=%d, want > %d", n.LastValidAt, old)
+	}
+	if n.ReminderedCount != 0 {
+		t.Fatalf("文字输出应复位提醒计数: ReminderedCount=%d, want 0", n.ReminderedCount)
+	}
+	if n.SessionName != "新标题" || n.Model != "m1" {
+		t.Fatalf("文字输出应刷新会话信息: SessionName=%q Model=%q", n.SessionName, n.Model)
+	}
+}
+
+// TestBuiltinFlowTextOutputCreatesWorkingRow：表里还没有记录时，agent 文字
+// 输出照旧建行并盖首次的 working（新建补充口）——保持「新会话首次被文字输出
+// 观察」的现状；这是首次盖章，不是对已有记录的写回。
+func TestBuiltinFlowTextOutputCreatesWorkingRow(t *testing.T) {
+	sh := newFreezeSheet(t)
+	eng := entry1Engine(t)
+	if err := eng.Run(map[string]any{
+		"sessionID": "NEW", "eventType": "agent_text_output",
+		"agent": "opencode", "host": "h1", "sessionName": "新会话",
+	}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	n, ok := sh.Find("NEW")
+	if !ok {
+		t.Fatal("文字输出应照旧建行（否则新会话在表上隐身）")
+	}
+	if n.State != "working" || n.StateColor != "#4cc157" {
+		t.Fatalf("新建行首次盖章 = %q/%q, want working/#4cc157", n.State, n.StateColor)
+	}
+	if n.LastValidAt <= 0 {
+		t.Fatalf("新建行缺出生时钟: %+v", n)
 	}
 }
 

@@ -66,12 +66,28 @@ gates).
 
 While `Freezing > 0`:
 
-- agent-side activity (`agent_tool_call`, `agent_text_output`) is dropped by
-  the entry-1 gate `判断是否冷冻（入口门）` — the session is not revived;
+- agent-side tool calls (`agent_tool_call`) are dropped by the entry-1 gate
+  `判断是否冷冻（入口门）` — the session is not revived;
 - a real user message (`user_text_input`) takes the `判断是否用户消息` branch,
   which routes straight to the revive path, past the freeze gate;
 - host delete / idle / abort signals are unaffected (they never run through
   the revive chain).
+
+The revive chain splits by event type on the canvas:
+
+- `agent_text_output` never revives. It runs `刷新活动（不复活）`, a
+  `Session Sheet` write that refreshes `LastValidAt` / `ReminderedCount` /
+  `SessionName` / `Model` / `ParentSessionID` / `RemindFailedCount` and never
+  writes `State`/`StateColor`, so a stopped session stays stopped when the
+  agent's trailing text arrives (the boss_stop turn always ends with text
+  output, often after the 5-second window). When the sheet has never seen the
+  session, the same write creates the row and stamps the new-session default
+  `working` — a first stamp, not a write-back to an existing record;
+- `agent_tool_call` revives through the freeze gate above: dropped while
+  `Freezing > 0` (the stop and the same-turn tool call race), revived to
+  `working` otherwise — a tool call is real agent activity, so it may revive
+  a stopped session once the freeze window has passed;
+- `user_text_input` always revives.
 
 Both quiet-deadline conditions (`判断静默达标`, `判断静默截止`) read
 `Freezing = 0`, so a freezing session cannot be reminded or failed by the

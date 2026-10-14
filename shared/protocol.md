@@ -43,7 +43,7 @@ reply with the command's `id`.
 | `unregister` | `{ reason? }` | best-effort on plugin dispose |
 | `user_text_input` | `{ model?, directory?, parentSessionID?, updatedAt? }` | genuine user message; revives a stopped session |
 | `user_command` | — | no host sends it today; reserved for observed user-issued commands |
-| `agent_text_output` | `{ model?, directory?, parentSessionID?, updatedAt? }` | agent produced text |
+| `agent_text_output` | `{ model?, directory?, parentSessionID?, updatedAt? }` | agent produced text; refreshes the session, never revives a stopped one |
 | `agent_tool_call` | `{ toolName?, model?, directory?, parentSessionID?, updatedAt? }` | agent called a tool; `boss`/`boss_stop`/`boss_progress` never revive a stopped session |
 | `session_idle` | `{ directory? }` | run finished, waiting for input |
 | `session_abort` | `{ directory? }` | native interruption observed |
