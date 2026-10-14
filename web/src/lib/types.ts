@@ -284,11 +284,11 @@ export function statusLabel(n: SheetNode): string {
 export const DEFAULT_PROGRESS_DISPLAY_STATES = 'working;subsession_working';
 /** 不显示 tail 里「已 X/N 无输出」静默倒计时的状态。 */
 export const DEFAULT_QUIET_COUNTDOWN_HIDDEN_STATES =
-    'stopped;sick;system_error;remind_failed;error;archived;deleted;parent_archived';
+    'stopped;sick;system_error;remind_failed;archived;deleted;parent_archived';
 /** 视为异常（橙灯 / sick 计数）的状态。 */
 export const DEFAULT_ABNORMAL_STATES = 'stopped;sick;system_error;remind_failed';
 /** 视为错误（Agent 状态灯红灯）的状态。 */
-export const DEFAULT_ERROR_STATES = 'system_error;error';
+export const DEFAULT_ERROR_STATES = 'system_error';
 
 /**
  * 解析分号分隔的状态清单：逐段去空白、丢掉空段与重复项。`raw` 为 undefined

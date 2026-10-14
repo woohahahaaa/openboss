@@ -74,7 +74,7 @@ const (
 	// session states that do NOT show the tail's 「已 X/N 无输出」idle
 	// countdown. The rest of the tail (the model name) is unaffected. An
 	// empty list means every state shows the countdown.
-	DefaultQuietCountdownHiddenStates = "stopped;sick;system_error;remind_failed;error;archived;deleted;parent_archived"
+	DefaultQuietCountdownHiddenStates = "stopped;sick;system_error;remind_failed;archived;deleted;parent_archived"
 	// DefaultAbnormalStates is the shipped 状态清单 for the session list's
 	// abnormal rule: a semicolon-separated list of session states counted as
 	// sick (橙灯口径) by the per-agent session census. An empty list counts
@@ -83,7 +83,7 @@ const (
 	// DefaultErrorStates is the shipped 状态清单 for the agent status lamp's
 	// red tone (红灯口径): a session whose state is in the list turns its
 	// agent's lamp red. An empty list means no state ever turns it red.
-	DefaultErrorStates = "system_error;error"
+	DefaultErrorStates = "system_error"
 )
 
 // BuildPort, when non-empty and valid, overrides DefaultPort. Build tooling

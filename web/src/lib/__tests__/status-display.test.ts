@@ -53,7 +53,7 @@ describe('默认清单（Center 未下发时的兜底）', () => {
             'stopped',
             'system_error',
         ]);
-        expect([...DEFAULT_STATUS_DISPLAY.errorStates].sort()).toEqual(['error', 'system_error']);
+        expect([...DEFAULT_STATUS_DISPLAY.errorStates].sort()).toEqual(['system_error']);
     });
 
     test('resolveStatusDisplay falls back to the defaults only when a key is absent', () => {
@@ -62,7 +62,7 @@ describe('默认清单（Center 未下发时的兜底）', () => {
             'subsession_working',
             'working',
         ]);
-        expect([...resolveStatusDisplay({}).errorStates].sort()).toEqual(['error', 'system_error']);
+        expect([...resolveStatusDisplay({}).errorStates].sort()).toEqual(['system_error']);
 
         // 显式空清单：空串 ≠ 缺省，必须解析成空集合（不回落到默认）。
         const cleared = resolveStatusDisplay({
@@ -252,7 +252,6 @@ describe('sessionCensus / agentTone（清单驱动，不看 stateColor）', () =
 
     test('状态灯：错误清单 → 红（红优先），进度清单 → 绿，其余 → 灰', () => {
         expect(agentTone([node({ state: 'system_error' })], DEFAULT_STATUS_DISPLAY)).toBe('red');
-        expect(agentTone([node({ state: 'error' })], DEFAULT_STATUS_DISPLAY)).toBe('red');
         expect(
             agentTone(
                 [node({ state: 'working' }), node({ state: 'system_error', sessionID: 'b' })],

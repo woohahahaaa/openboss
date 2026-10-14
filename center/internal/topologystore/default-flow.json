@@ -7467,7 +7467,7 @@
           "reportsDebug": false
         },
         "values": {
-          "value": "working;subsession_working;stopped;system_error;sick;remind_failed;deleted;archived;parent_archived"
+          "value": "working;subsession_working;stopped;sick;remind_failed;deleted;archived;parent_archived"
         },
         "nickname": "查询请求常量",
         "parent": "trigger-timer-30"
@@ -13713,7 +13713,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"error\",\"StateColor\":\"#868686\",\"PollErrorStreak\":\"0\",\"PollErrorStreakAt\":\"0\"}"
+          "value": "{\"State\":\"system_error\",\"StateColor\":\"#868686\",\"PollErrorStreak\":\"0\",\"PollErrorStreakAt\":\"0\"}"
         },
         "nickname": "写 error 写入值",
         "parent": "group-f2-error"

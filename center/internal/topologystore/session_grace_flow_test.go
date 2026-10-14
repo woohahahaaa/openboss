@@ -122,7 +122,7 @@ func TestBuiltinFlowRenamedTerminalStateEvicts(t *testing.T) {
 // TestBuiltinFlowWritesLifecycleState pins the canvas side of the state
 // contract: the state-writing constants write State + StateColor together, so
 // the row carries the canvas's own labels and colours. The poll-error branch's
-// third strike lands in the terminal `error` state.
+// third strike lands in the terminal `system_error` state.
 func TestBuiltinFlowWritesLifecycleState(t *testing.T) {
 	sh := newGraceSheet(t)
 	sh.EnsureNodeForHost("opencode", "h1", "E", nil)
@@ -149,8 +149,8 @@ func TestBuiltinFlowWritesLifecycleState(t *testing.T) {
 	if !ok {
 		t.Fatal("session missing after error cycles")
 	}
-	if n.State != "error" {
-		t.Fatalf("State = %q, want %q", n.State, "error")
+	if n.State != "system_error" {
+		t.Fatalf("State = %q, want %q", n.State, "system_error")
 	}
 	if n.StateColor != "#868686" {
 		t.Fatalf("StateColor = %q, want %q (canvas writes the colour with the state)", n.StateColor, "#868686")
