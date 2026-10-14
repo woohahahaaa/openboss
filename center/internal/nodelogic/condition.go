@@ -36,10 +36,10 @@ type condRule struct {
 //	  "layout": [
 //	    [{"key":"data","component":"port","label":"上游数据","dir":"in"}],
 //	    [{"key":"sepInput","component":"divider"}],
-//	    [{"key":"globalTitle","component":"h1","text":"全局设置"}],
+//	    [{"key":"globalTitle","component":"h2","text":"匹配口径"}],
 //	    [{"key":"globalHint","component":"h2","text":"规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"}],
 //	    [{"key":"sepGlobal","component":"divider-weak"}],
-//	    [{"key":"rulesTitle","component":"h1","text":"分支规则"}],
+//	    [{"key":"rulesTitle","component":"h2","text":"分支规则"}],
 //	    {"key":"rules","repeat":"branches"},
 //	    [{"key":"sepOut","component":"divider-weak"}],
 //	    [{"key":"other","component":"output","label":"其他","type":"JSON"}]
@@ -47,11 +47,11 @@ type condRule struct {
 //	  "groups": {
 //	    "branches": {
 //	      "row": [
-//	        {"key":"name","component":"text","label":"分支名","placeholder":"quietReached"},
+//	        {"key":"name","component":"text","label":"分支名","placeholder":"quietReached","width":136},
 //	        {"key":"match","component":"dropdown","label":"组合","options":["all","any"],"default":"all"},
 //	        {"key":"conds.0.field","component":"text","label":"字段","placeholder":"LastActivityAgo"},
 //	        {"key":"conds.0.op","component":"dropdown","label":"操作符","options":["=","!=",">",">=","<","<=","contains","notContains","between","empty","notEmpty"],"default":"="},
-//	        {"key":"conds.0.value","component":"text","label":"比较值","placeholder":"留空 = 取外接口"}
+//	        {"key":"conds.0.value","component":"text","label":"比较值","placeholder":"留空 = 取外接口","width":104}
 //	      ],
 //	      "addLabel": "加一条规则",
 //	      "removable": true

@@ -6,9 +6,11 @@
 //   layout    卡片正文的行数组：一行 = 元素对象数组（并排），或 repeat 行
 //             {"key": 序列化目标参数, "repeat": 组名, "showIf"?: …}。
 //   groups    可增删行的组声明：{row, addLabel, addStart, removable}。
-//   元素      {key, component, props…, showIf}；component 见 UI_COMPONENTS 白名单
-//             （h1 h2 divider divider-weak text textarea number switch dropdown
-//             json file port output）。不认识的 component 由渲染器画报错块，不做兜底。
+//   元素      {key, component, props…, showIf, align?, width?}；component 见
+//             UI_COMPONENTS 白名单（h1 h2 divider divider-weak text textarea
+//             number switch dropdown json file port output）。不认识的 component
+//             由渲染器画报错块，不做兜底。align/width 是行内排列（可选，不写 =
+//             现状）：align = left|center|right，width = auto|fill|正数(px)。
 //   showIf    纯视图条件（equals / in，恰好一个运算符），只引用同一作用域里的
 //             另一个元素 key；只按副本当前值求值，不回写、不清值、不删线。
 //
@@ -99,6 +101,14 @@ export interface UIShowIf {
     in?: string[];
 }
 
+/** 行内对齐（元素可选字段 align）：left / center / right。不写 = 现状
+ *  （出口/输出格贴右、其余贴左），见 shared/node-ui-spec.md §3.1。 */
+export type UIAlign = 'left' | 'center' | 'right';
+
+/** 行内宽度（元素可选字段 width）：auto = 按内容宽 / fill = 撑满剩余空间 /
+ *  正数 = 固定宽度（px）。不写 = 现状（与同排格子等分整行），见 §3.1。 */
+export type UIWidth = 'auto' | 'fill' | number;
+
 /** 一个元素（规范 §3/§4：key/component 必填，props 只许组件目录声明的）。 */
 export interface UILayoutElement {
     /** 元素 key：顶层 = 参数名 / 出口名；组行 = 数组元素字段名。 */
@@ -106,6 +116,10 @@ export interface UILayoutElement {
     /** 组件名（白名单外 = 渲染器画报错块）。 */
     component: string;
     showIf?: UIShowIf;
+    /** 行内对齐（可选；不写 = 现状：出口/输出格贴右、其余贴左）。 */
+    align?: UIAlign;
+    /** 行内宽度（可选；不写 = 现状：与同排格子等分整行）。 */
+    width?: UIWidth;
     /** 控件显示名（text/textarea/number/switch/dropdown/json/file/port/output 必填）。 */
     label?: string;
     /** 静态文案（h1/h2 必填）。 */
@@ -182,8 +196,16 @@ function normalizeShowIf(raw: unknown): UIShowIf | undefined {
     return out;
 }
 
-/** normalizeElement 一个元素对象（key/component/props/showIf）；非对象或没有
- *  component 的条目返回 undefined（扫描器已拒绝这类数据，渲染器不兜底）。 */
+/** normalizeWidth 宽松解析 width：auto/fill 或正数（px）；其余视为未声明
+ *  （扫描器已拒绝非法值，渲染器容错回落 = 现状）。 */
+function normalizeWidth(v: unknown): UIWidth | undefined {
+    if (v === 'auto' || v === 'fill') return v;
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v;
+    return undefined;
+}
+
+/** normalizeElement 一个元素对象（key/component/props/showIf/align/width）；非对象
+ *  或没有 component 的条目返回 undefined（扫描器已拒绝这类数据，渲染器不兜底）。 */
 function normalizeElement(raw: unknown): UILayoutElement | undefined {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
     const o = raw as Record<string, unknown>;
@@ -195,6 +217,8 @@ function normalizeElement(raw: unknown): UILayoutElement | undefined {
         key: key || component,
         component,
         showIf: normalizeShowIf(o.showIf),
+        align: o.align === 'left' || o.align === 'center' || o.align === 'right' ? o.align : undefined,
+        width: normalizeWidth(o.width),
         label: str(o.label) || undefined,
         text: str(o.text) || undefined,
         placeholder: str(o.placeholder) || undefined,

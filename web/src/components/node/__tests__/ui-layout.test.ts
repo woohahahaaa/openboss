@@ -144,6 +144,54 @@ describe('LayoutBody 普通组渲染（不受分支试点影响）', () => {
     });
 });
 
+describe('LayoutBody 行内排列（align / width，规范 §3.1）', () => {
+    const ALIGN_UI = {
+        layout: [
+            [
+                { key: 'left', component: 'output', label: '左', type: 'JSON', align: 'left' },
+                { key: 'right', component: 'output', label: '右', type: 'JSON', align: 'right' },
+            ],
+            [
+                { key: 'fill', component: 'text', label: '撑满', width: 'fill' },
+                { key: 'fixed', component: 'text', label: '固定', width: 96 },
+                { key: 'auto', component: 'text', label: '内容宽', width: 'auto' },
+            ],
+        ],
+    };
+
+    it('align：出口格 left = 内容贴左；right = 贴右 + 该格起整段右推（ml-auto）', () => {
+        const html = render(specOf(ALIGN_UI), {});
+        expect(html).toContain('justify-start'); // 左格 align=left
+        expect(html).toContain('justify-end');
+        expect(html).toContain('ml-auto'); // 右格 align=right
+    });
+
+    it('width：fill = flex-1；数字 = 固定 px（行内样式，不伸缩）；auto = 按内容（flex-none）', () => {
+        const html = render(specOf(ALIGN_UI), {});
+        expect(html).toContain('style="width:96px"');
+        expect(html).toContain('shrink-0');
+        expect(html).toContain('flex-none');
+        expect(html).toContain('flex-1');
+    });
+
+    it('不写 align/width = 现状：格子仍是等分 flex-1，无对齐/推位/行内样式', () => {
+        const html = render(specOf({ layout: [[{ key: 'plain', component: 'text', label: '不写' }]] }), {});
+        expect(html).toContain('class="flex min-w-0 flex-1 flex-col gap-0.5"');
+        expect(html).not.toContain('flex-none');
+        expect(html).not.toContain('ml-auto');
+        expect(html).not.toContain('mx-auto');
+        expect(html).not.toContain('justify-start');
+        expect(html).not.toContain('style=');
+    });
+
+    it('不写的出口格 = 现状：内容贴右（justify-end），handle 贴格子右边缘', () => {
+        const html = render(specOf({ layout: [[{ key: 'out', component: 'output', label: '结果', type: 'JSON' }]] }), {});
+        expect(html).toContain(
+            'class="relative flex min-w-0 flex-1 items-center justify-end gap-1 text-[11px] -mr-3 pr-6"',
+        );
+    });
+});
+
 describe('LayoutBody 分支组渲染：出厂画布真数据', () => {
     const cases = conditionInstances();
     const condsOf = (c: { rules: string }) =>

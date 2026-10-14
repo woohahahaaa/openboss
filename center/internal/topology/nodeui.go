@@ -1,4 +1,5 @@
-// nodeui.go：@ui 新 UI 模型的组件目录与校验（layout / groups / showIf）。
+// nodeui.go：@ui 新 UI 模型的组件目录与校验（layout / groups / showIf /
+// align / width）。
 //
 // 节点界面是数据：函数的 @ui 块声明卡片长什么样，扫描器只抽取文本并做严格
 // 校验（永不执行函数），渲染器按数据渲染、没有任何兜底。本文件是组件白名单
@@ -24,6 +25,8 @@ const (
 	propBool                          // 布尔
 	propNumber                        // 数字
 	propStringArray                   // 字符串数组
+	propAlign                         // 行内对齐：left|center|right
+	propWidth                         // 行内宽度：auto|fill 或正数（px）
 )
 
 func (k uiPropKind) String() string {
@@ -34,25 +37,31 @@ func (k uiPropKind) String() string {
 		return "数字"
 	case propStringArray:
 		return "字符串数组"
+	case propAlign:
+		return "left|center|right"
+	case propWidth:
+		return "auto|fill 或正数（px）"
 	default:
 		return "字符串"
 	}
 }
 
 // uiComponentSpec 是组件目录的一条：允许的 props（不含所有元素公共的 key /
-// component / showIf）与必填 props。多写一个未声明的 prop 即校验报错。
+// component / showIf / align / width）与必填 props。多写一个未声明的 prop
+// 即校验报错。
 type uiComponentSpec struct {
 	props    map[string]uiPropKind
 	required []string
 }
 
-// propList 返回该组件允许的 props 清单（报错信息用）。
+// propList 返回该组件允许的 props 清单（报错信息用）：组件自己的 props +
+// 所有组件共有的可选 prop（align / width）。
 func (s uiComponentSpec) propList() string {
-	if len(s.props) == 0 {
-		return "（无）"
-	}
-	names := make([]string, 0, len(s.props))
+	names := make([]string, 0, len(s.props)+len(uiCommonProps))
 	for name := range s.props {
+		names = append(names, name)
+	}
+	for name := range uiCommonProps {
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -77,6 +86,14 @@ var uiComponentCatalog = map[string]uiComponentSpec{
 	"file":         {props: map[string]uiPropKind{"label": propString, "accept": propString}, required: []string{"label"}},
 	"port":         {props: map[string]uiPropKind{"label": propString, "dir": propString}, required: []string{"label", "dir"}},
 	"output":       {props: map[string]uiPropKind{"label": propString, "type": propString}, required: []string{"label", "type"}},
+}
+
+// uiCommonProps 是所有组件共有的可选 prop——行内排列（对齐与宽度，见
+// shared/node-ui-spec.md §3.1）。不写 = 现状（渲染与历史卡片完全一致）；
+// 写了就严格校验取值，非法值整节点不上架（与目录 prop 同一口径）。
+var uiCommonProps = map[string]uiPropKind{
+	"align": propAlign,
+	"width": propWidth,
 }
 
 // uiComponentList 返回组件目录名清单（报错信息用）。
@@ -278,6 +295,12 @@ func (s *uiScope) addElement(where string, raw any) error {
 	for _, prop := range sortedKeys(el) {
 		switch prop {
 		case "key", "component", "showIf":
+			continue
+		}
+		if kind, common := uiCommonProps[prop]; common {
+			if err := uiCheckPropKind(where, component, prop, el[prop], kind); err != nil {
+				return err
+			}
 			continue
 		}
 		kind, allowed := spec.props[prop]
@@ -521,6 +544,24 @@ func uiCheckPropKind(where, component, prop string, v any, kind uiPropKind) erro
 			if text, ok := item.(string); !ok || strings.TrimSpace(text) == "" {
 				return bad()
 			}
+		}
+	case propAlign:
+		s, ok := v.(string)
+		if !ok || (s != "left" && s != "center" && s != "right") {
+			return bad()
+		}
+	case propWidth:
+		switch w := v.(type) {
+		case string:
+			if w != "auto" && w != "fill" {
+				return bad()
+			}
+		case float64:
+			if w <= 0 {
+				return bad()
+			}
+		default:
+			return bad()
 		}
 	}
 	return nil

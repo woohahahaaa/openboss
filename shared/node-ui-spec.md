@@ -58,6 +58,8 @@
 | `key` | string | 是 | 元素 key。顶层：控件/输入口 = `params` 里的参数名，出口 = `outs` 名（无 `outs` 时自由，如 `out`/`other`）；组行：数组元素字段名。**同一作用域内恰好出现一次** |
 | `component` | string | 是 | 组件目录（§4）里的组件名；目录之外一律报错 |
 | `showIf` | 条件对象 | 否 | 纯视图条件（见下） |
+| `align` | string | 否 | 行内对齐：`left`/`center`/`right`（§3.1）。**不写 = 现状** |
+| `width` | string 或数字 | 否 | 行内宽度：`auto`/`fill`/正数（px）（§3.1）。**不写 = 现状** |
 | `props…` | 见 §4 | 组件声明 | **只许目录声明的 prop，多写一个报错**；必填 prop 缺失/类型不符也报错 |
 
 `showIf` 恰好一个运算符，且只许引用**同一作用域**（顶层 layout，或所在组的
@@ -72,10 +74,51 @@ row 模板）里的另一个元素 `key`：
 逻辑；已存值与已连的线保持原样（只是元素不渲染）。比较值一律按字符串比
 （布尔参数的值文本是 `"true"`/`"false"`）。
 
+### 3.1 行内排列：`align` / `width`（所有组件通用，可选）
+
+每个元素都可以声明它在**行内**的对齐与宽度。两个字段都是**可选**的排列提示，
+**不写 = 现状**——渲染与历史卡片完全一致（同排格子等分整行、内容贴边）；只有
+需要特殊排列时才在这个元素的 JSON 里加上。取值严格校验（§9.2）：写错值
+（如 `"align": "up"`、`"width": 0`）整节点不上架。
+
+| 字段 | 取值 | 不写（默认） | 说明 |
+|---|---|---|---|
+| `align` | `"left"` / `"center"` / `"right"` | 现状：出口/输出格（`output`、`port dir=out`）内容贴右，其余贴左 | 元素在行内的水平对齐。`center` = 内容居中；`right` = 内容贴右，并把**该元素起**整段往右推（配 `width` 把元素靠到行尾） |
+| `width` | `"auto"` / `"fill"` / 正数（px） | 现状：与同排格子等分整行 | 元素在行内的分宽。`auto` = 按内容宽；`fill` = 撑满剩余空间；数字 = 固定宽度（px，不伸缩） |
+
+语义要点：
+
+- **只动排列，不动语义**：不改变值、不删线、不影响引擎（同 §8.①的桥）。
+- **连线锚点不漂移**：`port`/`output` 的 handle 始终贴所在格子的边缘（行的
+  首/末格即卡片外边框）；`align` 只移动文字/控件的位置。
+- **`width` 是格级分宽**：同一行里写了的格按声明值排，没写的照旧等分；`fill`
+  与不写同为「参与行内分配」，写它是为了与 `auto` 成对、语义明确。
+- 对任何 component 都合法（`divider` 这类满宽元素写 `width` 意义有限，但不算
+  错）；组行模板里的元素同样可用。
+
+一行两个 `output` 一左一右（左格声明贴左、右格声明贴右）：
+
+```json
+[
+  {"key": "hit", "component": "output", "label": "命中", "type": "JSON", "align": "left"},
+  {"key": "other", "component": "output", "label": "其他", "type": "JSON", "align": "right"}
+]
+```
+
+一个 `text` 撑满剩余空间、一个按钮式固定宽（96px、贴右）：
+
+```json
+[
+  {"key": "summary", "component": "text", "label": "摘要", "width": "fill"},
+  {"key": "out", "component": "output", "label": "输出", "type": "JSON", "width": 96, "align": "right"}
+]
+```
+
 ## 4. 组件目录（总表）
 
-所有元素都还有公共字段 `key` / `component` / `showIf`。下表「props」列即该
-组件允许的全部 prop：**必填的加粗**，其余可省；写表外的 prop 报错。
+所有元素都还有公共字段 `key` / `component` / `showIf` / `align` / `width`
+（后两个是行内排列，见 §3.1）。下表「props」列即该组件允许的全部 prop：
+**必填的加粗**，其余可省；写表外的 prop 报错。
 
 | component | props | 绑定 | 说明 |
 |---|---|---|---|
@@ -252,6 +295,8 @@ func Demo(data map[string]any, mode string, limit int, rows string) map[string]a
 
 1. **不许自造 component**：目录（§4）之外一律报错。
 2. **不许自造 prop**：组件目录之外多写一个键就报错（写错拼写不会被静默忽略）。
+   `align` / `width` 是所有组件共有的可选排列字段（§3.1），取值也严格校验：
+   `align` 只许 `left|center|right`，`width` 只许 `auto|fill` 或正数（px）。
 3. **layout 不许未声明**：repeat 引用未声明的组、控件 key 不在 `params`、输入口
    key 不是输入参数、出口 key 不在 `outs`（声明了 `outs` 时）——都报错。
 4. **layout 不许重复/空行**：同一作用域 key 恰好出现一次；每组恰好被引用一次；

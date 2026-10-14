@@ -27,8 +27,8 @@ import {
 } from '@/components/node/ui-spec';
 
 /** 默认示例（按 shared/node-ui-spec.md 的总表）：输入口 / 多列并排 / showIf
- *  （equals + in）/ 组件目录全览 / groups 的组头 +、行内 +、组尾按钮、行 ✕、
- *  行内 showIf、行内外接口。 */
+ *  （equals + in）/ 组件目录全览 / 行内排列（align 一左一右、width 撑满 + 固定宽）/
+ *  groups 的组头 +、行内 +、组尾按钮、行 ✕、行内 showIf、行内外接口。 */
 const DEFAULT_UI_JSON = `{
   "layout": [
     [{"key":"title","component":"h1","text":"条件判断"}],
@@ -44,10 +44,14 @@ const DEFAULT_UI_JSON = `{
     [{"key":"source","component":"file","label":"文件","accept":".json"}],
     [{"key":"divider","component":"divider"}],
     [{"key":"dividerWeak","component":"divider-weak"}],
+    [
+      {"key":"fillDemo","component":"text","label":"撑满剩余","placeholder":"width: fill","width":"fill"},
+      {"key":"fixedDemo","component":"output","label":"固定宽 96px","type":"JSON","width":96,"align":"right"}
+    ],
     {"key":"rules","repeat":"branches"},
     [
-      {"key":"out","component":"output","label":"命中","type":"JSON"},
-      {"key":"other","component":"output","label":"其他","type":"JSON"}
+      {"key":"out","component":"output","label":"命中","type":"JSON","align":"left"},
+      {"key":"other","component":"output","label":"其他","type":"JSON","align":"right"}
     ]
   ],
   "groups": {
@@ -259,12 +263,16 @@ export function NodeUIDebugPage() {
                     </div>
                 </div>
             </div>
-            {/* 底部：可用组件清单（web 侧注册表 UI_COMPONENTS / UI_COMPONENT_REGISTRY 全量）。 */}
+            {/* 底部：可用组件清单（web 侧注册表 UI_COMPONENTS / UI_COMPONENT_REGISTRY 全量）
+                + 所有组件通用的行内排列字段（align / width）。 */}
             <footer className="shrink-0 border-t border-border px-4 py-1.5 text-[10px] leading-relaxed text-muted-foreground">
                 可用组件：
                 {UI_COMPONENTS.map(
                     (name) => `${name}（${COMPONENT_NOTES[name]}·${KIND_LABEL[UI_COMPONENT_REGISTRY[name].kind]}）`,
                 ).join('、')}
+                <br />
+                元素可选排列字段（所有组件通用）：align（left|center|right，行内对齐；right 起整段右推）、
+                width（auto|fill|数字 px，行内宽度）；不写 = 现状（等分/贴边，与现在完全一致）。
             </footer>
         </div>
     );

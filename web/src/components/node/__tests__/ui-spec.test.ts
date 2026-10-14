@@ -83,6 +83,26 @@ describe('parseUILayout', () => {
         expect(cells(6)).toMatchObject({ component: 'divider' });
     });
 
+    it('行内排列：align/width 合法值保留；非法/缺省视为未声明（回落现状）', () => {
+        const spec = parseUILayout({
+            layout: [
+                [
+                    { key: 'a', component: 'text', label: 'A', align: 'right', width: 'fill' },
+                    { key: 'b', component: 'text', label: 'B', align: 'up', width: 'half' },
+                    { key: 'c', component: 'output', label: 'C', type: 'JSON', align: 'center', width: 96 },
+                    { key: 'd', component: 'output', label: 'D', type: 'JSON', width: 0 },
+                ],
+            ],
+        });
+        const row = spec!.rows[0];
+        if (row.kind !== 'row') throw new Error('夹具不是元素行');
+        expect(row.cells[0]).toMatchObject({ align: 'right', width: 'fill' });
+        expect(row.cells[1].align).toBeUndefined();
+        expect(row.cells[1].width).toBeUndefined();
+        expect(row.cells[2]).toMatchObject({ align: 'center', width: 96 });
+        expect(row.cells[3].width).toBeUndefined();
+    });
+
     it('repeat 行：key（序列化目标）+ repeat（组名）+ showIf；组声明按规范字段', () => {
         const spec = parseUILayout({
             layout: [

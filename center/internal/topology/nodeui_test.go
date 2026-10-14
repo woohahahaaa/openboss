@@ -150,6 +150,31 @@ func TestScanUILayoutInvalidErrors(t *testing.T) {
 			"大于 max",
 		},
 		{
+			"align 取值非法",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"text","label":"x","align":"up"}]]}`,
+			"left|center|right",
+		},
+		{
+			"align 类型不符",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"text","label":"x","align":1}]]}`,
+			"left|center|right",
+		},
+		{
+			"width 取值非法",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"text","label":"x","width":"half"}]]}`,
+			"auto|fill",
+		},
+		{
+			"width 不是正数",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[{"key":"a","component":"text","label":"x","width":0}]]}`,
+			"auto|fill",
+		},
+		{
+			"repeat 行不接受 align",
+			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"groups":{"g":{"row":[{"key":"x","component":"text","label":"x"}],"addLabel":"加"}},"layout":[{"key":"a","repeat":"g","align":"left"}]}`,
+			"repeat 行不接受字段",
+		},
+		{
 			"layout 空行",
 			`{"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[[]]}`,
 			"是空行",
@@ -403,6 +428,91 @@ func Condition(data map[string]any, rules string) map[string]any { return nil }
 	}
 	if res.NodeCount != 1 {
 		t.Fatalf("want 1 node, got %d", res.NodeCount)
+	}
+}
+
+// TestScanUILayoutAlignWidth 钉住行内排列字段（align / width，规范 §3.1）：
+// 所有组件都允许这两个可选 prop，合法值随扫描输出原样下发；不写的元素 JSON
+// 里不出现这两个键（渲染器按「不写 = 现状」回落）。组行模板里的元素同样允许。
+func TestScanUILayoutAlignWidth(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "align.go", `package nodedemo
+
+// Demo 演示。
+// @ui {
+//   "name": "Demo",
+//   "description": "演示。",
+//   "params": [
+//     {"name":"a","type":"string","hasDefault":true,"defaultText":"1","role":"config","help":"甲"},
+//     {"name":"b","type":"string","hasDefault":true,"defaultText":"1","role":"config","help":"乙"},
+//     {"name":"rows","type":"string","hasDefault":false,"defaultText":"","role":"config","help":"行序列"}
+//   ],
+//   "layout": [
+//     [{"key":"a","component":"text","label":"甲","width":"fill"}],
+//     [{"key":"b","component":"text","label":"乙"}],
+//     {"key":"rows","repeat":"g"},
+//     [{"key":"out","component":"output","label":"结果","type":"JSON","align":"left","width":96}]
+//   ],
+//   "groups": {
+//     "g": {
+//       "row": [
+//         {"key":"name","component":"text","label":"名字","align":"center","width":"auto"}
+//       ],
+//       "addLabel": "加一行"
+//     }
+//   }
+// }
+func Demo(a string, b string, rows string) {}
+`)
+	res, err := Scan(dir, "")
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if res.NodeCount != 1 {
+		t.Fatalf("want 1 node, got %d", res.NodeCount)
+	}
+	n := res.Nodes[0]
+	rowEl := func(row, cell int) map[string]any {
+		t.Helper()
+		r, ok := n.Layout[row].([]any)
+		if !ok || cell >= len(r) {
+			t.Fatalf("layout[%d] = %+v", row, n.Layout[row])
+		}
+		el, ok := r[cell].(map[string]any)
+		if !ok {
+			t.Fatalf("layout[%d][%d] = %+v", row, cell, r[cell])
+		}
+		return el
+	}
+	a := rowEl(0, 0)
+	if a["width"] != "fill" {
+		t.Fatalf("a.width = %v", a["width"])
+	}
+	if _, ok := a["align"]; ok {
+		t.Fatalf("没写 align 的元素不应出现 align 键: %+v", a)
+	}
+	b := rowEl(1, 0)
+	if _, ok := b["align"]; ok {
+		t.Fatalf("没写 align 的元素不应出现 align 键: %+v", b)
+	}
+	if _, ok := b["width"]; ok {
+		t.Fatalf("没写 width 的元素不应出现 width 键: %+v", b)
+	}
+	out := rowEl(3, 0)
+	if out["align"] != "left" || out["width"] != float64(96) {
+		t.Fatalf("out = %+v", out)
+	}
+	group, ok := n.Groups["g"].(map[string]any)
+	if !ok {
+		t.Fatalf("groups.g = %+v", n.Groups["g"])
+	}
+	row, ok := group["row"].([]any)
+	if !ok || len(row) != 1 {
+		t.Fatalf("groups.g.row = %+v", group["row"])
+	}
+	cell, ok := row[0].(map[string]any)
+	if !ok || cell["align"] != "center" || cell["width"] != "auto" {
+		t.Fatalf("组行字段 = %+v", row[0])
 	}
 }
 

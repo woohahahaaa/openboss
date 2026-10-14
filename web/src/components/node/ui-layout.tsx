@@ -5,6 +5,10 @@
 //
 //   · 行内多列并排（flex，格子等分）；showIf 不成立的格子隐藏，整行都隐藏则
 //     整行塌掉（不占高度）；showIf 只按副本当前值求值，不回写画布。
+//   · 行内排列（元素可选字段 align / width，规范 §3.1）：不写 = 现状（与同排
+//     格子等分、内容贴边）；align = center/right 调内容对齐（right 还把该格起
+//     整段往右推），width = auto（按内容）/ fill（撑满剩余）/ 数字（固定 px）。
+//     连线 handle 始终贴所在格子的边缘，不因排列漂移。
 //   · repeat 行渲染组行区：组头 +（addStart，unshift）/ 行（行 key + 字段 +
 //     行内 +（该行下面 insert）/ ✕（removable 时出现，删除该行并连带删线））/
 //     组尾按钮（addLabel，push）。
@@ -93,6 +97,28 @@ function UnknownBlock({ what }: { what: string }) {
 
 function declaredOf(params: ParamInfo[], key: string): ParamInfo | undefined {
     return params.find((p) => p.name === key);
+}
+
+/** 行内宽度类（元素可选 width，规范 §3.1）：不写 = 现状（与同排格子等分整行）；
+ *  auto = 按内容宽；fill = 撑满剩余空间；数字 = 固定 px（不伸缩，宽度走
+ *  widthStyleOf 的行内样式——数据驱动的 px 值不能靠 Tailwind 动态类名）。 */
+function widthClassOf(width: UILayoutElement['width']): string {
+    if (width === 'auto') return 'flex-none';
+    if (typeof width === 'number') return 'shrink-0';
+    return 'flex-1'; // 不写 / fill：参与行内分配（现状行为）
+}
+
+/** 行内宽度样式：数字（px）→ 行内 width（固定宽）；其余 = undefined（不写样式）。 */
+function widthStyleOf(width: UILayoutElement['width']): { width: string } | undefined {
+    return typeof width === 'number' ? { width: `${width}px` } : undefined;
+}
+
+/** 行内对齐的整格推位类（元素可选 align）：right = 该元素起整段往右推；
+ *  center = 整格居中（配 width=auto/数字 才看得出来，等分格上是 no-op）。 */
+function alignPushOf(align: UILayoutElement['align']): string {
+    if (align === 'right') return 'ml-auto';
+    if (align === 'center') return 'mx-auto';
+    return '';
 }
 
 /** 值控件：textarea / number / file 自渲染（组件自己的 props 需要落地），
@@ -220,10 +246,14 @@ function LayoutCell({
     // label 扫描器必填；缺省时回落参数语义名（调试页/手写 JSON 的容错显示）。
     const label = el.label || paramDisplayLabel(nodeName, el.key);
     const typeLabel = el.type || typeLabelOf(declared?.type);
+    // 行内排列（可选字段）：不写 = 现状（widthClassOf 回落 flex-1 = 等分）。
+    const widthCls = widthClassOf(el.width);
+    const cellStyle = widthStyleOf(el.width);
+    const pushCls = alignPushOf(el.align);
     if (meta.kind === 'static') {
         if (el.component === 'divider' || el.component === 'divider-weak') {
             return (
-                <div className="flex min-w-0 flex-1 items-center py-1">
+                <div className={cn('flex min-w-0', widthCls, 'items-center py-1')} style={cellStyle}>
                     {el.component === 'divider' ? <div className="h-px w-full bg-border" /> : <WeakDivider />}
                 </div>
             );
@@ -232,11 +262,17 @@ function LayoutCell({
         return (
             <div
                 className={cn(
-                    'min-w-0 flex-1 break-words px-0.5 pt-0.5',
+                    'min-w-0',
+                    widthCls,
+                    'break-words px-0.5 pt-0.5',
+                    el.align === 'center' && 'text-center',
+                    el.align === 'right' && 'text-right',
+                    pushCls,
                     el.component === 'h1'
                         ? 'text-[11px] font-semibold tracking-wide text-foreground/90'
                         : 'text-[10px] font-medium tracking-wider text-muted-foreground',
                 )}
+                style={cellStyle}
             >
                 {el.text || el.label || ''}
             </div>
@@ -248,10 +284,17 @@ function LayoutCell({
             return (
                 <div
                     className={cn(
-                        'relative flex min-w-0 flex-1 items-center justify-end gap-1 text-[11px]',
+                        'relative flex min-w-0',
+                        widthCls,
+                        'items-center',
+                        // 不写 = 现状（出口格内容贴右）；left/center 才改内容位置。
+                        el.align === 'left' ? 'justify-start' : el.align === 'center' ? 'justify-center' : 'justify-end',
+                        'gap-1 text-[11px]',
+                        pushCls,
                         // 末格吃掉行内边距（12px）→ handle 落在卡片右外边框；内容位置不变（pr-6 = 行 12 + 本格 12）。
                         atRowEnd ? '-mr-3 pr-6' : 'pr-3',
                     )}
+                    style={cellStyle}
                 >
                     <Port type="source" id={handleOut ?? (el.key && el.key !== 'out' ? `out:${el.key}` : 'out')} />
                     <span className="min-w-0 truncate font-mono" title={tooltip}>
@@ -263,10 +306,16 @@ function LayoutCell({
         return (
             <div
                 className={cn(
-                    'relative flex min-w-0 flex-1 items-center gap-2 text-[11px]',
+                    'relative flex min-w-0',
+                    widthCls,
+                    'items-center',
+                    el.align === 'center' ? 'justify-center' : el.align === 'right' ? 'justify-end' : '',
+                    'gap-2 text-[11px]',
+                    pushCls,
                     // 首格吃掉行内边距（12px）→ handle 落在卡片左外边框；内容位置不变（pl-3 回填）。
                     atRowStart && '-ml-3 pl-3',
                 )}
+                style={cellStyle}
             >
                 <Port type="target" id={handleIn ?? `in:${el.key}`} />
                 <span className="min-w-0 shrink truncate font-mono" title={tooltip}>
@@ -281,9 +330,16 @@ function LayoutCell({
         return (
             <div
                 className={cn(
-                    'relative flex min-w-0 flex-1 items-center justify-end gap-1 text-[11px]',
+                    'relative flex min-w-0',
+                    widthCls,
+                    'items-center',
+                    // 不写 = 现状（出口行内容贴右）；left/center 才改内容位置。
+                    el.align === 'left' ? 'justify-start' : el.align === 'center' ? 'justify-center' : 'justify-end',
+                    'gap-1 text-[11px]',
+                    pushCls,
                     atRowEnd ? '-mr-3 pr-6' : 'pr-3',
                 )}
+                style={cellStyle}
             >
                 <Port type="source" id={handle} />
                 <span className="min-w-0 truncate font-mono" title={tooltip}>
@@ -295,7 +351,17 @@ function LayoutCell({
     }
     // value 控件：label 在上、控件在下（一行多列时也排得开）。
     return (
-        <div className={cn('flex min-w-0 flex-1 flex-col gap-0.5', spotlight && 'search-flash')}>
+        <div
+            className={cn(
+                'flex min-w-0',
+                widthCls,
+                'flex-col gap-0.5',
+                el.align === 'center' ? 'items-center' : el.align === 'right' ? 'items-end' : '',
+                pushCls,
+                spotlight && 'search-flash',
+            )}
+            style={cellStyle}
+        >
             <span className="truncate font-mono text-[10px] text-muted-foreground" title={tooltip}>
                 {label}
             </span>
