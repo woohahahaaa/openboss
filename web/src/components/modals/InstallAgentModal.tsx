@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronRightIcon, Loader2Icon } from 'lucide-react';
+import { Loader2Icon, PlayIcon } from 'lucide-react';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import { Button } from '@/components/Button';
 import {
@@ -14,6 +14,7 @@ import {
     installPlugin,
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
+import { opSummaryLine } from '@/lib/opSummary';
 import { ChatGPTHookAuthorization } from '@/components/modals/ChatGPTHookAuthorization';
 import { OpSummary } from '@/components/modals/OpSummary';
 import { OP_VERBS } from '@/lib/opVerbs';
@@ -90,18 +91,18 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
     // "安装成功" banner. Cleared when leaving the step view or closing.
     const [installedKey, setInstalledKey] = useState<string | null>(null);
     // Agent whose install just finished: while set, the wizard is replaced by
-    // the standalone "插件安装成功" notice (no close button, acknowledged
-    // through its own countdown button).
+    // the standalone "请重启 X" notice (no close button, acknowledged through
+    // its own countdown button).
     const [successAgent, setSuccessAgent] = useState<string | null>(null);
-    // Install step rows the user expanded. Every row starts clamped to a single
-    // line so a heavy op payload (a long diff/JSON block) can no longer stretch
-    // the whole table.
+    // Install step rows the user expanded. A collapsed row shows one plain-text
+    // line of the payload, so a heavy op (long diff / JSON block) can no longer
+    // stretch the whole table.
     const [expandedSteps, setExpandedSteps] = useState<Set<number>>(new Set());
-    // Rows whose payload needs more than one line, so an expand arrow is worth
-    // showing; measured from the clamped DOM (never unmarked again, so an
-    // expanded row keeps its arrow).
+    // Rows whose one-line preview is cut, so an expand triangle is worth
+    // showing; measured from the DOM (never unmarked again, so an expanded row
+    // keeps its triangle).
     const [expandableSteps, setExpandableSteps] = useState<Set<number>>(new Set());
-    const stepClipRefs = useRef(new Map<number, HTMLDivElement>());
+    const stepLineRefs = useRef(new Map<number, HTMLDivElement>());
 
     useEffect(() => {
         let cancelled = false;
@@ -178,14 +179,14 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
         closeSteps();
     };
 
-    /** Measure which clamped rows actually overflow one line (window resizes
-     *  re-wrap the payload, so this runs again on resize). */
+    /** Measure which one-line previews are actually cut (window resizes change
+     *  the column width, so this runs again on resize). */
     const measureStepOverflow = useCallback(() => {
         setExpandableSteps((prev) => {
             let added = false;
             const next = new Set(prev);
-            stepClipRefs.current.forEach((el, i) => {
-                if (!next.has(i) && el.scrollHeight > el.clientHeight + 1) {
+            stepLineRefs.current.forEach((el, i) => {
+                if (!next.has(i) && el.scrollWidth > el.clientWidth + 1) {
                     next.add(i);
                     added = true;
                 }
@@ -268,7 +269,7 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
     if (successAgent) {
         return (
             <ModalOverlay
-                title="插件安装成功"
+                title={`请重启 ${agentDisplayName(successAgent)}`}
                 size="small"
                 // 只认"我知道了"：不给右上角关闭、不吃 Esc、不吃点遮罩。
                 onClose={() => undefined}
@@ -307,7 +308,7 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                     <div className="wg-ig-subtitle">
                         安装插件{stepAgent.version ? ` · ${stepAgent.version}` : ''}
                     </div>
-                    <table className="wg-ig-table">
+                    <table className="wg-ig-table wg-ig-table-steps">
                         <thead>
                             <tr>
                                 <th>步骤</th>
@@ -323,7 +324,10 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                                 // sees the detection working.
                                 [1, 2, 3, 4].map((i) => (
                                     <tr key={i}>
-                                        <td className="wg-ig-step">{i}</td>
+                                        <td className="wg-ig-step">
+                                            <span className="wg-ig-step-slot" />
+                                            {i}
+                                        </td>
                                         <td className="wg-ig-detail">—</td>
                                         <td className="wg-ig-detail">—</td>
                                         <td className="wg-ig-stage loading">
@@ -345,35 +349,44 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                                     return (
                                         <tr key={i}>
                                             <td className="wg-ig-step">
-                                                {expandable && (
-                                                    <button
-                                                        type="button"
-                                                        className="wg-ig-step-toggle"
-                                                        aria-label={`${expanded ? '收起' : '展开'}第 ${i + 1} 步`}
-                                                        aria-expanded={expanded}
-                                                        title={expanded ? '收起' : '展开'}
-                                                        onClick={() => toggleStep(i)}
-                                                    >
-                                                        <ChevronRightIcon
-                                                            className={`size-3.5 ${expanded ? 'rotate-90' : ''}`}
-                                                        />
-                                                    </button>
-                                                )}
+                                                {/* 固定宽度槽位：有/没有三角，番号都对齐。 */}
+                                                <span className="wg-ig-step-slot">
+                                                    {expandable && (
+                                                        <button
+                                                            type="button"
+                                                            className={`wg-ig-step-toggle ${expanded ? 'open' : ''}`}
+                                                            aria-label={`${expanded ? '收起' : '展开'}第 ${i + 1} 步`}
+                                                            aria-expanded={expanded}
+                                                            title={expanded ? '收起' : '展开'}
+                                                            onClick={() => toggleStep(i)}
+                                                        >
+                                                            <PlayIcon
+                                                                className="size-3"
+                                                                fill="currentColor"
+                                                                strokeWidth={0}
+                                                            />
+                                                        </button>
+                                                    )}
+                                                </span>
                                                 {i + 1}
                                             </td>
                                             <td>{OP_LABELS[s.op] ?? s.op}</td>
                                             <td className="wg-ig-detail">
-                                                {/* 折叠态只留一行高；装完的完整内容
-                                                    靠折叠箭头展开。 */}
-                                                <div
-                                                    className={`wg-ig-detail-clip ${expanded ? 'open' : ''}`}
-                                                    ref={(el) => {
-                                                        if (el) stepClipRefs.current.set(i, el);
-                                                        else stepClipRefs.current.delete(i);
-                                                    }}
-                                                >
+                                                {expanded ? (
                                                     <OpSummary op={s} />
-                                                </div>
+                                                ) : (
+                                                    /* 折叠态：整条内容压成一行，超出
+                                                       的部分截断成省略号。 */
+                                                    <div
+                                                        className="wg-ig-detail-one"
+                                                        ref={(el) => {
+                                                            if (el) stepLineRefs.current.set(i, el);
+                                                            else stepLineRefs.current.delete(i);
+                                                        }}
+                                                    >
+                                                        {opSummaryLine(s)}
+                                                    </div>
+                                                )}
                                             </td>
                                             <td
                                                 className={`wg-ig-stage ${s.done ? 'ok' : ''} ${stepInstalling ? 'loading' : ''}`}
@@ -517,7 +530,7 @@ function stepKey(agent: string, version: string): string {
 }
 
 /**
- * The terminal "插件安装成功" notice: the only way out is the acknowledge
+ * The terminal "请重启 X" notice: the only way out is the acknowledge
  * button, which stays disabled while it counts 3 → 2 → 1 — so the restart
  * instruction cannot be clicked through by reflex.
  */

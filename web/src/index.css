@@ -1976,7 +1976,7 @@
     align-self: center;
     vertical-align: middle;
     display: inline-block;
-    border-radius: 6px;
+    border-radius: 0;
     border: 1px solid var(--border);
 }
 .wg-agp-pid {
@@ -2332,7 +2332,7 @@
     text-align: left;
     padding: 8px 10px;
     border: 1px solid var(--warning);
-    border-radius: 6px;
+    border-radius: 0;
     background: color-mix(in oklab, var(--warning) 8%, transparent);
 }
 .wg-chatgpt-hooks-note-mark {
@@ -2792,32 +2792,60 @@
     min-width: 0;
     max-width: 480px;
 }
-/* InstallAgentModal step rows: the payload cell is clamped to a single line —
-   a long diff / JSON block would otherwise stretch the whole table. The
-   disclosure arrow the step cell gets only exists on rows that overflow. */
-.wg-ig-detail-clip {
-    max-height: 20px;
-    overflow: hidden;
+/* The install step table: fixed layout so a nowrap preview line can never
+   stretch the table wider than the modal — the payload column ellipsises
+   instead. Widths are given to the three narrow columns; the payload column
+   takes whatever is left. */
+.wg-ig-table-steps {
+    table-layout: fixed;
 }
-.wg-ig-detail-clip.open {
-    max-height: none;
+.wg-ig-table-steps th:nth-child(1) {
+    width: 52px;
+}
+.wg-ig-table-steps th:nth-child(2) {
+    width: 112px;
+}
+.wg-ig-table-steps th:nth-child(4) {
+    width: 96px;
+}
+.wg-ig-table-steps .wg-ig-detail {
+    max-width: none;
+}
+/* InstallAgentModal step rows: a collapsed row shows one plain-text line of
+   the payload — a long diff / JSON block would otherwise stretch the whole
+   table — and only rows whose preview is cut get the expand triangle. */
+.wg-ig-detail-one {
+    font-family: var(--font-mono), ui-monospace, monospace;
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+/* Fixed-width slot in front of every step number, so the numbers line up with
+   and without a triangle. */
+.wg-ig-step-slot {
+    display: inline-flex;
+    align-items: center;
+    width: 14px;
 }
 .wg-ig-step-toggle {
     background: transparent;
     border: 0;
     padding: 0;
-    margin-right: 4px;
     color: var(--muted-foreground);
     cursor: pointer;
     display: inline-flex;
     align-items: center;
-    vertical-align: -3px;
 }
 .wg-ig-step-toggle:hover {
     color: var(--foreground);
 }
+/* 展开态三角转 90°（与侧边栏 caret 同一套做法）。 */
 .wg-ig-step-toggle svg {
     transition: transform 0.12s ease;
+}
+.wg-ig-step-toggle.open svg {
+    transform: rotate(90deg);
 }
 /* InstallAgentModal: terminal install-success notice (no close button, one
    countdown-gated acknowledge button). */
