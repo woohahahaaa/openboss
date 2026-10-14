@@ -7,8 +7,8 @@
 //             {"key": 序列化目标参数, "repeat": 组名, "showIf"?: …}。
 //   groups    可增删行的组声明：{row, addLabel, addStart, removable}。
 //   元素      {key, component, props…, showIf}；component 见 UI_COMPONENTS 白名单
-//             （h1 h2 divider text textarea number switch dropdown json file
-//             port output）。不认识的 component 由渲染器画报错块，不做兜底。
+//             （h1 h2 divider divider-weak text textarea number switch dropdown
+//             json file port output）。不认识的 component 由渲染器画报错块，不做兜底。
 //   showIf    纯视图条件（equals / in，恰好一个运算符），只引用同一作用域里的
 //             另一个元素 key；只按副本当前值求值，不回写、不清值、不删线。
 //
@@ -36,6 +36,7 @@ export const UI_COMPONENTS = [
     'h1',
     'h2',
     'divider',
+    'divider-weak',
     'text',
     'textarea',
     'number',
@@ -65,6 +66,7 @@ export const UI_COMPONENT_REGISTRY: Record<UIComponent, UIComponentMeta> = {
     h1: { kind: 'static' },
     h2: { kind: 'static' },
     divider: { kind: 'static' },
+    'divider-weak': { kind: 'static' },
     text: { kind: 'value', widget: 'text' },
     textarea: { kind: 'value' },
     number: { kind: 'value' },

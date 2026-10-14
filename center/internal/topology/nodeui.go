@@ -63,18 +63,20 @@ func (s uiComponentSpec) propList() string {
 // 与 scripts/check.sh 的裁判步骤都读它。新增组件只能在这里加一条，并同步
 // shared/node-ui-spec.md 的总表与前端渲染器。
 var uiComponentCatalog = map[string]uiComponentSpec{
-	"h1":       {props: map[string]uiPropKind{"text": propString}, required: []string{"text"}},
-	"h2":       {props: map[string]uiPropKind{"text": propString}, required: []string{"text"}},
-	"divider":  {},
-	"text":     {props: map[string]uiPropKind{"label": propString, "placeholder": propString, "default": propString}, required: []string{"label"}},
-	"textarea": {props: map[string]uiPropKind{"label": propString, "placeholder": propString, "default": propString, "rows": propNumber}, required: []string{"label"}},
-	"number":   {props: map[string]uiPropKind{"label": propString, "placeholder": propString, "default": propNumber, "min": propNumber, "max": propNumber}, required: []string{"label"}},
-	"switch":   {props: map[string]uiPropKind{"label": propString, "default": propBool}, required: []string{"label"}},
-	"dropdown": {props: map[string]uiPropKind{"label": propString, "options": propStringArray, "default": propString}, required: []string{"label", "options"}},
-	"json":     {props: map[string]uiPropKind{"label": propString, "placeholder": propString, "default": propString}, required: []string{"label"}},
-	"file":     {props: map[string]uiPropKind{"label": propString, "accept": propString}, required: []string{"label"}},
-	"port":     {props: map[string]uiPropKind{"label": propString, "dir": propString}, required: []string{"label", "dir"}},
-	"output":   {props: map[string]uiPropKind{"label": propString, "type": propString}, required: []string{"label", "type"}},
+	"h1":      {props: map[string]uiPropKind{"text": propString}, required: []string{"text"}},
+	"h2":      {props: map[string]uiPropKind{"text": propString}, required: []string{"text"}},
+	"divider": {},
+	// divider-weak：弱分割线（极细、低对比），给区块内的轻分隔用；强分隔仍走 divider。
+	"divider-weak": {},
+	"text":         {props: map[string]uiPropKind{"label": propString, "placeholder": propString, "default": propString}, required: []string{"label"}},
+	"textarea":     {props: map[string]uiPropKind{"label": propString, "placeholder": propString, "default": propString, "rows": propNumber}, required: []string{"label"}},
+	"number":       {props: map[string]uiPropKind{"label": propString, "placeholder": propString, "default": propNumber, "min": propNumber, "max": propNumber}, required: []string{"label"}},
+	"switch":       {props: map[string]uiPropKind{"label": propString, "default": propBool}, required: []string{"label"}},
+	"dropdown":     {props: map[string]uiPropKind{"label": propString, "options": propStringArray, "default": propString}, required: []string{"label", "options"}},
+	"json":         {props: map[string]uiPropKind{"label": propString, "placeholder": propString, "default": propString}, required: []string{"label"}},
+	"file":         {props: map[string]uiPropKind{"label": propString, "accept": propString}, required: []string{"label"}},
+	"port":         {props: map[string]uiPropKind{"label": propString, "dir": propString}, required: []string{"label", "dir"}},
+	"output":       {props: map[string]uiPropKind{"label": propString, "type": propString}, required: []string{"label", "type"}},
 }
 
 // uiComponentList 返回组件目录名清单（报错信息用）。
@@ -374,7 +376,7 @@ func (s *uiScope) addRepeat(where string, row map[string]any) (string, error) {
 // 元素字段（自由 key）；port/output 的连线锚点只在顶层出现。
 func (s *uiScope) bindElement(where, component, key string, el map[string]any) error {
 	switch component {
-	case "h1", "h2", "divider":
+	case "h1", "h2", "divider", "divider-weak":
 		// 装饰元素：自由 key，但不许与参数/出口重名（showIf 引用会含糊）。
 		if s.top {
 			if _, isParam := s.params[key]; isParam {

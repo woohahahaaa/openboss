@@ -43,6 +43,7 @@ const DEFAULT_UI_JSON = `{
     [{"key":"payload","component":"json","label":"载荷","placeholder":"{\\"a\\":1}"}],
     [{"key":"source","component":"file","label":"文件","accept":".json"}],
     [{"key":"divider","component":"divider"}],
+    [{"key":"dividerWeak","component":"divider-weak"}],
     {"key":"rules","repeat":"branches"},
     [
       {"key":"out","component":"output","label":"命中","type":"JSON"},
@@ -84,6 +85,7 @@ const COMPONENT_NOTES: Record<UIComponent, string> = {
     h1: '一级标题',
     h2: '二级标题',
     divider: '分隔线',
+    'divider-weak': '弱分隔线（极细低对比，区块内轻分隔）',
     text: '单行文本输入',
     textarea: '多行文本输入',
     number: '数字输入',

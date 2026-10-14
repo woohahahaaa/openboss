@@ -39,6 +39,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -189,6 +305,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -251,6 +483,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -313,6 +661,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -378,6 +842,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -440,6 +1020,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -502,6 +1198,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -564,6 +1376,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -626,6 +1554,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -705,6 +1749,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -782,6 +1942,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -844,6 +2120,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -906,6 +2298,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -1025,6 +2533,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -1087,6 +2711,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -1149,6 +2889,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -1214,6 +3070,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -1276,6 +3248,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -1338,6 +3426,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -6989,6 +9193,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -8078,6 +10398,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -8428,6 +10864,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -8490,6 +11042,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -8784,6 +11452,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -8846,6 +11630,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -9394,6 +12294,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -9456,6 +12472,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -9805,6 +12937,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },
@@ -10089,6 +13337,122 @@
               "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
+          "layout": [
+            [
+              {
+                "component": "port",
+                "dir": "in",
+                "key": "data",
+                "label": "上游数据"
+              }
+            ],
+            [
+              {
+                "component": "divider",
+                "key": "sepInput"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "globalTitle",
+                "text": "全局设置"
+              }
+            ],
+            [
+              {
+                "component": "h2",
+                "key": "globalHint",
+                "text": "规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"
+              }
+            ],
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepGlobal"
+              }
+            ],
+            [
+              {
+                "component": "h1",
+                "key": "rulesTitle",
+                "text": "分支规则"
+              }
+            ],
+            {
+              "key": "rules",
+              "repeat": "branches"
+            },
+            [
+              {
+                "component": "divider-weak",
+                "key": "sepOut"
+              }
+            ],
+            [
+              {
+                "component": "output",
+                "key": "other",
+                "label": "其他",
+                "type": "JSON"
+              }
+            ]
+          ],
+          "groups": {
+            "branches": {
+              "addLabel": "加一条规则",
+              "removable": true,
+              "row": [
+                {
+                  "component": "text",
+                  "key": "name",
+                  "label": "分支名",
+                  "placeholder": "quietReached"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "all",
+                  "key": "match",
+                  "label": "组合",
+                  "options": [
+                    "all",
+                    "any"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.field",
+                  "label": "字段",
+                  "placeholder": "LastActivityAgo"
+                },
+                {
+                  "component": "dropdown",
+                  "default": "=",
+                  "key": "conds.0.op",
+                  "label": "操作符",
+                  "options": [
+                    "=",
+                    "!=",
+                    ">",
+                    ">=",
+                    "<",
+                    "<=",
+                    "contains",
+                    "notContains",
+                    "between",
+                    "empty",
+                    "notEmpty"
+                  ]
+                },
+                {
+                  "component": "text",
+                  "key": "conds.0.value",
+                  "label": "比较值",
+                  "placeholder": "留空 = 取外接口"
+                }
+              ]
+            }
+          },
           "returnType": "JSON",
           "reportsDebug": false
         },

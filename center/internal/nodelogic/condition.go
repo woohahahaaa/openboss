@@ -35,7 +35,13 @@ type condRule struct {
 //	  ],
 //	  "layout": [
 //	    [{"key":"data","component":"port","label":"上游数据","dir":"in"}],
+//	    [{"key":"sepInput","component":"divider"}],
+//	    [{"key":"globalTitle","component":"h1","text":"全局设置"}],
+//	    [{"key":"globalHint","component":"h2","text":"规则按序匹配、首条命中即止：命中走该分支出口，全不命中走「其他」；条件值留空时取该行外接输入口。"}],
+//	    [{"key":"sepGlobal","component":"divider-weak"}],
+//	    [{"key":"rulesTitle","component":"h1","text":"分支规则"}],
 //	    {"key":"rules","repeat":"branches"},
+//	    [{"key":"sepOut","component":"divider-weak"}],
 //	    [{"key":"other","component":"output","label":"其他","type":"JSON"}]
 //	  ],
 //	  "groups": {

@@ -9,14 +9,17 @@
 //     行内 +（该行下面 insert）/ ✕（removable 时出现，删除该行并连带删线））/
 //     组尾按钮（addLabel，push）。
 //   · component → 控件：text/textarea/number/switch/dropdown/json/file 写副本
-//     值，port（dir=in|out）与 output 是连线锚点行，h1/h2/divider 是静态块。
-//     不认识的 component 画报错块，不做兜底渲染。
+//     值，port（dir=in|out）与 output 是连线锚点行，h1/h2/divider/divider-weak
+//     是静态块。不认识的 component 画报错块，不做兜底渲染。
+//   · 端口 handle 一律贴卡片外边框：行的首格/末格吃掉行的内边距（-ml-3/-mr-3
+//     + 等量回填内边距），于是 handle 的「相对定位祖先」边界就落在卡片外边框上
+//     （PortHandle 的 left/right:-7）；垂直位置按所在行居中。
 //   · 组行字段的端口 handle：in:<行key>:<字段key>（组行只允许 dir=in 的 port）；
 //     行 ✕ 由画布按 handleBelongsToRow 连带删除挂在该行 key 上的所有连线。
 //   · FallbackBody：极老快照（没有 layout）的极简兜底——按参数声明顺序平铺
 //     渲染输入口与配置控件，末尾输出锚点；不读旧字段、不按节点名特判。
 
-import { useRef, type ComponentType } from 'react';
+import { useRef, type ComponentType, type ReactNode } from 'react';
 import { File as FileIcon } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
@@ -67,6 +70,12 @@ export interface LayoutBodyProps {
     /** 端口 handle 渲染器：画布节点用真 Handle（缺省），无 ReactFlow 上下文的
      *  预览（调试页）传 PortDot 静态圆点。 */
     portRenderer?: ComponentType<PortRendererProps>;
+}
+
+/** 弱分割线：极细、低对比的横线（divider-weak 组件）。区块内的轻分隔用它——
+ *  区块之间的强分隔用 divider。分支行内的轻分隔（出口行）共用同一观感。 */
+export function WeakDivider({ className }: { className?: string }) {
+    return <div aria-hidden="true" className={cn('h-px w-full bg-border/50', className)} />;
 }
 
 /** 未知组件的报错块：如实展示，不做兜底渲染。 */
@@ -185,6 +194,8 @@ function LayoutCell({
     handleIn,
     handleOut,
     spotlight,
+    atRowStart,
+    atRowEnd,
     Port,
 }: {
     el: UILayoutElement;
@@ -196,6 +207,10 @@ function LayoutCell({
     handleIn?: string;
     handleOut?: string;
     spotlight?: boolean;
+    /** 本格是所在行的第一格 / 最后一格：贴边的端口 handle 要落在卡片外边框上，
+     *  所以首格向左、末格向右吃掉行的内边距（-ml-3 / -mr-3 + 等量回填）。 */
+    atRowStart?: boolean;
+    atRowEnd?: boolean;
     Port: ComponentType<PortRendererProps>;
 }) {
     const meta = componentMetaOf(el.component);
@@ -206,17 +221,18 @@ function LayoutCell({
     const label = el.label || paramDisplayLabel(nodeName, el.key);
     const typeLabel = el.type || typeLabelOf(declared?.type);
     if (meta.kind === 'static') {
-        if (el.component === 'divider') {
+        if (el.component === 'divider' || el.component === 'divider-weak') {
             return (
                 <div className="flex min-w-0 flex-1 items-center py-1">
-                    <div className="h-px w-full bg-border" />
+                    {el.component === 'divider' ? <div className="h-px w-full bg-border" /> : <WeakDivider />}
                 </div>
             );
         }
+        // 静态文案是内容不是标签：长句换行显示，不截断（截断的说明等于没有说明）。
         return (
             <div
                 className={cn(
-                    'min-w-0 flex-1 truncate px-0.5 pt-0.5',
+                    'min-w-0 flex-1 break-words px-0.5 pt-0.5',
                     el.component === 'h1'
                         ? 'text-[11px] font-semibold tracking-wide text-foreground/90'
                         : 'text-[10px] font-medium tracking-wider text-muted-foreground',
@@ -230,7 +246,13 @@ function LayoutCell({
         const isOut = el.dir === 'out';
         if (isOut) {
             return (
-                <div className="relative flex min-w-0 flex-1 items-center justify-end gap-1 pr-3 text-[11px]">
+                <div
+                    className={cn(
+                        'relative flex min-w-0 flex-1 items-center justify-end gap-1 text-[11px]',
+                        // 末格吃掉行内边距（12px）→ handle 落在卡片右外边框；内容位置不变（pr-6 = 行 12 + 本格 12）。
+                        atRowEnd ? '-mr-3 pr-6' : 'pr-3',
+                    )}
+                >
                     <Port type="source" id={handleOut ?? (el.key && el.key !== 'out' ? `out:${el.key}` : 'out')} />
                     <span className="min-w-0 truncate font-mono" title={tooltip}>
                         {label}
@@ -239,7 +261,13 @@ function LayoutCell({
             );
         }
         return (
-            <div className="relative flex min-w-0 flex-1 items-center gap-2 text-[11px]">
+            <div
+                className={cn(
+                    'relative flex min-w-0 flex-1 items-center gap-2 text-[11px]',
+                    // 首格吃掉行内边距（12px）→ handle 落在卡片左外边框；内容位置不变（pl-3 回填）。
+                    atRowStart && '-ml-3 pl-3',
+                )}
+            >
                 <Port type="target" id={handleIn ?? `in:${el.key}`} />
                 <span className="min-w-0 shrink truncate font-mono" title={tooltip}>
                     {label}
@@ -251,7 +279,12 @@ function LayoutCell({
     if (meta.kind === 'output') {
         const handle = handleOut ?? (el.key && el.key !== 'out' ? `out:${el.key}` : 'out');
         return (
-            <div className="relative flex min-w-0 flex-1 items-center justify-end gap-1 pr-3 text-[11px]">
+            <div
+                className={cn(
+                    'relative flex min-w-0 flex-1 items-center justify-end gap-1 text-[11px]',
+                    atRowEnd ? '-mr-3 pr-6' : 'pr-3',
+                )}
+            >
                 <Port type="source" id={handle} />
                 <span className="min-w-0 truncate font-mono" title={tooltip}>
                     {label}
@@ -274,13 +307,27 @@ function LayoutCell({
 }
 
 /** 分支出口：按行名渲染 out:<行名>（引擎按规则名原文认出口，所以 handle 用原文；
- *  显示名去掉两端空白）。行名为空 = 未命名分支：不画 handle（避免 out: 这种空口）。 */
-function BranchOutlet({ name, Port }: { name: string; Port: ComponentType<PortRendererProps> }) {
+ *  显示名去掉两端空白）。行名为空 = 未命名分支：不画 handle（避免 out: 这种空口）。
+ *
+ *  独占一行且行满宽 —— handle 的定位祖先是这一行本身（不是行里的格子），
+ *  right:-7 正好落在卡片右外边框上；行首的弱分割线把出口与条件块轻轻连起来。 */
+function BranchOutlet({
+    name,
+    actions,
+    Port,
+}: {
+    name: string;
+    /** 行操作按钮（＋条件 / ＋ / ✕）：放在出口行首——行头让位给字段，不再挤成一坨。 */
+    actions?: ReactNode;
+    Port: ComponentType<PortRendererProps>;
+}) {
     return (
-        <div className="relative mt-3 ml-auto flex shrink-0 items-center justify-end gap-1 pr-3 text-[11px]">
+        <div className="relative mt-1 flex items-center gap-1 pl-2 pr-3 text-[11px]">
+            {actions && <div className="flex shrink-0 items-center gap-0.5">{actions}</div>}
+            <WeakDivider className="mx-1.5 flex-1" />
             {name && <Port type="source" id={`out:${name}`} />}
             <span
-                className={cn('min-w-0 truncate font-mono', !name.trim() && 'text-muted-foreground/50')}
+                className={cn('min-w-0 shrink-0 truncate font-mono', !name.trim() && 'text-muted-foreground/50')}
                 title={name ? `分支出口 out:${name}` : '未命名分支：没有出口'}
             >
                 {name.trim() || '(未命名)'}
@@ -327,9 +374,46 @@ function BranchRow({
     const plain = group.row.filter((c) => !parseIndexedCell(c.key));
     const shot = (key: string) => Boolean(spotlightKeys?.includes(`value:${key}`));
     const nameCell = plain.find((c) => c.key === 'name');
+    const actions = (
+        <>
+            {onItemAdd && (
+                <button
+                    type="button"
+                    onClick={() => onItemAdd(row.id)}
+                    className="rounded px-0.5 text-[10px] leading-none text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary nodrag"
+                    title="在这条分支里加一条条件"
+                    aria-label="在这条分支里加一条条件"
+                >
+                    ＋条件
+                </button>
+            )}
+            {onRowAdd && (
+                <button
+                    type="button"
+                    onClick={() => onRowAdd('end', row.id)}
+                    className="rounded px-0.5 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary nodrag"
+                    title="在该行下面插入一行"
+                    aria-label="在该行下面插入一行"
+                >
+                    ＋
+                </button>
+            )}
+            {group.removable && onRowRemove && (
+                <button
+                    type="button"
+                    onClick={() => onRowRemove(row.id)}
+                    className="rounded px-0.5 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive nodrag"
+                    title="删除该行（连带删除挂在行 key 上的连线）"
+                    aria-label="删除该行"
+                >
+                    ✕
+                </button>
+            )}
+        </>
+    );
     return (
         <div className="relative flex flex-col pb-0.5">
-            <div className="relative flex items-start gap-1.5 px-2">
+            <div className="flex items-start gap-1.5 px-2">
                 <span
                     className="mt-0.5 w-12 shrink-0 truncate font-mono text-[9px] text-muted-foreground/50"
                     title={`行 key：${row.id}（分支出口与序列化按它引用该行）`}
@@ -348,42 +432,6 @@ function BranchRow({
                         Port={Port}
                     />
                 ))}
-                <BranchOutlet name={nameCell ? cellValue(nameCell) : ''} Port={Port} />
-                <div className="mt-0.5 flex shrink-0 items-center gap-0.5">
-                    {onItemAdd && (
-                        <button
-                            type="button"
-                            onClick={() => onItemAdd(row.id)}
-                            className="rounded px-0.5 text-[10px] leading-none text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary nodrag"
-                            title="在这条分支里加一条条件"
-                            aria-label="在这条分支里加一条条件"
-                        >
-                            ＋条件
-                        </button>
-                    )}
-                    {onRowAdd && (
-                        <button
-                            type="button"
-                            onClick={() => onRowAdd('end', row.id)}
-                            className="rounded px-0.5 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary nodrag"
-                            title="在该行下面插入一行"
-                            aria-label="在该行下面插入一行"
-                        >
-                            ＋
-                        </button>
-                    )}
-                    {group.removable && onRowRemove && (
-                        <button
-                            type="button"
-                            onClick={() => onRowRemove(row.id)}
-                            className="rounded px-0.5 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive nodrag"
-                            title="删除该行（连带删除挂在行 key 上的连线）"
-                            aria-label="删除该行"
-                        >
-                            ✕
-                        </button>
-                    )}
-                </div>
             </div>
             {branchIndexes(group, row).map((i) => {
                 const cells = branchItemCells(group, i);
@@ -429,6 +477,9 @@ function BranchRow({
                     </div>
                 );
             })}
+            {/* 分支出口在条件块之后独占一行（行满宽 → handle 贴卡片右外边框）；
+                行操作按钮也挪到这一行，行头的字段因此不再被挤窄。 */}
+            <BranchOutlet name={nameCell ? cellValue(nameCell) : ''} actions={actions} Port={Port} />
         </div>
     );
 }
@@ -740,7 +791,7 @@ export function LayoutBody({
                 if (cells.length === 0) return null; // 整行都隐藏 → 整行塌掉
                 return (
                     <div key={`row-${i}`} className="flex items-stretch gap-1.5 px-3 py-0.5">
-                        {cells.map((c) => (
+                        {cells.map((c, j) => (
                             <LayoutCell
                                 key={c.key}
                                 el={c}
@@ -749,6 +800,9 @@ export function LayoutBody({
                                 params={params}
                                 nodeName={nodeName}
                                 spotlight={Boolean(spotlightKeys?.includes(`value:${c.key}`))}
+                                // 首格/末格的端口 handle 贴卡片外边框（吃掉行的 px-3）。
+                                atRowStart={j === 0}
+                                atRowEnd={j === cells.length - 1}
                                 Port={Port}
                             />
                         ))}

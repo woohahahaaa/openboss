@@ -81,7 +81,8 @@ row 模板）里的另一个元素 `key`：
 |---|---|---|---|
 | `h1` | **text** | — | 一级标题 |
 | `h2` | **text** | — | 二级标题 |
-| `divider` | — | — | 分隔线 |
+| `divider` | — | — | 分隔线（区块之间的强分隔） |
+| `divider-weak` | — | — | 弱分隔线（极细、低对比的横线，区块**内**的轻分隔；强分隔用 `divider`） |
 | `text` | **label**、placeholder、default | 配置参数 | 单行文本输入 |
 | `textarea` | **label**、placeholder、default、rows | 配置参数 | 多行文本输入（`rows` 数字） |
 | `number` | **label**、placeholder、default、min、max | 配置参数 | 数字输入（`default`/`min`/`max` 是 JSON 数字） |
@@ -108,6 +109,9 @@ type/accept/dir；数字 = rows/min/max/default(number)；布尔 = default(switc
   `other`/分支）。
 - 组行里的控件/输入口绑的是**数组元素字段**（自由 key）；组行里不允许
   `output`（分支出口由画布按行渲染，见 §8）。
+- 连线锚点（`port` / `output`）**独占一行**时 handle 落在卡片外边框上：行首格的
+  输入口锚左外边框、行末格的出口锚右外边框，垂直对齐所在行（渲染器把首/末格的
+  行内边距吃掉）。与别的格并排时 handle 贴自己那一格的边——所以一个口一行。
 
 ## 5. 组字段总表与 repeat 行
 
@@ -126,6 +130,9 @@ layout 里的 **repeat 行**把组接到参数上：
 {"key": "rules", "repeat": "branches"}
 ```
 
+- 行模板里的每个单元格 = **数组元素的一个字段**（键路径，见 §8）。静态块
+  （`h1`/`h2`/`divider`/`divider-weak`）不要写进行模板：它们会被序列化成元素上的
+  一个空字段。静态块只放顶层 layout（自己的行）。
 - `key` = **序列化目标参数名**，必须是配置参数；`repeat` = `groups` 里的组名。
 - 每组**恰好被引用一次**：引用了未声明的组、同一组 repeat 两次、声明了却没被
   引用，都报错。repeat 行可带 `showIf`（引用顶层元素）。
