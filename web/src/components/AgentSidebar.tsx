@@ -30,7 +30,7 @@ interface AgentSidebarProps {
     /** Per-agent EYE plugin update info: 已安装版本 ≠ 库内版本 → 该 agent 行
      *  右侧显示「插件有更新」小标（数据来自 useEyeUpdates 轮询）。 */
     eyeUpdates?: Record<string, EyeUpdateInfo>;
-    /** 特殊 state 标记：会话计数（working/sick）的判定清单（缺省走默认）。 */
+    /** 特殊 state 标记：会话计数（working）的判定清单（缺省走默认）。 */
     statusDisplay?: StatusDisplayConfig;
 }
 
@@ -236,7 +236,7 @@ export function AgentSidebar({
                                                                         const census = sessionCensus(agent.snapshot, statusDisplay);
                                                                         return (
                                                                             <span className="wg-proc-meta">
-                                                                                {`${census.total}session·${census.working}working${census.sick > 0 ? `·${census.sick}sick` : ''}`}
+                                                                                {`${census.total}session·${census.working}working`}
                                                                             </span>
                                                                         );
                                                                     })()}

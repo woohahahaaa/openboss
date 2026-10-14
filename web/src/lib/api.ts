@@ -23,11 +23,9 @@ export interface ConfigSnapshot {
      *  the installed plugins still teach the old tool description. */
     toolGuideStale?: boolean;
     toolGuideInstalledAt?: number;
-    /** 特殊 state 标记的四份状态清单（分号分隔；空串 = 显式空清单）。 */
+    /** 特殊 state 标记的两份状态清单（分号分隔；空串 = 显式空清单）。 */
     progressDisplayStates?: string;
     quietCountdownHiddenStates?: string;
-    abnormalStates?: string;
-    errorStates?: string;
 }
 
 export interface AgentFunctions {
@@ -97,8 +95,6 @@ export async function saveConfig(
 export async function saveStatusDisplay(lists: {
     progressDisplayStates: string;
     quietCountdownHiddenStates: string;
-    abnormalStates: string;
-    errorStates: string;
 }): Promise<string | null> {
     try {
         const res = await fetch('/api/config', {

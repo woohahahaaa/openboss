@@ -3140,23 +3140,16 @@
     align-items: center;
 }
 /* Status marker: a full-height bar pinned to the row's left edge, so the
-   name and meta lines share one left margin instead of being offset by it. */
+   name and meta lines share one left margin instead of being offset by it.
+   The colour is the agent's averaged session colour (inline style, refreshed
+   by the 1s poll); the transition eases each colour change over one second. */
 .wg-mobile-nav-light {
     position: absolute;
     left: 0;
     top: 0;
     bottom: 0;
     width: 3px;
-}
-.wg-mobile-nav-light-green {
-    background: oklch(0.65 0.15 150);
-}
-.wg-mobile-nav-light-red {
-    background: var(--destructive);
-}
-.wg-mobile-nav-light-gray {
-    background: var(--muted-foreground);
-    opacity: 0.55;
+    transition: background-color 1s ease;
 }
 .wg-mobile-nav-name {
     font-size: 15px;

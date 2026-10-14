@@ -11,8 +11,6 @@ import { ModalOverlay } from '@/components/ModalOverlay';
 import { Button } from '@/components/Button';
 import type { CenterState } from '@/lib/types';
 import {
-    DEFAULT_ABNORMAL_STATES,
-    DEFAULT_ERROR_STATES,
     DEFAULT_PROGRESS_DISPLAY_STATES,
     DEFAULT_QUIET_COUNTDOWN_HIDDEN_STATES,
 } from '@/lib/types';
@@ -776,15 +774,13 @@ function HighlightedTextarea({
 }
 
 // --- 特殊 state 标记 -----------------------------------------------------------
-// 会话列表/计数/状态灯的判定改读状态清单（不再看画布写入的 stateColor）：
-// 四份清单在这里编辑，保存后随 /api/state 的 1s 轮询即时生效——不用重启
-// Center，也不用刷新页面。
+// 会话列表的进度段/静默倒计时与会话计数（working）改读状态清单（不再看画布
+// 写入的 stateColor）：两份清单在这里编辑，保存后随 /api/state 的 1s 轮询
+// 即时生效——不用重启 Center，也不用刷新页面。
 
 type StateListKey =
     | 'progressDisplayStates'
-    | 'quietCountdownHiddenStates'
-    | 'abnormalStates'
-    | 'errorStates';
+    | 'quietCountdownHiddenStates';
 
 const STATE_LIST_FIELDS: Array<{
     key: StateListKey;
@@ -795,7 +791,7 @@ const STATE_LIST_FIELDS: Array<{
     {
         key: 'progressDisplayStates',
         label: '有任务进度数据时优先显示进度的状态',
-        help: '命中的会话在有进度数据（进度汇报时刻 + 剩余秒数）时优先显示进度条与「预计完成」倒计时，否则显示状态文字。同一清单也是「工作中」口径：会话计数的 working 与 Agent 状态灯的绿灯。',
+        help: '命中的会话在有进度数据（进度汇报时刻 + 剩余秒数）时优先显示进度条与「预计完成」倒计时，否则显示状态文字。同一清单也是「工作中」口径：会话计数的 working。',
         fallback: DEFAULT_PROGRESS_DISPLAY_STATES,
     },
     {
@@ -803,18 +799,6 @@ const STATE_LIST_FIELDS: Array<{
         label: '不显示静默倒计时的状态',
         help: '命中的会话不显示 tail 里的「已 X/N 无输出」静默倒计时；tail 其余部分（模型名）照常显示。',
         fallback: DEFAULT_QUIET_COUNTDOWN_HIDDEN_STATES,
-    },
-    {
-        key: 'abnormalStates',
-        label: '视为异常（橙灯 / sick 计数）的状态',
-        help: '命中的会话计入侧边栏会话计数的 sick（橙灯口径）。',
-        fallback: DEFAULT_ABNORMAL_STATES,
-    },
-    {
-        key: 'errorStates',
-        label: '视为错误（红灯）的状态',
-        help: '命中的会话让所在 Agent 的状态灯变红。',
-        fallback: DEFAULT_ERROR_STATES,
     },
 ];
 
@@ -834,8 +818,6 @@ function SpecialStatesPanel() {
                 progressDisplayStates: snap.progressDisplayStates ?? DEFAULT_PROGRESS_DISPLAY_STATES,
                 quietCountdownHiddenStates:
                     snap.quietCountdownHiddenStates ?? DEFAULT_QUIET_COUNTDOWN_HIDDEN_STATES,
-                abnormalStates: snap.abnormalStates ?? DEFAULT_ABNORMAL_STATES,
-                errorStates: snap.errorStates ?? DEFAULT_ERROR_STATES,
             });
         });
     }, []);
@@ -856,10 +838,10 @@ function SpecialStatesPanel() {
         <div>
             <div className="wg-section-title">特殊 state 标记</div>
             <div className="wg-help">
-                会话列表的进度段与静默倒计时、会话计数的 working/sick，以及 Agent
-                状态灯，都按状态清单判定，不再依赖画布写入的状态颜色。每份清单用分号分隔状态名（如
+                会话列表的进度段与静默倒计时、会话计数的 working 都按状态清单判定，不再依赖画布写入的状态颜色（Agent
+                状态灯不受清单影响，取全部会话状态色的平均色）。每份清单用分号分隔状态名（如
                 working;subsession_working）：前后空白、空段与重复项会被自动去掉；留空表示显式空清单——没有状态命中（进度段永不显示 /
-                倒计时全部显示 / 不计 sick / 红灯不亮）。
+                倒计时全部显示）。
             </div>
             {STATE_LIST_FIELDS.map((f) => (
                 <div className="wg-field" key={f.key}>

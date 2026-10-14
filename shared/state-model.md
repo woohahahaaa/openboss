@@ -11,7 +11,7 @@ as written and executes the flow, deriving nothing from a label.
 | field | writer | meaning | readers |
 |---|---|---|---|
 | `State` | canvas write values | the lifecycle label shown to the user (`working`, `stopped`, …); free text — the canvas may rename or add labels at will | display, canvas conditions |
-| `StateColor` | canvas write values | dot colour, written alongside the state; never derived by Go | sheet page, logs; the web UI takes palette green as "live" |
+| `StateColor` | canvas write values | dot colour, written alongside the state; never derived by Go | sheet page, logs; the agent lamp shows the OKLab average of its sessions' colours |
 | `Freezing` | canvas write values (arm); the sheet service's 1s sweep (decrement) | anti-revive countdown in seconds; `> 0` = agent activity must not revive the session | canvas conditions, the quiet-deadline gates |
 
 Every write is a canvas write value — the `<state> 写入值` constants feeding

@@ -34,7 +34,7 @@ import { useUpdateStatus } from '@/lib/update';
 import { useEyeUpdates } from '@/lib/eye-update';
 import { useIsMobile } from '@/lib/mobile';
 import type { ProcessSummary, AgentInfo, EyeSessionSummary, SheetNode } from '@/lib/types';
-import { agentTone, hostLabel, resolveStatusDisplay, sessionCensus } from '@/lib/types';
+import { agentLampColor, hostLabel, resolveStatusDisplay, sessionCensus } from '@/lib/types';
 
 type ModalKind = 'settings' | 'notifications' | null;
 
@@ -108,8 +108,8 @@ function AppInner() {
     const isMobile = useIsMobile();
 
     const agents = useMemo(() => listAgents(state), [state]);
-    // 特殊 state 标记：进度段/静默倒计时/计数/状态灯共用同一份判定清单（随
-    // /api/state 每秒轮询更新，改设置即时生效）。
+    // 特殊 state 标记：进度段/静默倒计时/计数按判定清单（随 /api/state 每秒
+    // 轮询更新，改设置即时生效）；状态灯取全部会话状态色的平均色。
     const statusDisplay = useMemo(() => resolveStatusDisplay(state), [state]);
     // 侧边栏「插件有更新」：轮询每个 eye 的已安装版本 vs 库内版本。
     const { updates: eyeUpdates, refresh: refreshEyeUpdates } = useEyeUpdates(agents.map((a) => a.name));
@@ -374,7 +374,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                             agents.map((info) => {
                                 const loc = locationOf(info);
                                 const census = sessionCensus(info.snapshot, statusDisplay);
-                                const tone = agentTone(info.snapshot, statusDisplay);
+                                const lampColor = agentLampColor(info.snapshot);
                                 return (
                                     <Button
                                         key={info.name}
@@ -387,14 +387,14 @@ const handleSelectAgent = (info: AgentInfo) => {
                                         className="wg-mobile-nav-item"
                                     >
                                         <div className="wg-mobile-nav-main">
-                                            <span className={`wg-mobile-nav-light wg-mobile-nav-light-${tone}`} aria-hidden="true" />
+                                            <span className="wg-mobile-nav-light" style={{ background: lampColor }} aria-hidden="true" />
                                             <span className="wg-mobile-nav-name">{info.name}</span>
                                         </div>
                                         <div className="wg-mobile-nav-meta">
                                             <span className="wg-mobile-nav-loc">{loc}</span>
                                             {census.total > 0 && (
                                                 <span className="wg-mobile-nav-census">
-                                                    {`${census.total}session·${census.working}working${census.sick > 0 ? `·${census.sick}sick` : ''}`}
+                                                    {`${census.total}session·${census.working}working`}
                                                 </span>
                                             )}
                                         </div>

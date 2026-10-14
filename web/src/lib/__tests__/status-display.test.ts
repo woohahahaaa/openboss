@@ -1,13 +1,13 @@
-// 「特殊 state 标记」的显示契约：会话列表的进度段、静默倒计时、会话计数与 Agent
-// 状态灯全部按状态清单判定——命中清单就显示/计数，没命中就不显示/不计数，
+// 「特殊 state 标记」的显示契约：会话列表的进度段、静默倒计时与会话计数
+// 全部按状态清单判定——命中清单就显示/计数，没命中就不显示/不计数，
 // 与 stateColor（画布写入的颜色）无关。空清单是显式语义（没有状态命中），
-// 未知状态名只是永不命中，不能影响别的状态。
+// 未知状态名只是永不命中，不能影响别的状态。Agent 状态灯不看清单，取全部
+// 会话状态色的平均色（见 agent-lamp.test.ts）。
 
 import { describe, expect, test } from 'vitest';
 import type { SheetNode } from '@/lib/types';
 import {
     DEFAULT_STATUS_DISPLAY,
-    agentTone,
     metaLineParts,
     parseStateList,
     resolveStatusDisplay,
@@ -33,8 +33,6 @@ function display(over: Partial<Record<keyof StatusDisplayConfig, string>>): Stat
     return {
         progressStates: parseStateList(over.progressStates, ''),
         quietHiddenStates: parseStateList(over.quietHiddenStates, ''),
-        abnormalStates: parseStateList(over.abnormalStates, ''),
-        errorStates: parseStateList(over.errorStates, ''),
     };
 }
 
@@ -47,13 +45,6 @@ describe('默认清单（Center 未下发时的兜底）', () => {
         expect(DEFAULT_STATUS_DISPLAY.quietHiddenStates.has('stopped')).toBe(true);
         expect(DEFAULT_STATUS_DISPLAY.quietHiddenStates.has('parent_archived')).toBe(true);
         expect(DEFAULT_STATUS_DISPLAY.quietHiddenStates.has('working')).toBe(false);
-        expect([...DEFAULT_STATUS_DISPLAY.abnormalStates].sort()).toEqual([
-            'remind_failed',
-            'sick',
-            'stopped',
-            'system_error',
-        ]);
-        expect([...DEFAULT_STATUS_DISPLAY.errorStates].sort()).toEqual(['system_error']);
     });
 
     test('resolveStatusDisplay falls back to the defaults only when a key is absent', () => {
@@ -62,19 +53,15 @@ describe('默认清单（Center 未下发时的兜底）', () => {
             'subsession_working',
             'working',
         ]);
-        expect([...resolveStatusDisplay({}).errorStates].sort()).toEqual(['system_error']);
+        expect(resolveStatusDisplay({}).quietHiddenStates.has('stopped')).toBe(true);
 
         // 显式空清单：空串 ≠ 缺省，必须解析成空集合（不回落到默认）。
         const cleared = resolveStatusDisplay({
             progressDisplayStates: '',
             quietCountdownHiddenStates: '',
-            abnormalStates: '',
-            errorStates: '',
         });
         expect(cleared.progressStates.size).toBe(0);
         expect(cleared.quietHiddenStates.size).toBe(0);
-        expect(cleared.abnormalStates.size).toBe(0);
-        expect(cleared.errorStates.size).toBe(0);
     });
 
     test('parseStateList trims segments and drops blanks and duplicates', () => {
@@ -205,18 +192,15 @@ describe('空清单与未知状态名的边界', () => {
         expect(metaLineParts(node({ state: 'sick' }), NOW, empty).tail).toContain('无输出');
     });
 
-    test('空清单下计数与状态灯退化为「不命中任何状态」', () => {
+    test('空清单下计数退化为「不命中任何状态」', () => {
         const snapshot = [node({ state: 'working' }), node({ state: 'sick', sessionID: 'ses_y' })];
-        expect(sessionCensus(snapshot, empty)).toEqual({ total: 2, working: 0, sick: 0 });
-        expect(agentTone(snapshot, empty)).toBe('gray');
+        expect(sessionCensus(snapshot, empty)).toEqual({ total: 2, working: 0 });
     });
 
     test('未知状态名永不命中，也不影响别的状态', () => {
         const unknown = resolveStatusDisplay({
             progressDisplayStates: 'no_such_state',
             quietCountdownHiddenStates: 'no_such_state',
-            abnormalStates: 'no_such_state',
-            errorStates: 'no_such_state',
         });
         const meta = metaLineParts(
             node({ state: 'working', progressReportedAt: NOW - 1, remainingSeconds: 60 }),
@@ -228,14 +212,12 @@ describe('空清单与未知状态名的边界', () => {
         expect(sessionCensus([node({ state: 'working' })], unknown)).toEqual({
             total: 1,
             working: 0,
-            sick: 0,
         });
-        expect(agentTone([node({ state: 'working' })], unknown)).toBe('gray');
     });
 });
 
-describe('sessionCensus / agentTone（清单驱动，不看 stateColor）', () => {
-    test('working 与 sick 都按清单计数，未知状态只计总数', () => {
+describe('sessionCensus（清单驱动，不看 stateColor）', () => {
+    test('working 按清单计数，未知状态只计总数', () => {
         const snapshot = [
             node({ state: 'working', sessionID: 'a', stateColor: '#868686' }),
             node({ state: 'subsession_working', sessionID: 'b', stateColor: '#868686' }),
@@ -246,34 +228,16 @@ describe('sessionCensus / agentTone（清单驱动，不看 stateColor）', () =
         expect(sessionCensus(snapshot, DEFAULT_STATUS_DISPLAY)).toEqual({
             total: 5,
             working: 2,
-            sick: 2,
         });
     });
 
-    test('状态灯：错误清单 → 红（红优先），进度清单 → 绿，其余 → 灰', () => {
-        expect(agentTone([node({ state: 'system_error' })], DEFAULT_STATUS_DISPLAY)).toBe('red');
-        expect(
-            agentTone(
-                [node({ state: 'working' }), node({ state: 'system_error', sessionID: 'b' })],
-                DEFAULT_STATUS_DISPLAY,
-            ),
-        ).toBe('red');
-        expect(agentTone([node({ state: 'working' })], DEFAULT_STATUS_DISPLAY)).toBe('green');
-        expect(agentTone([node({ state: 'archived' })], DEFAULT_STATUS_DISPLAY)).toBe('gray');
-        expect(agentTone([], DEFAULT_STATUS_DISPLAY)).toBe('gray');
-    });
-
-    test('清单可改：把 stopped 放进 errorStates 后灯变红，放进 abnormalStates 后计 sick', () => {
-        const custom = display({
-            progressStates: 'working',
-            abnormalStates: 'stopped',
-            errorStates: 'stopped',
-        });
-        expect(agentTone([node({ state: 'stopped' })], custom)).toBe('red');
-        expect(sessionCensus([node({ state: 'stopped' })], custom)).toEqual({
+    test('清单可改：把 stopped 放进进度清单后计 working（判定完全由清单决定）', () => {
+        expect(sessionCensus([node({ state: 'stopped' })], DEFAULT_STATUS_DISPLAY)).toEqual({
             total: 1,
             working: 0,
-            sick: 1,
         });
+        expect(
+            sessionCensus([node({ state: 'stopped' })], display({ progressStates: 'stopped' })),
+        ).toEqual({ total: 1, working: 1 });
     });
 });
