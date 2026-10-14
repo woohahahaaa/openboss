@@ -2792,6 +2792,49 @@
     min-width: 0;
     max-width: 480px;
 }
+/* InstallAgentModal step rows: the payload cell is clamped to a single line —
+   a long diff / JSON block would otherwise stretch the whole table. The
+   disclosure arrow the step cell gets only exists on rows that overflow. */
+.wg-ig-detail-clip {
+    max-height: 20px;
+    overflow: hidden;
+}
+.wg-ig-detail-clip.open {
+    max-height: none;
+}
+.wg-ig-step-toggle {
+    background: transparent;
+    border: 0;
+    padding: 0;
+    margin-right: 4px;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    vertical-align: -3px;
+}
+.wg-ig-step-toggle:hover {
+    color: var(--foreground);
+}
+.wg-ig-step-toggle svg {
+    transition: transform 0.12s ease;
+}
+/* InstallAgentModal: terminal install-success notice (no close button, one
+   countdown-gated acknowledge button). */
+.wg-ig-success {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+.wg-ig-success-text {
+    margin: 0;
+    font-size: 13.5px;
+    line-height: 1.7;
+}
+.wg-ig-success-actions {
+    display: flex;
+    justify-content: flex-end;
+}
 .wg-ig-confirm-overlay {
     position: fixed;
     inset: 0;

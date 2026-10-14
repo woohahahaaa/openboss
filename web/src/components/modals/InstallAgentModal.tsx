@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Loader2Icon } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ChevronRightIcon, Loader2Icon } from 'lucide-react';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import { Button } from '@/components/Button';
 import {
@@ -37,6 +37,9 @@ const AGENT_LOGOS: Record<string, string> = {
 const INSTALL_FLAG_KEY = 'openboss.hasInstalledAgent';
 
 const OP_LABELS = OP_VERBS;
+
+/** Seconds the success notice's "我知道了" button stays disabled (3 → 2 → 1). */
+const SUCCESS_COUNTDOWN_SECONDS = 3;
 
 /** 卸载视图里 op → 中文名（与安装步骤相反的操作语义）。 */
 const UNINSTALL_OP_LABELS: Record<string, string> = {
@@ -86,6 +89,19 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
     // Step key installed successfully in this session; drives the green
     // "安装成功" banner. Cleared when leaving the step view or closing.
     const [installedKey, setInstalledKey] = useState<string | null>(null);
+    // Agent whose install just finished: while set, the wizard is replaced by
+    // the standalone "插件安装成功" notice (no close button, acknowledged
+    // through its own countdown button).
+    const [successAgent, setSuccessAgent] = useState<string | null>(null);
+    // Install step rows the user expanded. Every row starts clamped to a single
+    // line so a heavy op payload (a long diff/JSON block) can no longer stretch
+    // the whole table.
+    const [expandedSteps, setExpandedSteps] = useState<Set<number>>(new Set());
+    // Rows whose payload needs more than one line, so an expand arrow is worth
+    // showing; measured from the clamped DOM (never unmarked again, so an
+    // expanded row keeps its arrow).
+    const [expandableSteps, setExpandableSteps] = useState<Set<number>>(new Set());
+    const stepClipRefs = useRef(new Map<number, HTMLDivElement>());
 
     useEffect(() => {
         let cancelled = false;
@@ -121,6 +137,10 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
         setStepAgent({ agent, version });
         setVersionAgent(null);
         setInstalledKey(null);
+        setSuccessAgent(null);
+        // Fresh step list: every row starts clamped again.
+        setExpandedSteps(new Set());
+        setExpandableSteps(new Set());
         // Drop the cached scan so the table re-runs the per-row loading
         // spinners before showing fresh status.
         setLocalState((prev) => {
@@ -150,6 +170,52 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
         setInstalledKey(null);
         setStepAgent(null);
     };
+
+    /** "我知道了" on the install success notice: the deferred onInstalled
+     *  fires only now, so the notice stays up until the user acknowledges it. */
+    const dismissSuccess = () => {
+        setSuccessAgent(null);
+        closeSteps();
+    };
+
+    /** Measure which clamped rows actually overflow one line (window resizes
+     *  re-wrap the payload, so this runs again on resize). */
+    const measureStepOverflow = useCallback(() => {
+        setExpandableSteps((prev) => {
+            let added = false;
+            const next = new Set(prev);
+            stepClipRefs.current.forEach((el, i) => {
+                if (!next.has(i) && el.scrollHeight > el.clientHeight + 1) {
+                    next.add(i);
+                    added = true;
+                }
+            });
+            return added ? next : prev;
+        });
+    }, []);
+
+    const step = stepAgent != null ? localState[stepKey(stepAgent.agent, stepAgent.version)] : undefined;
+
+    useLayoutEffect(() => {
+        if (step) measureStepOverflow();
+    }, [step, measureStepOverflow]);
+
+    useEffect(() => {
+        window.addEventListener('resize', measureStepOverflow);
+        // Fonts can swap in after the first measure and change how a payload
+        // wraps; re-check once they are ready.
+        void document.fonts?.ready.then(measureStepOverflow);
+        return () => window.removeEventListener('resize', measureStepOverflow);
+    }, [measureStepOverflow]);
+
+    const toggleStep = (index: number) => {
+        setExpandedSteps((prev) => {
+            const next = new Set(prev);
+            if (next.has(index)) next.delete(index);
+            else next.add(index);
+            return next;
+        });
+    };
     const closeVersionPicker = () => setVersionAgent(null);
     const closeUninstall = () => setUninstallAgent(null);
 
@@ -169,9 +235,9 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
             }
             await addAgentToRegistry(agent);
             localStorage.setItem(INSTALL_FLAG_KEY, 'true');
-            // 不立即关闭弹窗：停留当前页显示绿色"安装成功"，并把每行状态
-            // 标为已安装（刚装完 = 全部步骤完成）。真正关闭或返回列表时
-            // closeSteps 会补发 onInstalled 通知父级刷新。
+            // 装完不走绿色横幅，而是整页换成"插件安装成功"提示；用户点完
+            // "我知道了"（3 秒倒计时）才 dismissSuccess → closeSteps 补发
+            // onInstalled 通知父级刷新。
             setInstalledKey(key);
             setLocalState((prev) => {
                 const cur = prev[key];
@@ -185,8 +251,10 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                     },
                 };
             });
+            setSuccessAgent(agent);
+            return;
         }
-        push({ text: res.ok ? `${agentDisplayName(agent)} 插件安装成功` : `${agentDisplayName(agent)} 安装失败：${res.message}`, kind: res.ok ? 'success' : 'error' });
+        push({ text: `${agentDisplayName(agent)} 安装失败：${res.message}`, kind: 'error' });
     };
 
     if (!catalog) {
@@ -197,7 +265,20 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
         );
     }
 
-    const step = stepAgent != null ? localState[stepKey(stepAgent.agent, stepAgent.version)] : undefined;
+    if (successAgent) {
+        return (
+            <ModalOverlay
+                title="插件安装成功"
+                size="small"
+                // 只认"我知道了"：不给右上角关闭、不吃 Esc、不吃点遮罩。
+                onClose={() => undefined}
+                dismissible={false}
+            >
+                <InstallSuccessNotice agent={successAgent} onDone={dismissSuccess} />
+            </ModalOverlay>
+        );
+    }
+
     // 安装按钮的符合项判定：全部步骤已安装 → 没问题；部分 → 重新安装；全无 → 开始安装。
     const stepDoneCount = step?.steps.filter((s) => s.done).length ?? 0;
     const stepAllDone = !!step && step.steps.length > 0 && stepDoneCount === step.steps.length;
@@ -258,27 +339,59 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                                     </td>
                                 </tr>
                             ) : (
-                                step.steps.map((s, i) => (
-                                    <tr key={i}>
-                                        <td className="wg-ig-step">{i + 1}</td>
-                                        <td>{OP_LABELS[s.op] ?? s.op}</td>
-                                        <td className="wg-ig-detail"><OpSummary op={s} /></td>
-                                        <td
-                                            className={`wg-ig-stage ${s.done ? 'ok' : ''} ${stepInstalling ? 'loading' : ''}`}
-                                        >
-                                            {stepInstalling ? (
-                                                <>
-                                                    <Loader2Icon className="size-3 animate-spin" />
-                                                    安装中…
-                                                </>
-                                            ) : s.done ? (
-                                                '已安装'
-                                            ) : (
-                                                '未完成'
-                                            )}
-                                        </td>
-                                    </tr>
-                                ))
+                                step.steps.map((s, i) => {
+                                    const expandable = expandableSteps.has(i);
+                                    const expanded = expandedSteps.has(i);
+                                    return (
+                                        <tr key={i}>
+                                            <td className="wg-ig-step">
+                                                {expandable && (
+                                                    <button
+                                                        type="button"
+                                                        className="wg-ig-step-toggle"
+                                                        aria-label={`${expanded ? '收起' : '展开'}第 ${i + 1} 步`}
+                                                        aria-expanded={expanded}
+                                                        title={expanded ? '收起' : '展开'}
+                                                        onClick={() => toggleStep(i)}
+                                                    >
+                                                        <ChevronRightIcon
+                                                            className={`size-3.5 ${expanded ? 'rotate-90' : ''}`}
+                                                        />
+                                                    </button>
+                                                )}
+                                                {i + 1}
+                                            </td>
+                                            <td>{OP_LABELS[s.op] ?? s.op}</td>
+                                            <td className="wg-ig-detail">
+                                                {/* 折叠态只留一行高；装完的完整内容
+                                                    靠折叠箭头展开。 */}
+                                                <div
+                                                    className={`wg-ig-detail-clip ${expanded ? 'open' : ''}`}
+                                                    ref={(el) => {
+                                                        if (el) stepClipRefs.current.set(i, el);
+                                                        else stepClipRefs.current.delete(i);
+                                                    }}
+                                                >
+                                                    <OpSummary op={s} />
+                                                </div>
+                                            </td>
+                                            <td
+                                                className={`wg-ig-stage ${s.done ? 'ok' : ''} ${stepInstalling ? 'loading' : ''}`}
+                                            >
+                                                {stepInstalling ? (
+                                                    <>
+                                                        <Loader2Icon className="size-3 animate-spin" />
+                                                        安装中…
+                                                    </>
+                                                ) : s.done ? (
+                                                    '已安装'
+                                                ) : (
+                                                    '未完成'
+                                                )}
+                                            </td>
+                                        </tr>
+                                    );
+                                })
                             )}
                         </tbody>
                     </table>
@@ -401,6 +514,41 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
 /** Cache key for one agent's chosen version ("" = single-version package). */
 function stepKey(agent: string, version: string): string {
     return `${agent}\u0000${version}`;
+}
+
+/**
+ * The terminal "插件安装成功" notice: the only way out is the acknowledge
+ * button, which stays disabled while it counts 3 → 2 → 1 — so the restart
+ * instruction cannot be clicked through by reflex.
+ */
+function InstallSuccessNotice({ agent, onDone }: { agent: string; onDone: () => void }) {
+    const [remaining, setRemaining] = useState(SUCCESS_COUNTDOWN_SECONDS);
+    const name = agentDisplayName(agent);
+
+    useEffect(() => {
+        if (remaining <= 0) return;
+        const timer = window.setTimeout(() => setRemaining((n) => n - 1), 1000);
+        return () => window.clearTimeout(timer);
+    }, [remaining]);
+
+    return (
+        <div className="wg-ig-success">
+            <p className="wg-ig-success-text">
+                OpenBoss 监控插件已成功安装到本机。请彻底退出你的 {name}（不是关闭窗口，要完全退出进程），
+                然后重新打开，插件才会生效。
+            </p>
+            <div className="wg-ig-success-actions">
+                <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={remaining > 0}
+                    onClick={onDone}
+                >
+                    {remaining > 0 ? `我知道了（${remaining}）` : '我知道了'}
+                </Button>
+            </div>
+        </div>
+    );
 }
 
 /**

@@ -33,6 +33,10 @@ interface ModalOverlayProps {
     closeLabel?: string;
     /** Optional back button shown at the left of the title (sub-navigation). */
     onBack?: () => void;
+    /** When false the user cannot dismiss the modal at all: no close button,
+     *  Escape and outside clicks are ignored. Used for terminal notices that
+     *  must be acknowledged through their own action instead. */
+    dismissible?: boolean;
 }
 
 /**
@@ -53,8 +57,10 @@ export function ModalOverlay({
     children,
     closeLabel = '关闭',
     onBack,
+    dismissible = true,
 }: ModalOverlayProps) {
     useEffect(() => {
+        if (!dismissible) return;
         const onKey = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {
                 e.preventDefault();
@@ -63,7 +69,7 @@ export function ModalOverlay({
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [onClose]);
+    }, [onClose, dismissible]);
 
     return (
         <div
@@ -72,7 +78,7 @@ export function ModalOverlay({
             aria-modal="true"
             aria-label={title}
             onMouseDown={(e) => {
-                if (e.target === e.currentTarget) onClose();
+                if (e.target === e.currentTarget && dismissible) onClose();
             }}
         >
             <div
@@ -107,15 +113,17 @@ export function ModalOverlay({
                             ))}
                         </div>
                     )}
-                    <button
-                        type="button"
-                        className="wg-modal-close"
-                        onClick={onClose}
-                        aria-label={closeLabel}
-                        title={closeLabel}
-                    >
-                        <XIcon className="size-4" />
-                    </button>
+                    {dismissible && (
+                        <button
+                            type="button"
+                            className="wg-modal-close"
+                            onClick={onClose}
+                            aria-label={closeLabel}
+                            title={closeLabel}
+                        >
+                            <XIcon className="size-4" />
+                        </button>
+                    )}
                 </div>
 
                 <div className="wg-modal-body">{children}</div>
