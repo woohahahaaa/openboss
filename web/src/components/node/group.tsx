@@ -20,7 +20,7 @@ import { useSpotlightKeys } from '@/components/node/search-spotlight';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfigControl } from '@/components/node/config-control';
 import { paramDisplayLabel } from '@/components/node/param-labels';
-import { nodeUIOf, type DerivedParamRow } from '@/components/node/node-ui';
+import { nodeUIOf, typeLineOf, type DerivedParamRow } from '@/components/node/node-ui';
 import { cn } from '@/lib/utils';
 
 export interface GroupSlot {
@@ -176,6 +176,8 @@ export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
     const [draftTitle, setDraftTitle] = useState('');
     const cancelTitleRef = useRef(false);
     const ui = nodeUIOf({ type: 'group', data });
+    // 标题下的二级类型名行（编组固定 Group；与标题相同 / 为空则不显示）。
+    const typeLine = typeLineOf(ui);
     const inputs = data.slots?.inputs ?? [];
     const outputs = data.slots?.outputs ?? [];
     const locked = !!data.locked;
@@ -194,49 +196,54 @@ export function GroupNode({ data, selected, id }: NodeProps<GroupFlowNode>) {
             <CardHeader className={cn('grid-cols-[minmax(0,1fr)] gap-0 rounded-t-xl px-3 py-2', accentHead)}>
                 <div className="flex min-w-0 items-center gap-2">
                     <span aria-hidden="true" className={cn('inline-block size-2 shrink-0 rounded-full', accentDot)} />
-                    {editing && !locked ? (
-                        <input
-                            autoFocus
-                            className="min-w-0 flex-1 truncate rounded border border-input bg-transparent px-1 py-px font-mono text-sm outline-none nodrag"
-                            value={draftTitle}
-                            onChange={(e) => setDraftTitle(e.target.value)}
-                            onBlur={() => {
-                                setEditing(false);
-                                if (!cancelTitleRef.current) data.onRename?.(id, draftTitle);
-                                cancelTitleRef.current = false;
-                            }}
-                            onKeyDown={(e) => {
-                                e.stopPropagation();
-                                if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                                if (e.key === 'Escape') {
-                                    cancelTitleRef.current = true;
-                                    (e.target as HTMLInputElement).blur();
+                    <div className="flex min-w-0 flex-1 flex-col">
+                        {editing && !locked ? (
+                            <input
+                                autoFocus
+                                className="min-w-0 w-full truncate rounded border border-input bg-transparent px-1 py-px font-mono text-sm outline-none nodrag"
+                                value={draftTitle}
+                                onChange={(e) => setDraftTitle(e.target.value)}
+                                onBlur={() => {
+                                    setEditing(false);
+                                    if (!cancelTitleRef.current) data.onRename?.(id, draftTitle);
+                                    cancelTitleRef.current = false;
+                                }}
+                                onKeyDown={(e) => {
+                                    e.stopPropagation();
+                                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                                    if (e.key === 'Escape') {
+                                        cancelTitleRef.current = true;
+                                        (e.target as HTMLInputElement).blur();
+                                    }
+                                }}
+                                onFocus={(e) => e.target.select()}
+                                aria-label="编组名称"
+                            />
+                        ) : (
+                            <CardTitle
+                                className={cn(
+                                    'min-w-0 truncate px-1 text-left font-mono text-sm',
+                                    locked ? 'cursor-default' : 'cursor-text nodrag',
+                                    shotTitle && 'search-flash',
+                                )}
+                                onDoubleClick={
+                                    locked
+                                        ? undefined
+                                        : (e) => {
+                                              e.stopPropagation();
+                                              setDraftTitle(data.nickname ?? data.title);
+                                              setEditing(true);
+                                          }
                                 }
-                            }}
-                            onFocus={(e) => e.target.select()}
-                            aria-label="编组名称"
-                        />
-                    ) : (
-                        <CardTitle
-                            className={cn(
-                                'min-w-0 flex-1 truncate px-1 text-left font-mono text-sm',
-                                locked ? 'cursor-default' : 'cursor-text nodrag',
-                                shotTitle && 'search-flash',
-                            )}
-                            onDoubleClick={
-                                locked
-                                    ? undefined
-                                    : (e) => {
-                                          e.stopPropagation();
-                                          setDraftTitle(data.nickname ?? data.title);
-                                          setEditing(true);
-                                      }
-                            }
-                            title={locked ? '只读节点' : '双击重命名'}
-                        >
-                            {ui.title}
-                        </CardTitle>
-                    )}
+                                title={locked ? '只读节点' : '双击重命名'}
+                            >
+                                {ui.title}
+                            </CardTitle>
+                        )}
+                        {typeLine && (
+                            <div className="truncate px-1 font-mono text-xs text-muted-foreground">{typeLine}</div>
+                        )}
+                    </div>
                     {locked && (
                         <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
                             只读

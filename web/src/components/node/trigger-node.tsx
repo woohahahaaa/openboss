@@ -28,7 +28,7 @@ import type { FunctionNode } from '@/lib/topologyTypes';
 import { cn } from '@/lib/utils';
 import { DerivedParamsSection, type GroupSlot } from '@/components/node/group';
 import type { ParamValue } from '@/components/node/link-check';
-import { nodeUIOf, type DerivedParamRow } from '@/components/node/node-ui';
+import { nodeUIOf, typeLineOf, type DerivedParamRow } from '@/components/node/node-ui';
 import { FallbackBody, LayoutBody } from '@/components/node/ui-layout';
 import { useSpotlightKeys } from '@/components/node/search-spotlight';
 
@@ -106,6 +106,9 @@ export function TriggerNode({ data, selected, id }: NodeProps<TriggerFlowNode>) 
     const [draftTitle, setDraftTitle] = useState('');
     const cancelTitleRef = useRef(false);
     const ui = nodeUIOf({ type: 'trigger', data });
+    // 标题下的二级类型名行（Trigger: Timer / Trigger: Eye Event；与标题相同 /
+    // 为空则不显示）。
+    const typeLine = typeLineOf(ui);
     const isTimer = ui.triggerKind === 'timer';
     const inputs = data.slots?.inputs ?? [];
     const outputs = data.slots?.outputs ?? [];
@@ -139,41 +142,46 @@ export function TriggerNode({ data, selected, id }: NodeProps<TriggerFlowNode>) 
                     >
                         触发器
                     </span>
-                    {editingTitle ? (
-                        <input
-                            autoFocus
-                            className="min-w-0 flex-1 truncate rounded border border-input bg-transparent px-1 py-px font-mono text-sm outline-none nodrag"
-                            value={draftTitle}
-                            onChange={(e) => setDraftTitle(e.target.value)}
-                            onBlur={() => {
-                                setEditingTitle(false);
-                                if (!cancelTitleRef.current) data.onRename?.(id, draftTitle);
-                                cancelTitleRef.current = false;
-                            }}
-                            onKeyDown={(e) => {
-                                e.stopPropagation();
-                                if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                                if (e.key === 'Escape') {
-                                    cancelTitleRef.current = true;
-                                    (e.target as HTMLInputElement).blur();
-                                }
-                            }}
-                            onFocus={(e) => e.target.select()}
-                            aria-label="触发器名称"
-                        />
-                    ) : (
-                        <CardTitle
-                            className={cn('min-w-0 flex-1 cursor-text truncate px-1 text-left font-mono text-sm nodrag', shotTitle && 'search-flash')}
-                            onDoubleClick={(e) => {
-                                e.stopPropagation();
-                                setDraftTitle(data.nickname ?? ui.defaultTitle);
-                                setEditingTitle(true);
-                            }}
-                            title={data.nickname?.trim() ? `${ui.defaultTitle}（双击重命名）` : '双击重命名'}
-                        >
-                            {ui.title}
-                        </CardTitle>
-                    )}
+                    <div className="flex min-w-0 flex-1 flex-col">
+                        {editingTitle ? (
+                            <input
+                                autoFocus
+                                className="min-w-0 w-full truncate rounded border border-input bg-transparent px-1 py-px font-mono text-sm outline-none nodrag"
+                                value={draftTitle}
+                                onChange={(e) => setDraftTitle(e.target.value)}
+                                onBlur={() => {
+                                    setEditingTitle(false);
+                                    if (!cancelTitleRef.current) data.onRename?.(id, draftTitle);
+                                    cancelTitleRef.current = false;
+                                }}
+                                onKeyDown={(e) => {
+                                    e.stopPropagation();
+                                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                                    if (e.key === 'Escape') {
+                                        cancelTitleRef.current = true;
+                                        (e.target as HTMLInputElement).blur();
+                                    }
+                                }}
+                                onFocus={(e) => e.target.select()}
+                                aria-label="触发器名称"
+                            />
+                        ) : (
+                            <CardTitle
+                                className={cn('min-w-0 cursor-text truncate px-1 text-left font-mono text-sm nodrag', shotTitle && 'search-flash')}
+                                onDoubleClick={(e) => {
+                                    e.stopPropagation();
+                                    setDraftTitle(data.nickname ?? ui.defaultTitle);
+                                    setEditingTitle(true);
+                                }}
+                                title={data.nickname?.trim() ? `${ui.defaultTitle}（双击重命名）` : '双击重命名'}
+                            >
+                                {ui.title}
+                            </CardTitle>
+                        )}
+                        {typeLine && (
+                            <div className="truncate px-1 font-mono text-xs text-muted-foreground">{typeLine}</div>
+                        )}
+                    </div>
                     <span className="ml-auto shrink-0 font-mono text-[10px] text-muted-foreground">{data.children.length} 节点</span>
                     <button
                         type="button"

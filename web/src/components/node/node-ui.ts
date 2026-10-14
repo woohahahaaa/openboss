@@ -49,6 +49,10 @@ export interface NodeUI {
     defaultTitle: string;
     /** 扫描定义名（溯源）。 */
     name?: string;
+    /** 卡片标题下的二级类型名：节点本身的类型（扫描定义名；容器取类型默认名
+     *  foreach / loop / Trigger: Timer / Group）。与标题相同或为空时卡片不渲染
+     *  二级行（判定见 typeLineOf）。 */
+    typeName: string;
     description?: string;
     filePath?: string;
     /** 扫描角色：trigger（触发器容器）/ generic（通用节点，可加自定义输入行）…… */
@@ -289,6 +293,8 @@ export function scanUIOf(def: FunctionNode | undefined): NodeUI {
         title: name ?? '',
         defaultTitle: name ?? '',
         name,
+        // 二级类型名 = 扫描定义名（没有定义名时不渲染，见 typeLineOf）。
+        typeName: name ?? '',
         description: def?.description,
         filePath: def?.filePath,
         role: def?.role,
@@ -332,11 +338,15 @@ function containerUIOf(n: NodeLike): NodeUI {
                 ? 'loop'
                 : 'foreach';
     const outputs: NodeUIOutput[] = [];
+    // 二级类型名：编组没有扫描定义，固定用种类名 Group；其余容器取类型默认名
+    // （foreach / loop / Trigger: Timer / Trigger: Eye Event）。
+    const typeName = kind === 'group' ? 'Group' : defaultTitle;
     return {
         kind,
         title: nickname || defaultTitle,
         defaultTitle,
         name,
+        typeName,
         description: node?.description,
         filePath: node?.filePath,
         role: kind === 'trigger' ? 'trigger' : undefined,
@@ -376,6 +386,14 @@ export function nodeUIOf(n: NodeLike): NodeUI {
     const nickname = typeof d.nickname === 'string' ? d.nickname.trim() : '';
     ui.title = nickname || ui.defaultTitle;
     return ui;
+}
+
+/** typeLineOf 卡片标题下的二级类型名行内容：节点本身的类型名（扫描定义名 /
+ *  容器类型默认名），类型名取不到时回落默认标题；与标题相同或为空则返回空串
+ *  ——卡片不渲染二级行（避免标题与类型两行重复）。 */
+export function typeLineOf(ui: NodeUI): string {
+    const type = ui.typeName.trim() || ui.defaultTitle.trim();
+    return type && type !== ui.title.trim() ? type : '';
 }
 
 /** DerivedParamRow 容器面板上自动推导的一条「内部参数」：直接成员的配置参数

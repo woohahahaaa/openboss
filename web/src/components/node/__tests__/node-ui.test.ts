@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Node } from '@xyflow/react';
 import type { FunctionNode, ParamInfo } from '@/lib/topologyTypes';
-import { derivedParamsOf, inTriggerScope, nodeUIOf, triggerKindOf, widgetOf } from '@/components/node/node-ui';
+import { derivedParamsOf, inTriggerScope, nodeUIOf, triggerKindOf, typeLineOf, widgetOf } from '@/components/node/node-ui';
 
 /** 最小画布节点：只带 id/type/data，其余字段渲染逻辑都读不到。 */
 function node(type: string, id: string, data: Record<string, unknown> = {}): Node {
@@ -270,6 +270,49 @@ describe('nodeUIOf', () => {
         expect(groupUI.locked).toBe(true);
 
         expect(nodeUIOf(node('group-input', 'port-1')).kind).toBe('port');
+    });
+});
+
+describe('typeLineOf', () => {
+    it('函数节点：二级行取扫描定义名（与昵称不同时显示）', () => {
+        const ui = nodeUIOf(
+            node('function', 'f1', { node: fnDef({ name: 'Condition' }), nickname: '事件类型分流' }),
+        );
+        expect(ui.typeName).toBe('Condition');
+        expect(typeLineOf(ui)).toBe('Condition');
+    });
+
+    it('标题与类型名相同 / 类型名为空：不显示二级行', () => {
+        // 无昵称：标题即扫描定义名，不重复显示。
+        expect(typeLineOf(nodeUIOf(node('function', 'f1', { node: fnDef({ name: 'Condition' }) })))).toBe('');
+        // 有昵称但扫描定义名为空：类型名回落默认标题（空）→ 不显示。
+        expect(typeLineOf(nodeUIOf(node('function', 'f2', { node: fnDef({ name: '' }), nickname: '我的节点' })))).toBe('');
+        // 没有扫描定义快照：不显示。
+        expect(typeLineOf(nodeUIOf(node('function', 'f3')))).toBe('');
+    });
+
+    it('容器：foreach / loop / 触发器 / 编组各取类型名', () => {
+        const loop = nodeUIOf(node('foreach', 'loop-1', { loopKind: true, nickname: '重查循环' }));
+        expect(loop.typeName).toBe('loop');
+        expect(typeLineOf(loop)).toBe('loop');
+
+        const each = nodeUIOf(node('foreach', 'foreach-1', { nickname: '逐条巡检' }));
+        expect(typeLineOf(each)).toBe('foreach');
+
+        const trigger = nodeUIOf(node('trigger', 't1', { triggerKind: 'timer', nickname: '入口 2' }));
+        expect(trigger.typeName).toBe('Trigger: Timer');
+        expect(typeLineOf(trigger)).toBe('Trigger: Timer');
+
+        const group = nodeUIOf(node('group', 'g1', { title: '读会话/复活' }));
+        expect(group.typeName).toBe('Group');
+        expect(typeLineOf(group)).toBe('Group');
+    });
+
+    it('容器无自定义名：标题即类型名，不重复显示', () => {
+        expect(typeLineOf(nodeUIOf(node('foreach', 'foreach-1')))).toBe('');
+        expect(typeLineOf(nodeUIOf(node('foreach', 'loop-1', { loopKind: true })))).toBe('');
+        expect(typeLineOf(nodeUIOf(node('trigger', 't1', { triggerKind: 'timer' })))).toBe('');
+        expect(typeLineOf(nodeUIOf(node('group', 'g1', { title: 'Group' })))).toBe('');
     });
 });
 

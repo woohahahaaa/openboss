@@ -23,7 +23,7 @@ import { cn } from '@/lib/utils';
 import { DerivedParamsSection, type GroupSlot } from '@/components/node/group';
 import { ConfigControl } from '@/components/node/config-control';
 import { valueText, type ParamValue } from '@/components/node/link-check';
-import { nodeUIOf, type DerivedParamRow } from '@/components/node/node-ui';
+import { nodeUIOf, typeLineOf, type DerivedParamRow } from '@/components/node/node-ui';
 import { useSpotlightKeys } from '@/components/node/search-spotlight';
 
 export interface ForeachData {
@@ -93,6 +93,8 @@ export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) 
         spotlightKeys?.some((k) => k === 'name' || k === 'title' || k === 'nickname' || k === 'arrayField'),
     );
     const ui = nodeUIOf({ type: 'foreach', data });
+    // 标题下的二级类型名行（foreach / loop；与标题相同 / 为空则不显示）。
+    const typeLine = typeLineOf(ui);
     // 初始名（清空自定义名后回落的默认名）：循环容器 = loop，foreach 容器 = foreach。
     const initialTitle = ui.defaultTitle;
     const [editingTitle, setEditingTitle] = useState(false);
@@ -126,41 +128,46 @@ export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) 
             <CardHeader className={cn('grid-cols-[minmax(0,1fr)] gap-0 rounded-t-xl px-3 py-2', accentHead)}>
                 <div className="flex min-w-0 items-center gap-2">
                     <span aria-hidden="true" className={cn('inline-block size-2 shrink-0 rounded-full', accentDot)} />
-                    {editingTitle ? (
-                        <input
-                            autoFocus
-                            className="min-w-0 flex-1 truncate rounded border border-input bg-transparent px-1 py-px font-mono text-sm outline-none nodrag"
-                            value={draftTitle}
-                            onChange={(e) => setDraftTitle(e.target.value)}
-                            onBlur={() => {
-                                setEditingTitle(false);
-                                if (!cancelTitleRef.current) data.onRename?.(id, draftTitle);
-                                cancelTitleRef.current = false;
-                            }}
-                            onKeyDown={(e) => {
-                                e.stopPropagation();
-                                if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                                if (e.key === 'Escape') {
-                                    cancelTitleRef.current = true;
-                                    (e.target as HTMLInputElement).blur();
-                                }
-                            }}
-                            onFocus={(e) => e.target.select()}
-                            aria-label="容器名称"
-                        />
-                    ) : (
-                        <CardTitle
-                            className={cn('min-w-0 flex-1 cursor-text truncate px-1 text-left font-mono text-sm nodrag', shotTitle && 'search-flash')}
-                            onDoubleClick={(e) => {
-                                e.stopPropagation();
-                                setDraftTitle(data.nickname ?? initialTitle);
-                                setEditingTitle(true);
-                            }}
-                            title={data.nickname?.trim() ? `${initialTitle}（双击重命名）` : '双击重命名'}
-                        >
-                            {ui.title}
-                        </CardTitle>
-                    )}
+                    <div className="flex min-w-0 flex-1 flex-col">
+                        {editingTitle ? (
+                            <input
+                                autoFocus
+                                className="min-w-0 w-full truncate rounded border border-input bg-transparent px-1 py-px font-mono text-sm outline-none nodrag"
+                                value={draftTitle}
+                                onChange={(e) => setDraftTitle(e.target.value)}
+                                onBlur={() => {
+                                    setEditingTitle(false);
+                                    if (!cancelTitleRef.current) data.onRename?.(id, draftTitle);
+                                    cancelTitleRef.current = false;
+                                }}
+                                onKeyDown={(e) => {
+                                    e.stopPropagation();
+                                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                                    if (e.key === 'Escape') {
+                                        cancelTitleRef.current = true;
+                                        (e.target as HTMLInputElement).blur();
+                                    }
+                                }}
+                                onFocus={(e) => e.target.select()}
+                                aria-label="容器名称"
+                            />
+                        ) : (
+                            <CardTitle
+                                className={cn('min-w-0 cursor-text truncate px-1 text-left font-mono text-sm nodrag', shotTitle && 'search-flash')}
+                                onDoubleClick={(e) => {
+                                    e.stopPropagation();
+                                    setDraftTitle(data.nickname ?? initialTitle);
+                                    setEditingTitle(true);
+                                }}
+                                title={data.nickname?.trim() ? `${initialTitle}（双击重命名）` : '双击重命名'}
+                            >
+                                {ui.title}
+                            </CardTitle>
+                        )}
+                        {typeLine && (
+                            <div className="truncate px-1 font-mono text-xs text-muted-foreground">{typeLine}</div>
+                        )}
+                    </div>
                     <span className="ml-auto shrink-0 font-mono text-[10px] text-muted-foreground">{count} 节点</span>
                     <button
                         type="button"

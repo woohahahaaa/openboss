@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils';
 import type { FunctionNode } from '@/lib/topologyTypes';
 import { X, Bug } from 'lucide-react';
 import type { ParamValue } from '@/components/node/link-check';
-import { nodeUIOf, type NodeUI } from '@/components/node/node-ui';
+import { nodeUIOf, typeLineOf, type NodeUI } from '@/components/node/node-ui';
 import { FallbackBody, LayoutBody } from '@/components/node/ui-layout';
 import type { UIGroupRowsMap } from '@/components/node/ui-spec';
 import { useSpotlightKeys } from '@/components/node/search-spotlight';
@@ -64,6 +64,8 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
     // 渲染契约：title / inputs / configs / outputs / layout 全部由扫描定义推导
     // （NodeUI 适配层，见 node-ui.ts）——本组件不按节点名写分支。
     const ui: NodeUI = useMemo(() => nodeUIOf({ type: 'function', data }), [data]);
+    // 标题下的二级类型名行（扫描定义名；与标题相同 / 为空则不显示）。
+    const typeLine = typeLineOf(ui);
     // 画布配置值：一律按普通字面量处理。
     const values = data.values ?? {};
     // 搜索跳转的「命中字段」高亮（context 下发，不入 data，避免被持久化）。
@@ -112,45 +114,50 @@ export function FunctionNode({ id, data, selected }: NodeProps<FunctionFlowNode>
                             className="size-3.5 shrink-0 text-muted-foreground"
                         />
                     )}
-                    {editingTitle ? (
-                        <input
-                            autoFocus
-                            className="min-w-0 flex-1 truncate rounded border border-input bg-transparent px-1 py-px font-mono text-sm outline-none nodrag"
-                            value={draftTitle}
-                            onChange={(e) => setDraftTitle(e.target.value)}
-                            onBlur={() => {
-                                setEditingTitle(false);
-                                if (!cancelTitleRef.current) data.onRename?.(draftTitle);
-                                cancelTitleRef.current = false;
-                            }}
-                            onKeyDown={(e) => {
-                                e.stopPropagation();
-                                if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                                if (e.key === 'Escape') {
-                                    cancelTitleRef.current = true;
-                                    (e.target as HTMLInputElement).blur();
+                    <div className="flex min-w-0 flex-1 flex-col">
+                        {editingTitle ? (
+                            <input
+                                autoFocus
+                                className="min-w-0 w-full truncate rounded border border-input bg-transparent px-1 py-px font-mono text-sm outline-none nodrag"
+                                value={draftTitle}
+                                onChange={(e) => setDraftTitle(e.target.value)}
+                                onBlur={() => {
+                                    setEditingTitle(false);
+                                    if (!cancelTitleRef.current) data.onRename?.(draftTitle);
+                                    cancelTitleRef.current = false;
+                                }}
+                                onKeyDown={(e) => {
+                                    e.stopPropagation();
+                                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                                    if (e.key === 'Escape') {
+                                        cancelTitleRef.current = true;
+                                        (e.target as HTMLInputElement).blur();
+                                    }
+                                }}
+                                onFocus={(e) => e.target.select()}
+                                aria-label="节点名称"
+                            />
+                        ) : (
+                            <CardTitle
+                                className={cn('min-w-0 cursor-text truncate px-1 font-mono text-sm nodrag', shotTitle && 'search-flash')}
+                                onDoubleClick={(e) => {
+                                    e.stopPropagation();
+                                    setDraftTitle(data.nickname ?? ui.defaultTitle);
+                                    setEditingTitle(true);
+                                }}
+                                title={
+                                    data.nickname?.trim()
+                                        ? `${node.name}${node.description ? '：' + node.description : ''}`
+                                        : node.description
                                 }
-                            }}
-                            onFocus={(e) => e.target.select()}
-                            aria-label="节点名称"
-                        />
-                    ) : (
-                        <CardTitle
-                            className={cn('min-w-0 flex-1 cursor-text truncate px-1 font-mono text-sm nodrag', shotTitle && 'search-flash')}
-                            onDoubleClick={(e) => {
-                                e.stopPropagation();
-                                setDraftTitle(data.nickname ?? ui.defaultTitle);
-                                setEditingTitle(true);
-                            }}
-                            title={
-                                data.nickname?.trim()
-                                    ? `${node.name}${node.description ? '：' + node.description : ''}`
-                                    : node.description
-                            }
-                        >
-                            {ui.title}
-                        </CardTitle>
-                    )}
+                            >
+                                {ui.title}
+                            </CardTitle>
+                        )}
+                        {typeLine && (
+                            <div className="truncate px-1 font-mono text-xs text-muted-foreground">{typeLine}</div>
+                        )}
+                    </div>
                     <button
                         type="button"
                         onClick={data.onRemove}
