@@ -71,10 +71,12 @@ const accentRing = 'border-white bg-card';
 const accentHead = 'bg-card';
 const accentText = 'text-foreground/80';
 // 卡片头部的蓝色点缀（图标圆底板 + 「触发器」徽标底板共用这两个常量）：绿色已被
-// foreach 容器占用，避免撞色。换色只改这两行——例如换绿 = 'bg-emerald-400/15' +
-// 'text-emerald-300'。
-const accentChipBg = 'bg-blue-400/15';
-const accentChipText = 'text-blue-300';
+// foreach 容器占用，避免撞色。要在深色卡上一眼看出是蓝，底板取实心蓝（/35），
+// 文字取亮蓝；换色只改这几行——例如换绿 = 'bg-emerald-500/35' + 'text-emerald-100'。
+const accentChipBg = 'bg-blue-500/35';
+const accentChipText = 'text-blue-200';
+// 徽标再描一圈蓝让它成形（图标圆底板本身已是实心蓝盘，不描）。
+const accentChipRing = 'ring-1 ring-blue-400/40';
 // 端口 handle：贴卡片左/右边框；实线中性口（编组的虚线灰口才是容器通用形态）。
 const handleCls =
     '!size-3 !rounded-full !border-2 !border-solid !border-primary !bg-background nodrag';
@@ -127,7 +129,12 @@ export function TriggerNode({ data, selected, id }: NodeProps<TriggerFlowNode>) 
                         )}
                     </span>
                     <span
-                        className={cn('shrink-0 rounded px-1 py-px font-mono text-[9px] font-semibold', accentChipBg, accentChipText)}
+                        className={cn(
+                            'shrink-0 rounded px-1 py-px font-mono text-[9px] font-semibold',
+                            accentChipBg,
+                            accentChipText,
+                            accentChipRing,
+                        )}
                         title="触发器容器：工作流的根"
                     >
                         触发器
