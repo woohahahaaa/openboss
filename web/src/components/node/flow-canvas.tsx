@@ -570,9 +570,6 @@ const edgeSeq = useRef(0);
     const deleteVersion = async (id: string): Promise<FlowVersion[]> => putVersions((await fetchVersions()).filter((x) => x.id !== id));
     // 编组导航栈：双击编组进入（只显示该组内部）；「返回上级」出栈。
     const [focusStack, setFocusStack] = useState<string[]>([]);
-    // 测量幕：全层级排布前把所有层级的节点一次性渲染出来，让 React Flow 把
-    // measured（真实卡片尺寸）落进节点；排布结束立刻收起（见 autoLayoutAllLevels）。
-    const [measureAll, setMeasureAll] = useState(false);
     // 编组导航（Blender 式）：双击编组进入下一层——只显示该组内部内容；
     // 「返回上级」回到上一层；顶层只显示不属于任何编组的节点。
     const focusTop = focusStack[focusStack.length - 1] ?? null;
@@ -632,10 +629,9 @@ const edgeSeq = useRef(0);
         return ids;
     }, [focusTop, focusIds, nodes]);
     const displayedNodes = useMemo<Node[]>(() => {
-        if (measureAll) return nodes; // 测量幕：全量渲染（只为 measured 尺寸）
         if (focusTop) return nodes.filter((n) => visibleIds.has(n.id));
         return nodes.filter((n) => !memberParent(n) && !portOf(n));
-    }, [measureAll, focusTop, visibleIds, nodes]);
+    }, [focusTop, visibleIds, nodes]);
 
     const displayedEdges = useMemo<Edge[]>(() => {
         if (focusTop) return edges.filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target));
@@ -1524,7 +1520,7 @@ const edgeSeq = useRef(0);
 
     // 单层布局核心：对 levelId（null=顶层，否则组/容器 id）的直属成员跑
     // dagre 分层 + 按真实高度重排，返回「整体平移回原包围盒中心」后的新节点
-    // 数组。工具条「自动排布」与「全层级自动排布（含只读内部）」共用。
+    // 数组。右下角工具条「自动排布」使用。
     // edges 走 ref，保证延迟/连续调用时拿到的是最新连线。
     const computeLevelLayout = useCallback((ns: Node[], levelId: string | null): Node[] => {
         // Dagre 分层布局。参与布局的节点集合跟随当前所在层级：
@@ -1750,49 +1746,6 @@ const edgeSeq = useRef(0);
         if (lockedFocusRef.current) return;
         setNodes((prev) => computeLevelLayout(prev, levelId));
     }, [computeLevelLayout]);
-    // 全层级自动排布（含只读内部）：无视 lockedFocus 守卫，从最深层往上把
-    // 每一层（顶层 + 每个编组/容器/触发器容器）都排一遍；只读容器的内部也照排。
-    // 只排前先把所有层级渲染出来测一帧真实尺寸（测量幕，右下角按钮的自动排布
-    // 看不到未渲染层级的 measured，深度层级会退化成默认高度）；被移动容器的
-    // 整棵子树与端口跟随平移，内部布局保持。结果可撤销。
-    const autoLayoutAllLevels = useCallback(() => {
-        commitHistory();
-        setMeasureAll(true);
-        const started = Date.now();
-        const runWhenMeasured = () => {
-            // 等 React Flow 把所有节点的 measured 落进 state（多为两帧内）；
-            // 保底 800ms 后照常执行（未测到的节点用默认高度兜底）。
-            if (nodesRef.current.some((n) => !n.measured) && Date.now() - started < 800) {
-                window.setTimeout(runWhenMeasured, 50);
-                return;
-            }
-            setNodes((prev) => {
-                const byId = new Map(prev.map((n) => [n.id, n] as const));
-                const depthOf = (n: Node): number => {
-                    let d = 0;
-                    const seen = new Set<string>();
-                    let pid = portOf(n) ?? (n.data as { parent?: string }).parent;
-                    while (pid && !seen.has(pid)) {
-                        seen.add(pid);
-                        d += 1;
-                        pid = (byId.get(pid)?.data as { parent?: string } | undefined)?.parent;
-                    }
-                    return d;
-                };
-                const containers = prev
-                    .filter((n) => isContainerNode(n))
-                    .map((n) => n.id)
-                    .sort((a, b) => depthOf(byId.get(b)!) - depthOf(byId.get(a)!));
-                let next = prev;
-                for (const cid of containers) next = computeLevelLayout(next, cid);
-                return computeLevelLayout(next, null);
-            });
-            setMeasureAll(false);
-            window.setTimeout(() => void fitView({ padding: 0.1, duration: 300, maxZoom: 1.1 }), 50);
-        };
-        window.setTimeout(runWhenMeasured, 0);
-    }, [computeLevelLayout, commitHistory, fitView]);
-
     const autoLayout = useCallback(() => {
         if (lockedFocusRef.current) return;
         layoutLevel(focusStack[focusStack.length - 1] ?? null);
@@ -3294,18 +3247,6 @@ const edgeSeq = useRef(0);
                     </div>
                 </div>
             )}
-            {/* 左下角：全层级自动排布（含只读内部）。 */}
-            <div className="absolute bottom-4 left-4 z-20 flex items-center gap-2">
-                <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-8 gap-1.5 rounded-lg bg-card text-xs shadow-md"
-                    onClick={autoLayoutAllLevels}
-                    title="对画布所有层级（顶层 + 每个编组/容器/触发器容器，含只读容器的内部）跑一遍自动排布"
-                >
-                    全层级自动排布（含只读内部）
-                </Button>
-            </div>
             {/* 右下角悬浮操作条（hapiy 拓扑页同款）：清空 / 全部显示 / 自动排布 / 缩放 / ＋ */}
             <div className="absolute bottom-4 right-4 z-20 flex flex-col items-end gap-2">
                 {cycleEdgeIds.size > 0 && (
@@ -3357,7 +3298,7 @@ const edgeSeq = useRef(0);
                         className="size-9 rounded-lg bg-card shadow-md"
                         onClick={autoLayout}
                         disabled={lockedFocus}
-                        title="自动排布（按连线深度分层，只排当前层级；全层级含只读内部在左下角）"
+                        title="自动排布（按连线深度分层，只排当前层级）"
                         aria-label="自动排布"
                     >
                         <AppIcon name="auto_fix_high" />

@@ -196,8 +196,8 @@ describe('nodeUIOf', () => {
         expect(ui.outputSectionLabel).toBe('分流');
     });
 
-    it('subsessioncheck：新面板名与旧别名同走「判断结果」出口名', () => {
-        for (const name of ['subsessioncheck', 'Child Check', 'Subsession Check']) {
+    it('Subsession Check：现面板名与旧别名同走「判断结果」出口名', () => {
+        for (const name of ['Subsession Check', 'subsessioncheck', 'Child Check']) {
             const ui = nodeUIOf(node('function', 'check-1', { node: fnDef({ name }) }));
             expect(ui.outputs).toEqual([{ handle: 'out', label: '判断结果', type: '' }]);
         }

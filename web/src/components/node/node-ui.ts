@@ -136,8 +136,8 @@ const OUT_TYPE_LABELS: Record<string, string> = {
 /** 输出区叫「输出」而不是「分流」的节点：不是决策分流。 */
 const FLOW_OUTPUT_NODES = new Set(['Foreach', 'Query Eye', 'QueryEye', 'Trigger: Timer', 'Trigger: Eye Event']);
 
-/** 卡片高亮配色（扫到即用；旧画布的 Subsession Check 与合并后的 ChildCheck /
- *  新面板名 subsessioncheck 同敷衍名）。 */
+/** 卡片高亮配色（扫到即用；合并后的 ChildCheck 与它的各代面板名——现名
+ *  Subsession Check、旧名 subsessioncheck / SubsessionCheck——同敷衍名）。 */
 const ACCENT_NODES: Record<string, 'emerald'> = {
     Loop: 'emerald',
     'Subsession Check': 'emerald',

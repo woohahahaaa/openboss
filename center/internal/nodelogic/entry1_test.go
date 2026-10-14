@@ -318,13 +318,13 @@ func Test子会话状态判断PacketListFallback(t *testing.T) {
 	}
 }
 
-// Test子会话状态判断LegacyAliasesDispatch 新面板名 subsessioncheck 与旧
-// 「Subsession Check」等画布的节点名都分发到合并后的实现：存量画布照跑，
-// 行为与 Child Check 一致。
+// Test子会话状态判断LegacyAliasesDispatch 现面板名 Subsession Check 与旧
+// subsessioncheck / ChildCheck / Child Check / SubsessionCheck 等画布的节点名
+// 都分发到合并后的实现：存量画布照跑，行为与 Child Check 一致。
 func Test子会话状态判断LegacyAliasesDispatch(t *testing.T) {
 	newChainSheet(t) // P 挂 C1(working) / C2(stopped)
 	defer base.SetRuntime(nil)
-	for _, name := range []string{"subsessioncheck", "ChildCheck", "Child Check", "SubsessionCheck", "Subsession Check"} {
+	for _, name := range []string{"Subsession Check", "subsessioncheck", "ChildCheck", "Child Check", "SubsessionCheck"} {
 		ctx := base.NodeContext{
 			ID:     "test#SubsessionCheck",
 			Name:   name,
