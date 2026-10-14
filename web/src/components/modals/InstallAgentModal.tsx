@@ -546,10 +546,7 @@ function InstallSuccessNotice({ agent, onDone }: { agent: string; onDone: () => 
 
     return (
         <div className="wg-ig-success">
-            <p className="wg-ig-success-text">
-                OpenBoss 监控插件已成功安装到本机。请彻底退出你的 {name}（不是关闭窗口，要完全退出进程），
-                然后重新打开，插件才会生效。
-            </p>
+            <p className="wg-ig-success-text">请彻底退出 {name}，然后再打开。</p>
             <div className="wg-ig-success-actions">
                 <Button
                     size="sm"

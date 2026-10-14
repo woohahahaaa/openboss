@@ -2826,6 +2826,7 @@
 .wg-ig-step-slot {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     width: 14px;
 }
 .wg-ig-step-toggle {
@@ -2840,12 +2841,14 @@
 .wg-ig-step-toggle:hover {
     color: var(--foreground);
 }
-/* 展开态三角转 90°（与侧边栏 caret 同一套做法）。 */
+/* 展开态三角转 90°（与侧边栏 caret 同一套做法）；scaleX 把三角压窄一半。 */
 .wg-ig-step-toggle svg {
+    transform: scaleX(0.5);
+    transform-origin: center;
     transition: transform 0.12s ease;
 }
 .wg-ig-step-toggle.open svg {
-    transform: rotate(90deg);
+    transform: rotate(90deg) scaleX(0.5);
 }
 /* InstallAgentModal: terminal install-success notice (no close button, one
    countdown-gated acknowledge button). */
