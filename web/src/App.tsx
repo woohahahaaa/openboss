@@ -10,7 +10,7 @@ import { AppShell } from '@/components/AppShell';
 import { AgentSidebar } from '@/components/AgentSidebar';
 import { HelpBar } from '@/components/HelpBar';
 import { Button } from '@/components/Button';
-import { chipColor, stateColorTone, STATE_COLORS } from '@/lib/colors';
+import { chipColor } from '@/lib/colors';
 import { SessionTree, flattenTree } from '@/components/session-tree';
 import type { SessionEditUpdates } from '@/components/modals/SessionEditModal';
 import { SettingsModal } from '@/components/modals/SettingsModal';
@@ -34,7 +34,7 @@ import { useUpdateStatus } from '@/lib/update';
 import { useEyeUpdates } from '@/lib/eye-update';
 import { useIsMobile } from '@/lib/mobile';
 import type { ProcessSummary, AgentInfo, EyeSessionSummary, SheetNode } from '@/lib/types';
-import { hostLabel } from '@/lib/types';
+import { agentTone, hostLabel, resolveStatusDisplay, sessionCensus } from '@/lib/types';
 
 type ModalKind = 'settings' | 'notifications' | null;
 
@@ -108,6 +108,9 @@ function AppInner() {
     const isMobile = useIsMobile();
 
     const agents = useMemo(() => listAgents(state), [state]);
+    // 特殊状态标记：进度段/静默倒计时/计数/状态灯共用同一份判定清单（随
+    // /api/state 每秒轮询更新，改设置即时生效）。
+    const statusDisplay = useMemo(() => resolveStatusDisplay(state), [state]);
     // 侧边栏「插件有更新」：轮询每个 eye 的已安装版本 vs 库内版本。
     const { updates: eyeUpdates, refresh: refreshEyeUpdates } = useEyeUpdates(agents.map((a) => a.name));
     const connected = !error;
@@ -332,6 +335,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                     onMdChecked={() => refresh()}
                     updateAvailable={Boolean(updateStatus?.available)}
                     eyeUpdates={eyeUpdates}
+                    statusDisplay={statusDisplay}
                 />
                 )
             }
@@ -369,8 +373,8 @@ const handleSelectAgent = (info: AgentInfo) => {
                         ) : (
                             agents.map((info) => {
                                 const loc = locationOf(info);
-                                const census = sessionCensus(info.snapshot);
-                                const tone = agentTone(info.snapshot);
+                                const census = sessionCensus(info.snapshot, statusDisplay);
+                                const tone = agentTone(info.snapshot, statusDisplay);
                                 return (
                                     <Button
                                         key={info.name}
@@ -452,6 +456,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                     agent={agentLabel ?? ''}
                     onSaveSession={isMobile ? undefined : handleSaveSession}
                     readOnly={isMobile}
+                    statusDisplay={statusDisplay}
                 />
             </div>
 
@@ -634,32 +639,4 @@ function locationOf(info: AgentInfo): string {
     const p = info.processes[0];
     if (!p) return '本机';
     return hostLabel(p.location, p.groupID);
-}
-
-/** Total / working / sick counts for an agent's session snapshot, read from
- *  the canvas-written stateColor (the single colour source): green = working,
- *  orange = sick; every other colour (grey/red/empty) counts only in the
- *  total. */
-function sessionCensus(snapshot: SheetNode[] | undefined): { total: number; working: number; sick: number } {
-    const acc = { total: 0, working: 0, sick: 0 };
-    for (const n of snapshot ?? []) {
-        acc.total += 1;
-        if (n.stateColor === STATE_COLORS.green) acc.working += 1;
-        else if (n.stateColor === STATE_COLORS.orange) acc.sick += 1;
-    }
-    return acc;
-}
-
-/** One-line status dot for an agent, aggregated from the sessions' own
- *  stateColor values (hex palette, the canvas-written single color source):
- *  red when any session carries the palette red, green when any carries the
- *  palette green, gray otherwise. No color is derived from State here. */
-function agentTone(snapshot: SheetNode[] | undefined): 'green' | 'red' | 'gray' {
-    let sawGreen = false;
-    for (const n of snapshot ?? []) {
-        const tone = stateColorTone(n.stateColor);
-        if (tone === 'red') return 'red';
-        if (tone === 'green') sawGreen = true;
-    }
-    return sawGreen ? 'green' : 'gray';
 }

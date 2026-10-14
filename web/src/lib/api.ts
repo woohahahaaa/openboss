@@ -21,6 +21,11 @@ export interface ConfigSnapshot {
      *  the installed plugins still teach the old tool description. */
     toolGuideStale?: boolean;
     toolGuideInstalledAt?: number;
+    /** 特殊状态标记的四份状态清单（分号分隔；空串 = 显式空清单）。 */
+    progressDisplayStates?: string;
+    quietCountdownHiddenStates?: string;
+    abnormalStates?: string;
+    errorStates?: string;
 }
 
 export interface AgentFunctions {
@@ -71,6 +76,31 @@ export async function saveConfig(
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify(body),
+        });
+        if (!res.ok) return (await res.text()) || '保存失败';
+        return null;
+    } catch {
+        return '网络错误';
+    }
+}
+
+/**
+ * POST /api/config — persists the 特殊状态标记 lists (system settings → 特殊
+ * 状态标记). Returns null on success, or the server's message on failure: the
+ * backend validates every list (semicolon-separated state names) and answers
+ * 400 with a human-readable text that is shown as-is in the settings page.
+ */
+export async function saveStatusDisplay(lists: {
+    progressDisplayStates: string;
+    quietCountdownHiddenStates: string;
+    abnormalStates: string;
+    errorStates: string;
+}): Promise<string | null> {
+    try {
+        const res = await fetch('/api/config', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(lists),
         });
         if (!res.ok) return (await res.text()) || '保存失败';
         return null;

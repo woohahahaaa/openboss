@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/woohahahaaa/wogo/center/internal/port"
 	"github.com/woohahahaaa/wogo/center/internal/statepath"
@@ -57,8 +58,32 @@ const (
 	DefaultPort = 18799
 	// DefaultProgressReportRemindMin is the interval in minutes after which a
 	// working main session with no fresh progress report is reminded to
-	// report progress via boss_progress.
-	DefaultProgressReportRemindMin = 10
+	// report progress via boss_progress. The drawn canvas owns the trigger
+	// (its 「判断进度提醒」 condition); this value is what the prompt text
+	// reports to the agent as %progressReportRemindMin.
+	DefaultProgressReportRemindMin = 20
+	// DefaultProgressDisplayStates is the shipped 状态清单 for the session
+	// list's progress rule: a semicolon-separated list of session states. A
+	// session whose state is in the list shows the progress segment
+	// (dot-matrix bar + 「预计完成」countdown) instead of the plain state word
+	// while it has fresh progress data (progressReportedAt + remainingSeconds).
+	// An empty list means no state ever takes the progress segment.
+	DefaultProgressDisplayStates = "working;subsession_working"
+	// DefaultQuietCountdownHiddenStates is the shipped 状态清单 for the
+	// session list's quiet-countdown rule: a semicolon-separated list of
+	// session states that do NOT show the tail's 「已 X/N 无输出」idle
+	// countdown. The rest of the tail (the model name) is unaffected. An
+	// empty list means every state shows the countdown.
+	DefaultQuietCountdownHiddenStates = "stopped;sick;system_error;remind_failed;error;archived;deleted;parent_archived"
+	// DefaultAbnormalStates is the shipped 状态清单 for the session list's
+	// abnormal rule: a semicolon-separated list of session states counted as
+	// sick (橙灯口径) by the per-agent session census. An empty list counts
+	// nothing as sick.
+	DefaultAbnormalStates = "stopped;sick;system_error;remind_failed"
+	// DefaultErrorStates is the shipped 状态清单 for the agent status lamp's
+	// red tone (红灯口径): a session whose state is in the list turns its
+	// agent's lamp red. An empty list means no state ever turns it red.
+	DefaultErrorStates = "system_error;error"
 )
 
 // BuildPort, when non-empty and valid, overrides DefaultPort. Build tooling
@@ -125,6 +150,23 @@ type Config struct {
 	SessionEyePairTimeoutSec int `json:"sessionEyePairTimeoutSec"`
 	// EyeDisplayRetentionSec is how long a disconnected eye remains visible.
 	EyeDisplayRetentionSec int `json:"eyeDisplayRetentionSec"`
+	// The four 状态清单 below drive the session list's display rules from
+	// state names instead of the canvas-written dot colour. Each is a
+	// semicolon-separated list of session states (NormalizeStateList drops
+	// blank/duplicate segments); an empty list is a meaningful "no state
+	// matches" value, not "use the default".
+	//
+	// ProgressDisplayStates: states that show the progress segment (bar +
+	// 「预计完成」countdown) while fresh progress data exists. Doubles as the
+	// "alive" set behind the census' working count and the lamp's green tone.
+	ProgressDisplayStates string `json:"progressDisplayStates"`
+	// QuietCountdownHiddenStates: states that do NOT show the tail's
+	// 「已 X/N 无输出」idle countdown.
+	QuietCountdownHiddenStates string `json:"quietCountdownHiddenStates"`
+	// AbnormalStates: states counted as sick (橙灯口径) in the census.
+	AbnormalStates string `json:"abnormalStates"`
+	// ErrorStates: states that turn the agent lamp red (红灯口径).
+	ErrorStates string `json:"errorStates"`
 }
 
 // Overrides is the user-customized subset of Config that gets persisted to
@@ -136,18 +178,27 @@ type Config struct {
 // field. To pull a fresh source default for a field the user once edited, use
 // the /api/config/reset endpoint (or delete ~/.openboss/config.json).
 type Overrides struct {
-	QuietDefaultMin          int             `json:"quietDefaultMin,omitempty"`
-	StopGraceMin             int             `json:"stopGraceMin,omitempty"`
-	Port                     int             `json:"port,omitempty"`
-	BindHost                 string          `json:"bindHost,omitempty"`
-	ScanRoot                 string          `json:"scanRoot,omitempty"`
-	ReminderText             string          `json:"reminderText,omitempty"`
-	ProgressReportText       string          `json:"progressReportText,omitempty"`
-	ProgressReportRemindMin  int             `json:"progressReportRemindMin,omitempty"`
-	AgentMdText              string          `json:"agentMdText,omitempty"`
-	ToolGuideText            string          `json:"toolGuideText,omitempty"`
-	SessionEyePairTimeoutSec int             `json:"sessionEyePairTimeoutSec,omitempty"`
-	EyeDisplayRetentionSec   int             `json:"eyeDisplayRetentionSec,omitempty"`
+	QuietDefaultMin          int    `json:"quietDefaultMin,omitempty"`
+	StopGraceMin             int    `json:"stopGraceMin,omitempty"`
+	Port                     int    `json:"port,omitempty"`
+	BindHost                 string `json:"bindHost,omitempty"`
+	ScanRoot                 string `json:"scanRoot,omitempty"`
+	ReminderText             string `json:"reminderText,omitempty"`
+	ProgressReportText       string `json:"progressReportText,omitempty"`
+	ProgressReportRemindMin  int    `json:"progressReportRemindMin,omitempty"`
+	AgentMdText              string `json:"agentMdText,omitempty"`
+	ToolGuideText            string `json:"toolGuideText,omitempty"`
+	SessionEyePairTimeoutSec int    `json:"sessionEyePairTimeoutSec,omitempty"`
+	EyeDisplayRetentionSec   int    `json:"eyeDisplayRetentionSec,omitempty"`
+	// The 状态清单 fields are pointers so "not set" and "explicitly empty"
+	// stay distinguishable: nil (absent from the file) falls through to the
+	// source default, while a pointer to "" is the user's explicit empty
+	// list. A plain string cannot express that, because omitempty would drop
+	// the empty value and load would silently restore the default.
+	ProgressDisplayStates      *string `json:"progressDisplayStates,omitempty"`
+	QuietCountdownHiddenStates *string `json:"quietCountdownHiddenStates,omitempty"`
+	AbnormalStates             *string `json:"abnormalStates,omitempty"`
+	ErrorStates                *string `json:"errorStates,omitempty"`
 }
 
 // Defaults returns a Config populated with every documented default. The
@@ -168,16 +219,20 @@ func Defaults() (Config, error) {
 func DefaultsFrom(stateDir string) (Config, error) {
 	bodies := loadAutoPrompt(stateDir)
 	return Config{
-		QuietDefaultMin:          DefaultQuietMin,
-		StopGraceMin:             DefaultStopGraceMin,
-		Port:                     defaultPort(),
-		ReminderText:             bodies["ReminderText"],
-		ProgressReportText:       bodies["ProgressReportText"],
-		ProgressReportRemindMin:  DefaultProgressReportRemindMin,
-		AgentMdText:              bodies["AgentMdText"],
-		ToolGuideText:            bodies["ToolGuideText"],
-		SessionEyePairTimeoutSec: DefaultSessionEyePairTimeoutSec,
-		EyeDisplayRetentionSec:   DefaultEyeDisplayRetentionSec,
+		QuietDefaultMin:            DefaultQuietMin,
+		StopGraceMin:               DefaultStopGraceMin,
+		Port:                       defaultPort(),
+		ReminderText:               bodies["ReminderText"],
+		ProgressReportText:         bodies["ProgressReportText"],
+		ProgressReportRemindMin:    DefaultProgressReportRemindMin,
+		AgentMdText:                bodies["AgentMdText"],
+		ToolGuideText:              bodies["ToolGuideText"],
+		SessionEyePairTimeoutSec:   DefaultSessionEyePairTimeoutSec,
+		EyeDisplayRetentionSec:     DefaultEyeDisplayRetentionSec,
+		ProgressDisplayStates:      DefaultProgressDisplayStates,
+		QuietCountdownHiddenStates: DefaultQuietCountdownHiddenStates,
+		AbnormalStates:             DefaultAbnormalStates,
+		ErrorStates:                DefaultErrorStates,
 	}, nil
 }
 
@@ -273,7 +328,60 @@ func applyOverrides(o Overrides) (Config, error) {
 	if o.EyeDisplayRetentionSec != 0 {
 		c.EyeDisplayRetentionSec = o.EyeDisplayRetentionSec
 	}
+	if o.ProgressDisplayStates != nil {
+		c.ProgressDisplayStates = NormalizeStateList(*o.ProgressDisplayStates)
+	}
+	if o.QuietCountdownHiddenStates != nil {
+		c.QuietCountdownHiddenStates = NormalizeStateList(*o.QuietCountdownHiddenStates)
+	}
+	if o.AbnormalStates != nil {
+		c.AbnormalStates = NormalizeStateList(*o.AbnormalStates)
+	}
+	if o.ErrorStates != nil {
+		c.ErrorStates = NormalizeStateList(*o.ErrorStates)
+	}
 	return c, nil
+}
+
+// NormalizeStateList canonicalises a semicolon-separated state list: every
+// segment is trimmed, blank segments are dropped and duplicates are removed,
+// so " working ; subsession_working ; working " becomes
+// "working;subsession_working". Persisting the normalized form is what makes
+// "值等于默认就不落盘" hold for hand-typed spacing. The empty result is the
+// explicit empty list: for ProgressDisplayStates it means "no state ever shows
+// the progress segment", for QuietCountdownHiddenStates "every state shows the
+// countdown", for AbnormalStates "nothing counts as sick" and for ErrorStates
+// "nothing turns the lamp red".
+func NormalizeStateList(s string) string {
+	out := make([]string, 0, 4)
+	seen := make(map[string]bool)
+	for _, seg := range strings.Split(s, ";") {
+		t := strings.TrimSpace(seg)
+		if t == "" || seen[t] {
+			continue
+		}
+		seen[t] = true
+		out = append(out, t)
+	}
+	return strings.Join(out, ";")
+}
+
+// ValidateStateList rejects a state list whose segments are not usable state
+// names: after trimming, every non-blank segment must consist of letters,
+// digits, '_', '-' or '.'. Blank segments are accepted (NormalizeStateList
+// drops them) and the empty list is a valid, meaningful value.
+func ValidateStateList(s string) error {
+	for _, seg := range strings.Split(s, ";") {
+		t := strings.TrimSpace(seg)
+		for _, r := range t {
+			if r == '_' || r == '-' || r == '.' ||
+				(r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+				continue
+			}
+			return fmt.Errorf("状态名 %q 含非法字符 %q：清单只接受字母、数字、下划线、连字符与点，段间用分号分隔", t, string(r))
+		}
+	}
+	return nil
 }
 
 // Save writes the user-customized subset of c to ~/.openboss/config.json
@@ -371,6 +479,18 @@ func overridesOf(c Config) (Overrides, error) {
 	}
 	if c.EyeDisplayRetentionSec != d.EyeDisplayRetentionSec {
 		o.EyeDisplayRetentionSec = c.EyeDisplayRetentionSec
+	}
+	if v := NormalizeStateList(c.ProgressDisplayStates); v != d.ProgressDisplayStates {
+		o.ProgressDisplayStates = &v
+	}
+	if v := NormalizeStateList(c.QuietCountdownHiddenStates); v != d.QuietCountdownHiddenStates {
+		o.QuietCountdownHiddenStates = &v
+	}
+	if v := NormalizeStateList(c.AbnormalStates); v != d.AbnormalStates {
+		o.AbnormalStates = &v
+	}
+	if v := NormalizeStateList(c.ErrorStates); v != d.ErrorStates {
+		o.ErrorStates = &v
 	}
 	return o, nil
 }

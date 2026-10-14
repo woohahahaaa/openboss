@@ -1,8 +1,6 @@
 // Type shapes returned by the center /api/state endpoint.
 // These mirror center/internal/sheet.Node and wsserver.{ProcessSummary,EyeSummary}.
 
-import { stateColorTone } from './colors';
-
 export type NodeState = string;
 
 /** One raw sheet field with its display group, remark and render kind (from
@@ -206,6 +204,12 @@ export interface CenterState {
     /** Sheet node field metadata from Center: group (column order) + remark
      *  (header tooltip) for every field of the raw session sheet. */
     sheetFields?: SheetFieldMeta[];
+    /** 特殊状态标记（系统设置）：四份分号分隔的状态清单，会话列表按清单判定
+     *  显示。缺省（旧 Center 未下发）时走 DEFAULT_STATUS_* 常量。 */
+    progressDisplayStates?: string;
+    quietCountdownHiddenStates?: string;
+    abnormalStates?: string;
+    errorStates?: string;
 }
 
 // --- Derived UI model -------------------------------------------------------
@@ -270,13 +274,106 @@ export function statusLabel(n: SheetNode): string {
     return n.state;
 }
 
+// --- 特殊状态标记 (system settings → 特殊状态标记) --------------------------
+// 会话列表的两条显示判定与 Agent 状态灯/会话计数过去看 stateColor（画布写入的
+// 颜色：绿=活、橙=sick、红=错误）。颜色只是「显示兜底」，判定改读这四份状态
+// 清单：清单命中与否由状态名决定，颜色怎么改都不影响这些判断。
+// 默认值与 Center 的 config.Default* 常量一致；Center 未下发时（旧版本）用它们。
+
+/** 有任务进度数据时优先显示进度的状态（同时是「活」的口径：working 计数与绿灯）。 */
+export const DEFAULT_PROGRESS_DISPLAY_STATES = 'working;subsession_working';
+/** 不显示 tail 里「已 X/N 无输出」静默倒计时的状态。 */
+export const DEFAULT_QUIET_COUNTDOWN_HIDDEN_STATES =
+    'stopped;sick;system_error;remind_failed;error;archived;deleted;parent_archived';
+/** 视为异常（橙灯 / sick 计数）的状态。 */
+export const DEFAULT_ABNORMAL_STATES = 'stopped;sick;system_error;remind_failed';
+/** 视为错误（Agent 状态灯红灯）的状态。 */
+export const DEFAULT_ERROR_STATES = 'system_error;error';
+
 /**
- * A sheet node is "live" when its canvas-written stateColor is the palette
- * green — the single colour source the canvas owns (green = working /
- * subsession_working). Nothing is derived from the state name any more.
+ * 解析分号分隔的状态清单：逐段去空白、丢掉空段与重复项。`raw` 为 undefined
+ * 表示 Center 没有下发（旧版本）→ 用 fallback；`raw` 为空串表示显式空清单
+ * （没有状态命中：进度段永不显示 / 倒计时全显示 / 不计 sick / 红灯不亮）。
  */
-export function isLiveNode(node: Pick<SheetNode, 'stateColor'>): boolean {
-    return stateColorTone(node.stateColor) === 'green';
+export function parseStateList(raw: string | undefined, fallback: string): ReadonlySet<string> {
+    const src = raw === undefined ? fallback : raw;
+    const set = new Set<string>();
+    for (const seg of src.split(';')) {
+        const t = seg.trim();
+        if (t) set.add(t);
+    }
+    return set;
+}
+
+/** 四份清单解析后的形态，供 metaLineParts / sessionCensus / agentTone 判定。 */
+export interface StatusDisplayConfig {
+    /** 命中且有进度数据时优先显示进度段；也决定 working 计数与绿灯。 */
+    progressStates: ReadonlySet<string>;
+    /** 命中时不显示 tail 的「已 X/N 无输出」。 */
+    quietHiddenStates: ReadonlySet<string>;
+    /** 命中计入 sick 计数。 */
+    abnormalStates: ReadonlySet<string>;
+    /** 命中让 Agent 状态灯变红。 */
+    errorStates: ReadonlySet<string>;
+}
+
+/** 未配置（或旧 Center）时的兜底：全部走 shipped 默认清单。 */
+export const DEFAULT_STATUS_DISPLAY: StatusDisplayConfig = {
+    progressStates: parseStateList(undefined, DEFAULT_PROGRESS_DISPLAY_STATES),
+    quietHiddenStates: parseStateList(undefined, DEFAULT_QUIET_COUNTDOWN_HIDDEN_STATES),
+    abnormalStates: parseStateList(undefined, DEFAULT_ABNORMAL_STATES),
+    errorStates: parseStateList(undefined, DEFAULT_ERROR_STATES),
+};
+
+/** /api/state 下发的四份原始清单 → 判定用的集合（键缺失时回落到默认）。 */
+export function resolveStatusDisplay(
+    state: Pick<
+        CenterState,
+        'progressDisplayStates' | 'quietCountdownHiddenStates' | 'abnormalStates' | 'errorStates'
+    > | null | undefined,
+): StatusDisplayConfig {
+    return {
+        progressStates: parseStateList(state?.progressDisplayStates, DEFAULT_PROGRESS_DISPLAY_STATES),
+        quietHiddenStates: parseStateList(
+            state?.quietCountdownHiddenStates,
+            DEFAULT_QUIET_COUNTDOWN_HIDDEN_STATES,
+        ),
+        abnormalStates: parseStateList(state?.abnormalStates, DEFAULT_ABNORMAL_STATES),
+        errorStates: parseStateList(state?.errorStates, DEFAULT_ERROR_STATES),
+    };
+}
+
+/** Total / working / sick counts for an agent's session snapshot. working and
+ *  sick are read from the 特殊状态标记 lists (never from stateColor): a state
+ *  in progressStates counts as working, a state in abnormalStates counts as
+ *  sick; every other state counts only in the total. */
+export function sessionCensus(
+    snapshot: SheetNode[] | undefined,
+    display: StatusDisplayConfig = DEFAULT_STATUS_DISPLAY,
+): { total: number; working: number; sick: number } {
+    const acc = { total: 0, working: 0, sick: 0 };
+    for (const n of snapshot ?? []) {
+        acc.total += 1;
+        if (display.progressStates.has(n.state)) acc.working += 1;
+        else if (display.abnormalStates.has(n.state)) acc.sick += 1;
+    }
+    return acc;
+}
+
+/** One-line status dot for an agent, aggregated from the sessions' states via
+ *  the 特殊状态标记 lists: red when any session's state is in errorStates,
+ *  green when any is in progressStates (and none is an error), gray
+ *  otherwise. Never derived from stateColor. */
+export function agentTone(
+    snapshot: SheetNode[] | undefined,
+    display: StatusDisplayConfig = DEFAULT_STATUS_DISPLAY,
+): 'green' | 'red' | 'gray' {
+    let sawGreen = false;
+    for (const n of snapshot ?? []) {
+        if (display.errorStates.has(n.state)) return 'red';
+        if (display.progressStates.has(n.state)) sawGreen = true;
+    }
+    return sawGreen ? 'green' : 'gray';
 }
 
 export interface ProgressView {
@@ -300,14 +397,19 @@ export interface MetaLineParts {
 
 /**
  * Status line split for rendering. A progress segment (dot-matrix bar +
- * countdown) replaces the state word while the agent reports progress. The
- * progress segment only ever appears for sessions whose canvas-written colour
- * is the palette green (working / subsession_working); any other colour
- * (orange sick/stopped, grey terminal, empty) falls back to the plain status
- * line.
+ * countdown) replaces the state word while the agent reports progress: the
+ * segment only appears for sessions whose state is in the 特殊状态标记
+ * 「有任务进度数据时优先显示进度的状态」list AND that carry fresh progress data
+ * (progressReportedAt + remainingSeconds). Any other state falls back to the
+ * plain status line. The tail's 「已 X/N 无输出」countdown is omitted for states
+ * in the 「不显示静默倒计时的状态」list; the rest of the tail (the model name)
+ * is unaffected. Neither decision reads stateColor any more.
  */
-export function metaLineParts(n: SheetNode, nowSecs?: number): MetaLineParts {
-    const live = isLiveNode(n);
+export function metaLineParts(
+    n: SheetNode,
+    nowSecs?: number,
+    display: StatusDisplayConfig = DEFAULT_STATUS_DISPLAY,
+): MetaLineParts {
     const status = statusLabel(n);
     const now = nowSecs ?? Math.floor(Date.now() / 1000);
     // lastWorkingAgo 不再随数据下发：由 lastWorkingAt 现算，并封顶 quietSeconds
@@ -319,19 +421,16 @@ export function metaLineParts(n: SheetNode, nowSecs?: number): MetaLineParts {
               ? Math.max(0, now - n.lastWorkingAt)
               : 0;
     if (n.quietSeconds > 0 && idleSecs > n.quietSeconds) idleSecs = n.quietSeconds;
-    if (live && n.lastRemindedAt) {
+    if (n.lastRemindedAt) {
         // min 等价于从最近的锚点（活动或上次提醒）算起；max 会把陈旧的
         // lastRemindedAt 当主时钟，让"已 X 无输出"在提醒发送长期失败时永不归零。
         idleSecs = Math.min(idleSecs, now - n.lastRemindedAt);
     }
-    const idle = live ? formatDuration(idleSecs) : '0s';
-    const progressState = live;
     let progress: ProgressView | null = null;
     // 进度段只在有倒计时时出现：必须有剩余秒数（只报百分比不显示）。
     // 倒计时归零，或按时间推算到 100%，整段撤掉，回到 state 文字与颜色；
     // 下次上报新预计前不再出现。
-    if (progressState && n.progressReportedAt && n.remainingSeconds !== undefined) {
-        const now = nowSecs ?? Math.floor(Date.now() / 1000);
+    if (display.progressStates.has(n.state) && n.progressReportedAt && n.remainingSeconds !== undefined) {
         const elapsed = Math.max(0, now - n.progressReportedAt);
         const reportedTime = n.remainingSeconds;
         const remaining = Math.max(0, reportedTime - elapsed);
@@ -348,7 +447,10 @@ export function metaLineParts(n: SheetNode, nowSecs?: number): MetaLineParts {
             progress = { reportedPct, projectedPct, remaining };
         }
     }
-    let tail = `\u2004|\u2004已${idle}/${formatDuration(n.quietSeconds)}无输出`;
+    let tail = '';
+    if (!display.quietHiddenStates.has(n.state)) {
+        tail += `\u2004|\u2004已${formatDuration(idleSecs)}/${formatDuration(n.quietSeconds)}无输出`;
+    }
     if (n.model) {
         tail += `\u2004|\u2004${n.model}`;
     }

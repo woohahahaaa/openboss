@@ -971,7 +971,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		pluginTestStore = plugintest.New(statepath.Path(home, plugintest.FileName))
 	}
 	registerPluginTestHandlers(ws, pluginTestStore, logf)
-	registerStateHandler(ws, sh, bootedAtMs, agentMd, agentReg, cfg.ScanRoot)
+	registerStateHandler(ws, sh, bootedAtMs, agentMd, agentReg, cfg.ScanRoot, func() (string, string, string, string) {
+		cfgMu.RLock()
+		c := cfg
+		cfgMu.RUnlock()
+		return c.ProgressDisplayStates, c.QuietCountdownHiddenStates, c.AbnormalStates, c.ErrorStates
+	})
 	ws.RegisterHandler("/api/agent/functions", agentFunctionsHandler(ws))
 	registerSelectHandler(ws)
 	// 5b2. Debug window endpoints (EYE/Debug.md): REST capture control/history
@@ -1293,14 +1298,23 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				"toolGuideText":        cfg.ToolGuideText,
 				"toolGuideStale":       toolGuideStale,
 				"toolGuideInstalledAt": toolGuideAt,
+				// 特殊状态标记的四份状态清单（会话列表按清单判定显示）。
+				"progressDisplayStates":      cfg.ProgressDisplayStates,
+				"quietCountdownHiddenStates": cfg.QuietCountdownHiddenStates,
+				"abnormalStates":             cfg.AbnormalStates,
+				"errorStates":                cfg.ErrorStates,
 			})
 		case http.MethodPost:
 			var req struct {
-				Values             map[string]int `json:"values"`
-				ReminderText       *string        `json:"reminderText"`
-				ProgressReportText *string        `json:"progressReportText"`
-				AgentMdText        *string        `json:"agentMdText"`
-				ToolGuideText      *string        `json:"toolGuideText"`
+				Values                     map[string]int `json:"values"`
+				ReminderText               *string        `json:"reminderText"`
+				ProgressReportText         *string        `json:"progressReportText"`
+				AgentMdText                *string        `json:"agentMdText"`
+				ToolGuideText              *string        `json:"toolGuideText"`
+				ProgressDisplayStates      *string        `json:"progressDisplayStates"`
+				QuietCountdownHiddenStates *string        `json:"quietCountdownHiddenStates"`
+				AbnormalStates             *string        `json:"abnormalStates"`
+				ErrorStates                *string        `json:"errorStates"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				http.Error(w, "bad body", http.StatusBadRequest)
@@ -1347,6 +1361,28 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			if req.ToolGuideText != nil {
 				loaded.ToolGuideText = *req.ToolGuideText
+			}
+			// 特殊状态标记：先校验状态名再落盘（分号分隔、去空白、空清单
+			// 表示「没有状态命中」）。校验失败原样回 400 + 文案，设置页直接显示。
+			lists := []struct {
+				label string
+				value *string
+				dst   *string
+			}{
+				{"有任务进度数据时优先显示进度的状态", req.ProgressDisplayStates, &loaded.ProgressDisplayStates},
+				{"不显示静默倒计时的状态", req.QuietCountdownHiddenStates, &loaded.QuietCountdownHiddenStates},
+				{"视为异常（橙灯/计数）的状态", req.AbnormalStates, &loaded.AbnormalStates},
+				{"视为错误（红灯）的状态", req.ErrorStates, &loaded.ErrorStates},
+			}
+			for _, l := range lists {
+				if l.value == nil {
+					continue
+				}
+				if err := config.ValidateStateList(*l.value); err != nil {
+					http.Error(w, l.label+": "+err.Error(), http.StatusBadRequest)
+					return
+				}
+				*l.dst = config.NormalizeStateList(*l.value)
 			}
 			if err := config.Save(loaded); err != nil {
 				http.Error(w, "save: "+err.Error(), http.StatusInternalServerError)
@@ -2484,7 +2520,10 @@ func sessionTestLogHandler(dl *debuglog.Log, sh *sheet.Sheet, reminderLimit int)
 	})
 }
 
-func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64, amd *agentMdStore, reg *agentregistry.Registry, scanRoot string) {
+// registerStateHandler wires GET /api/state. displayCfg returns the live
+// 特殊状态标记 state lists (progress/quiet/abnormal/error) so the session list
+// follows a settings change within one poll (1s) instead of a page reload.
+func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64, amd *agentMdStore, reg *agentregistry.Registry, scanRoot string, displayCfg func() (progress, quiet, abnormal, bad string)) {
 	ws.RegisterHandler("/api/state", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		versions := ws.EyeVersions()
@@ -2503,7 +2542,10 @@ func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64
 		}
 		// version 供 `boss up` 做版本错位检查（后端与当前二进制不一致时
 		// 优雅重启）；对前端只是多一个键，不破坏现有消费方。
-		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents, "bootedAtMs": bootedAtMs, "bossTools": ws.SystemToolNames(), "sheetFields": sheet.SheetFields(), "version": Version})
+		progress, quiet, abnormal, bad := displayCfg()
+		_ = json.NewEncoder(w).Encode(map[string]any{"agents": agents, "bootedAtMs": bootedAtMs, "bossTools": ws.SystemToolNames(), "sheetFields": sheet.SheetFields(), "version": Version,
+			"progressDisplayStates": progress, "quietCountdownHiddenStates": quiet,
+			"abnormalStates": abnormal, "errorStates": bad})
 	})
 	// GET /api/topology/nodes — node-system source scan. Returns every
 	// function node discovered in the system's own source trees (Center Go +

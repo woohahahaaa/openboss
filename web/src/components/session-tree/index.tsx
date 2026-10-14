@@ -8,7 +8,12 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import FolderIcon from '@icon-park/react/es/icons/FolderClose';
 import type { SheetNode } from '@/lib/types';
-import { formatCountdown, metaLineParts } from '@/lib/types';
+import {
+    DEFAULT_STATUS_DISPLAY,
+    formatCountdown,
+    metaLineParts,
+    type StatusDisplayConfig,
+} from '@/lib/types';
 import { chipColor } from '@/lib/colors';
 import { SessionEditModal, type SessionEditUpdates } from '@/components/modals/SessionEditModal';
 import {
@@ -96,6 +101,7 @@ export function SessionTree({
     readOnly,
     pairingEnabled = true,
     agent,
+    statusDisplay = DEFAULT_STATUS_DISPLAY,
 }: {
     flat: FlatNode[];
     activeID?: string;
@@ -113,6 +119,8 @@ export function SessionTree({
      *  session-detail modal so the sub-function panel can read that agent's
      *  plugin capabilities. */
     agent?: string;
+    /** 特殊状态标记：进度段/静默倒计时的判定清单（缺省走 shipped 默认）。 */
+    statusDisplay?: StatusDisplayConfig;
 }) {
     const [editing, setEditing] = useState<SheetNode | null>(null);
     const visible = flat;
@@ -183,7 +191,7 @@ export function SessionTree({
                     const n = fn.node;
                     const cls = levelClass(fn.depth);
                     const isActive = activeID === n.sessionID;
-                    const meta = metaLineParts(n, nowSecs);
+                    const meta = metaLineParts(n, nowSecs, statusDisplay);
                     return (
                         <div
                             key={n.sessionID}

@@ -2,9 +2,8 @@ import { useState } from 'react';
 import { ChevronRightIcon, Plus, SettingsIcon } from 'lucide-react';
 import NeedleIcon from '@icon-park/react/es/icons/Needle';
 import type { AgentInfo } from '@/lib/types';
-import { hostLabel } from '@/lib/types';
-import { STATE_COLORS } from '@/lib/colors';
-import type { ProcessSummary, SheetNode } from '@/lib/types';
+import { hostLabel, sessionCensus, type StatusDisplayConfig } from '@/lib/types';
+import type { ProcessSummary } from '@/lib/types';
 import { AgentSettingsModal } from '@/components/modals/AgentSettingsModal';
 import { InstallAgentModal } from '@/components/modals/InstallAgentModal';
 import { AgentMdStatusModal } from '@/components/modals/AgentMdStatusModal';
@@ -31,20 +30,8 @@ interface AgentSidebarProps {
     /** Per-agent EYE plugin update info: 已安装版本 ≠ 库内版本 → 该 agent 行
      *  右侧显示「插件有更新」小标（数据来自 useEyeUpdates 轮询）。 */
     eyeUpdates?: Record<string, EyeUpdateInfo>;
-}
-
-/** One-line session census for an agent's process row, read from the
- *  canvas-written stateColor (the single colour source): green = working,
- *  orange = sick; every other colour (grey/red/empty) counts only in the
- *  total. */
-function sessionCensus(snapshot: SheetNode[] | undefined): { total: number; working: number; sick: number } {
-    const acc = { total: 0, working: 0, sick: 0 };
-    for (const n of snapshot ?? []) {
-        acc.total += 1;
-        if (n.stateColor === STATE_COLORS.green) acc.working += 1;
-        else if (n.stateColor === STATE_COLORS.orange) acc.sick += 1;
-    }
-    return acc;
+    /** 特殊状态标记：会话计数（working/sick）的判定清单（缺省走默认）。 */
+    statusDisplay?: StatusDisplayConfig;
 }
 
 /** Drives the needle-icon colour: ok → gold, anything else (missing,
@@ -65,6 +52,7 @@ export function AgentSidebar({
     onMdChecked,
     updateAvailable,
     eyeUpdates,
+    statusDisplay,
 }: AgentSidebarProps) {
     const [open, setOpen] = useState<string | null>(expandedAgent);
     // Name of the agent whose plugin settings modal is open (null = closed).
@@ -245,7 +233,7 @@ export function AgentSidebar({
                                                                 </span>
                                                                 <span className="wg-proc-id">
                                                                     {(() => {
-                                                                        const census = sessionCensus(agent.snapshot);
+                                                                        const census = sessionCensus(agent.snapshot, statusDisplay);
                                                                         return (
                                                                             <span className="wg-proc-meta">
                                                                                 {`${census.total}session·${census.working}working${census.sick > 0 ? `·${census.sick}sick` : ''}`}
