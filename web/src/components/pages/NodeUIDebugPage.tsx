@@ -4,20 +4,24 @@
 // （ui-layout.tsx 的 LayoutBody）即时渲染——所见即节点卡片所见。showIf 与
 // groups 带演示数据：组行可增删改、值可编辑，只写本页副本，绝不回写画布。
 //
-// 入口：画布右上角 debug 图标（拓扑页本就是开发/管理员页面，从设置 → 工具进入；
-// 本页不挂在常规导航上，只按 URL 直达）。
+// 入口：画布左上角 debug 图标（openExternalPage 另开窗口）；本页不挂在常规
+// 导航上，只按 URL 直达。
 
 import { useMemo, useState } from 'react';
-import { Bug } from 'lucide-react';
+import { ArrowLeft, Bug } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { LayoutBody } from '@/components/node/ui-layout';
 import { PortDot } from '@/components/node/port-handle';
 import {
+    UI_COMPONENTS,
+    UI_COMPONENT_REGISTRY,
     addGroupRow,
     demoGroupRows,
     parseUILayout,
     removeGroupRow,
     setGroupCell,
+    type UIComponent,
+    type UIComponentKind,
     type UIGroupRowsMap,
     type UILayoutSpec,
 } from '@/components/node/ui-spec';
@@ -73,6 +77,30 @@ const DEMO_ROWS: UIGroupRowsMap = {
             { id: 'rules[1]', values: { name: '已停止', op: '=', value: 'stopped' } },
         ],
     },
+};
+
+/** 组件目录的说明（与 shared/node-ui-spec.md §4 总表同步；漏一个由类型兜底报错）。 */
+const COMPONENT_NOTES: Record<UIComponent, string> = {
+    h1: '一级标题',
+    h2: '二级标题',
+    divider: '分隔线',
+    text: '单行文本输入',
+    textarea: '多行文本输入',
+    number: '数字输入',
+    switch: '开关',
+    dropdown: '下拉选择',
+    json: 'JSON 编辑',
+    file: '文件选择',
+    port: '连线锚点（dir=in 输入口 / out 出口）',
+    output: '出口行（type 是显示类型）',
+};
+
+/** UI_COMPONENT_REGISTRY.kind → 清单里的类别标注。 */
+const KIND_LABEL: Record<UIComponentKind, string> = {
+    value: '可写控件',
+    static: '静态块',
+    port: '连线锚点',
+    output: '出口行',
 };
 
 /** 解析右侧 JSON：错误如实展示（不静默吞），layout 缺失时 spec=undefined。 */
@@ -143,11 +171,19 @@ export function NodeUIDebugPage() {
     return (
         <div className="flex h-screen flex-col bg-background text-foreground">
             <header className="flex items-center gap-3 border-b border-border bg-card px-4 py-2">
+                <a
+                    href="/"
+                    title="返回画布"
+                    aria-label="返回画布"
+                    className="flex items-center text-muted-foreground transition-colors hover:text-foreground"
+                >
+                    <ArrowLeft size={16} strokeWidth={1.6} aria-hidden="true" />
+                </a>
                 <Bug size={16} strokeWidth={1.6} aria-hidden="true" className="text-primary" />
                 <div className="flex flex-col leading-tight">
                     <span className="text-sm font-semibold tracking-tight">节点 UI 调试</span>
                     <span className="text-xs text-muted-foreground">
-                        @ui layout 即时预览 · 右侧改 JSON，左侧用画布同源渲染器渲染（showIf / groups 演示数据）
+                        右边贴 @ui JSON，左边实时渲染 —— 与画布节点同一渲染器（showIf / groups 用演示数据）
                     </span>
                 </div>
                 <div className="ml-auto flex items-center gap-2">
@@ -160,9 +196,9 @@ export function NodeUIDebugPage() {
                 </div>
             </header>
             <div className="flex min-h-0 flex-1">
-                {/* 左：同一渲染器（LayoutBody）的即时预览，装在节点卡片样式的框里。 */}
-                <div className="flex min-h-0 flex-1 items-start justify-center overflow-auto bg-muted/20 p-6">
-                    <div className="w-[340px] shrink-0 overflow-visible rounded-xl border border-border bg-card shadow-sm">
+                {/* 左：同一渲染器（LayoutBody）的即时预览，卡片居中放在浅底上。 */}
+                <div className="flex min-h-0 flex-1 overflow-auto bg-muted/20 p-6">
+                    <div className="m-auto w-[340px] shrink-0 overflow-visible rounded-xl border border-border bg-card shadow-sm">
                         <div className="rounded-t-xl border-b border-border bg-muted/50 px-3 py-2 font-mono text-[11px] text-muted-foreground">
                             节点卡片预览
                         </div>
@@ -221,6 +257,13 @@ export function NodeUIDebugPage() {
                     </div>
                 </div>
             </div>
+            {/* 底部：可用组件清单（web 侧注册表 UI_COMPONENTS / UI_COMPONENT_REGISTRY 全量）。 */}
+            <footer className="shrink-0 border-t border-border px-4 py-1.5 text-[10px] leading-relaxed text-muted-foreground">
+                可用组件：
+                {UI_COMPONENTS.map(
+                    (name) => `${name}（${COMPONENT_NOTES[name]}·${KIND_LABEL[UI_COMPONENT_REGISTRY[name].kind]}）`,
+                ).join('、')}
+            </footer>
         </div>
     );
 }

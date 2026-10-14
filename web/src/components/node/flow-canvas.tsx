@@ -50,14 +50,6 @@ import {
 import { derivedParamsOf, inTriggerScope, isContainerNode, isTriggerContainer, nodeUIOf } from '@/components/node/node-ui';
 import { VersionsManager } from '@/components/node/VersionsManager';
 import { openExternalPage } from '@/lib/externalPage';
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from '@/components/ui/dialog';
 import dagre from '@dagrejs/dagre';
 import { cn } from '@/lib/utils';
 import type { FunctionNode as ScannedNode, ParamInfo } from '@/lib/topologyTypes';
@@ -205,8 +197,6 @@ function FlowInner({ scanned, scanning, onFlowApi }: FunctionFlowProps) {
     const [flowApi, setFlowApi] = useState<FlowApi | null>(null);
     // 点选的连线 id（高亮用）：独立 state 避免回写 edges.selected 造成 RF 反馈循环。
     const [focusedEdgeId, setFocusedEdgeId] = useState<string | null>(null);
-    // 「设为默认拓扑」二次确认弹窗。
-    const [defaultConfirmOpen, setDefaultConfirmOpen] = useState(false);
     // 节点搜索（右上角抽屉）：本名 / 自定义名 / 用户填写的配置字符。
     const [searchOpen, setSearchOpen] = useState(false);
     const [searchQ, setSearchQ] = useState('');
@@ -449,40 +439,6 @@ const edgeSeq = useRef(0);
             kind: 'error',
         });
     };
-    // 「设为默认拓扑」：把当前画布整份（位置/连线/配置/自定义名等）覆盖保存为
-    // 默认拓扑；之后画布重建（版本变更/清空）时优先以它为准。
-    const setAsDefaultTopology = () => {
-        setDefaultConfirmOpen(false);
-        const fresh = freshenNodes(nodes);
-        const data = JSON.stringify({
-            layoutV: LAYOUT_VERSION,
-            features: FLOW_FEATURES,
-            nodes: fresh.map((n) => ({ id: n.id, type: n.type, position: n.position, data: n.data })),
-            edges: edges.map((e) => ({
-                id: e.id,
-                source: e.source,
-                target: e.target,
-                sourceHandle: e.sourceHandle,
-                targetHandle: e.targetHandle,
-            })),
-        });
-        fetch(DEFAULT_FLOW_URL, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: data })
-            .then(async (r) => {
-                if (r.ok) {
-                    pushNotification({ text: '已设为默认拓扑', kind: 'success' });
-                    return;
-                }
-                // 被拒绝的保存（如画布缺必需功能分支 → 422）要把服务端的原因
-                // 原样带出来：只报 HTTP 状态码会把「缺模块」误读成后端版本旧。
-                const detail = (await r.text().catch(() => '')).trim();
-                const reason = detail || `后端返回 ${r.status}（后端版本过旧或未重启）`;
-                pushNotification({ text: `设为默认拓扑失败：${reason}`, kind: 'error' });
-            })
-            .catch(() => {
-                pushNotification({ text: '设为默认拓扑失败：无法连接 Center 后端', kind: 'error' });
-            });
-    };
-
     // 保存前用最新扫描定义刷新每个节点的元数据（description/params/outs）：
     // 节点实例不再携带历史快照，落盘的永远是最新源码注释 —— 避免不同实例
     // 描述版本不一致（部分旧部分新）的缓存问题。
@@ -3190,8 +3146,9 @@ const edgeSeq = useRef(0);
                 </div>
             )}
             </div>
-            {/* 右上角：节点 UI 调试入口（@ui layout 预览页）+ 节点搜索开关（右边抽屉；跳转时抽屉不关闭）。 */}
-            <div className="absolute right-4 top-4 z-20 flex items-center gap-2">
+            {/* 左上角：节点 UI 调试入口（@ui layout 预览页）在上，编组面包屑（仅进编组时
+                出现）紧随其下 —— 同一列纵向堆叠，任何情况下都不重叠、不遮挡。 */}
+            <div className="absolute left-4 top-4 z-20 flex flex-col items-start gap-2">
                 <Button
                     variant="outline"
                     size="sm"
@@ -3202,6 +3159,34 @@ const edgeSeq = useRef(0);
                 >
                     <Bug size={15} />
                 </Button>
+                {focusStack.length > 0 && (
+                    <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-2 py-1 text-xs shadow-md">
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 gap-1 px-2"
+                            onClick={leaveGroup}
+                            title="返回上级 (双击空白处亦可?)"
+                        >
+                            <ChevronLeft className="size-3.5" />
+                            返回上级
+                        </Button>
+                        <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
+                            {focusCrumbs.map((c, i) => (
+                                <span key={`${i}-${c}`} className="flex items-center gap-1 whitespace-nowrap">
+                                    {i > 0 && <span className="text-muted-foreground/40">/</span>}
+                                    <span className={i === focusCrumbs.length - 1 ? 'font-medium text-foreground' : ''}>{c}</span>
+                                </span>
+                            ))}
+                        </span>
+                        {lockedFocus && (
+                            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">只读</span>
+                        )}
+                    </div>
+                )}
+            </div>
+            {/* 右上角：节点搜索开关（右边抽屉；跳转时抽屉不关闭）。 */}
+            <div className="absolute right-4 top-4 z-20 flex items-center gap-2">
                 <Button
                     variant="outline"
                     size="sm"
@@ -3309,71 +3294,18 @@ const edgeSeq = useRef(0);
                     </div>
                 </div>
             )}
-            {/* 左下角：全层级自动排布（含只读内部）+ 覆盖保存为默认拓扑（二次确认）。 */}
+            {/* 左下角：全层级自动排布（含只读内部）。 */}
             <div className="absolute bottom-4 left-4 z-20 flex items-center gap-2">
                 <Button
                     variant="outline"
                     size="sm"
                     className="h-8 gap-1.5 rounded-lg bg-card text-xs shadow-md"
                     onClick={autoLayoutAllLevels}
-                    title="对画布所有层级（顶层 + 每个编组/容器/触发器容器，含只读容器的内部）跑一遍自动排布；排完可「设为默认拓扑」把只读卡的内部一并定稿"
+                    title="对画布所有层级（顶层 + 每个编组/容器/触发器容器，含只读容器的内部）跑一遍自动排布"
                 >
                     全层级自动排布（含只读内部）
                 </Button>
-                <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-8 gap-1.5 rounded-lg bg-card text-xs shadow-md"
-                    onClick={() => setDefaultConfirmOpen(true)}
-                    title="把当前画布（位置/连线/配置/名字等全部内容）覆盖保存为默认拓扑"
-                >
-                    设为默认拓扑
-                </Button>
             </div>
-            <Dialog open={defaultConfirmOpen} onOpenChange={setDefaultConfirmOpen}>
-                <DialogContent className="max-w-md">
-                    <DialogHeader>
-                        <DialogTitle>设为默认拓扑？</DialogTitle>
-                        <DialogDescription>
-                            会把当前画布的全部内容（节点位置、连线、配置、名字等）覆盖保存为默认拓扑；之后画布重建（版本变更 / 清空）时以它为准。
-                        </DialogDescription>
-                    </DialogHeader>
-                    <DialogFooter>
-                        <Button variant="outline" size="sm" onClick={() => setDefaultConfirmOpen(false)}>
-                            取消
-                        </Button>
-                        <Button variant="default" size="sm" onClick={setAsDefaultTopology}>
-                            确认覆盖
-                        </Button>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
-            {/* 进入编组后左上角的「返回上级」面包屑 */}
-            {focusStack.length > 0 && (
-                <div className="absolute left-4 top-4 z-20 flex items-center gap-2 rounded-lg border border-border bg-card px-2 py-1 text-xs shadow-md">
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-7 gap-1 px-2"
-                        onClick={leaveGroup}
-                        title="返回上级 (双击空白处亦可?)"
-                    >
-                        <ChevronLeft className="size-3.5" />
-                        返回上级
-                    </Button>
-                    <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
-                        {focusCrumbs.map((c, i) => (
-                            <span key={`${i}-${c}`} className="flex items-center gap-1 whitespace-nowrap">
-                                {i > 0 && <span className="text-muted-foreground/40">/</span>}
-                                <span className={i === focusCrumbs.length - 1 ? 'font-medium text-foreground' : ''}>{c}</span>
-                            </span>
-                        ))}
-                    </span>
-                    {lockedFocus && (
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">只读</span>
-                    )}
-                </div>
-            )}
             {/* 右下角悬浮操作条（hapiy 拓扑页同款）：清空 / 全部显示 / 自动排布 / 缩放 / ＋ */}
             <div className="absolute bottom-4 right-4 z-20 flex flex-col items-end gap-2">
                 {cycleEdgeIds.size > 0 && (
