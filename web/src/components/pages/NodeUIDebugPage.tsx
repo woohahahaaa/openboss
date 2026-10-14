@@ -4,8 +4,8 @@
 // （ui-layout.tsx 的 LayoutBody）即时渲染——所见即节点卡片所见。showIf 与
 // groups 带演示数据：组行可增删改、值可编辑，只写本页副本，绝不回写画布。
 //
-// 入口：画布左上角 debug 图标（openExternalPage 另开窗口）；本页不挂在常规
-// 导航上，只按 URL 直达。
+// 入口：拓扑页标题栏右侧的 debug 图标（openExternalPage 另开窗口）；本页不挂在
+// 常规导航上，只按 URL 直达。
 
 import { useMemo, useState } from 'react';
 import { ArrowLeft, Bug } from 'lucide-react';

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Network } from 'lucide-react';
+import { Bug, Network } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import { FunctionFlow } from '@/components/node/flow-canvas';
 import { useNotifications, type NotificationHistoryItem } from '@/lib/notifications';
+import { openExternalPage } from '@/lib/externalPage';
 import type { ScanResult } from '@/lib/topologyTypes';
 import { cn } from '@/lib/utils';
 
@@ -91,9 +93,22 @@ export function LogicTopologyPage() {
                         节点系统 · 自动扫描 nodelogic 逻辑函数生成节点
                     </span>
                 </div>
-                {scanning && (
-                    <span className="ml-auto text-xs text-muted-foreground">自动扫描中…</span>
-                )}
+                {/* 标题栏右侧：扫描状态 + 节点 UI 调试入口（全库唯一入口，另开窗口）。 */}
+                <div className="ml-auto flex items-center gap-2">
+                    {scanning && (
+                        <span className="text-xs text-muted-foreground">自动扫描中…</span>
+                    )}
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 w-7 p-0"
+                        onClick={() => void openExternalPage('/ui-debug')}
+                        title="节点 UI 调试（@ui layout / showIf / groups 即时预览）"
+                        aria-label="节点 UI 调试"
+                    >
+                        <Bug size={15} />
+                    </Button>
+                </div>
             </header>
             {error && (
                 <Alert variant="destructive" className="rounded-none border-x-0">

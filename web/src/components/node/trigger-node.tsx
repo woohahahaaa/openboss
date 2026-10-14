@@ -5,7 +5,7 @@
 // 容器内部成员在容器外不可见（与编组/foreach 同一套 children/parent 结构，
 // 双击进入编辑）。
 //
-// 卡片用白底 + 中性灰实线样式与普通编组（虚线淡绿）区分：它是入口，
+// 卡片用常规灰底 + **纯白 2px 实线外框**与普通编组（虚线淡绿）区分：它是入口，
 // 不是普通容器（形态区分，不用蓝色）。角色与周期参数全部来自扫描定义
 // （data.node 的 role/triggerKind/periodParam），不按名字硬编码——见 node-ui.ts。
 // 「触发方式」区块与函数卡片同一渲染器：@ui layout 是正文权威（Trigger: Timer
@@ -64,9 +64,10 @@ export interface TriggerData {
 
 export type TriggerFlowNode = Node<TriggerData & Record<string, unknown>, 'trigger'>;
 
-// 触发器容器专用色（白底 + 中性灰实线）：与普通编组（虚线淡绿）、foreach（虚线淡绿）
-// 区分——它是工作流的入口：形态上是「实线 + 白底」，配色保持中性（灰/白，不用蓝）。
-const accentRing = 'border-border bg-card';
+// 触发器容器专用形态（常规灰卡 + 纯白外描边）：与普通编组（虚线淡绿）、foreach
+// （虚线淡绿）区分——它是工作流的根，入口身份由「纯白 2px 实线外框」表达，卡内
+// 底色/文字保持常规主题观感（不做整块白底覆盖）。选中态的 ring 照旧。
+const accentRing = 'border-white bg-card';
 const accentHead = 'bg-card';
 const accentText = 'text-foreground/80';
 // 端口 handle：贴卡片左/右边框；实线中性口（编组的虚线灰口才是容器通用形态）。

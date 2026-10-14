@@ -62,8 +62,8 @@ export function App() {
         return <PluginTestPage />;
     }
     if (pathname === '/ui-debug') {
-        // 节点 UI 调试页（@ui layout 预览）：开发/管理员页面，入口在画布左上角
-        // debug 图标；不挂常规导航，只按 URL 直达。
+        // 节点 UI 调试页（@ui layout 预览）：开发/管理员页面，入口在拓扑页
+        // 标题栏右侧的 debug 图标；不挂常规导航，只按 URL 直达。
         return <NodeUIDebugPage />;
     }
     if (pathname === '/topology') {

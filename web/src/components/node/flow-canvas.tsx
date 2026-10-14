@@ -13,7 +13,7 @@ import {
 } from '@xyflow/react';
 import type { Connection, Edge, Node, NodeChange } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { ChevronLeft, Search, Trash2, X, Bug } from 'lucide-react';
+import { ChevronLeft, Search, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -49,7 +49,6 @@ import {
 } from '@/components/node/ui-spec';
 import { derivedParamsOf, inTriggerScope, isContainerNode, isTriggerContainer, nodeUIOf } from '@/components/node/node-ui';
 import { VersionsManager } from '@/components/node/VersionsManager';
-import { openExternalPage } from '@/lib/externalPage';
 import dagre from '@dagrejs/dagre';
 import { cn } from '@/lib/utils';
 import type { FunctionNode as ScannedNode, ParamInfo } from '@/lib/topologyTypes';
@@ -3099,19 +3098,10 @@ const edgeSeq = useRef(0);
                 </div>
             )}
             </div>
-            {/* 左上角：节点 UI 调试入口（@ui layout 预览页）在上，编组面包屑（仅进编组时
-                出现）紧随其下 —— 同一列纵向堆叠，任何情况下都不重叠、不遮挡。 */}
+            {/* 左上角：编组面包屑（仅进编组时出现）。节点 UI 调试入口不在这里——
+                它已移到页面标题栏右侧（LogicTopologyPage），左上角只剩这一件，
+                不会和任何东西重叠。 */}
             <div className="absolute left-4 top-4 z-20 flex flex-col items-start gap-2">
-                <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-8 w-8 rounded-lg bg-card p-0 shadow-md"
-                    onClick={() => void openExternalPage('/ui-debug')}
-                    title="节点 UI 调试（@ui layout / showIf / groups 即时预览）"
-                    aria-label="节点 UI 调试"
-                >
-                    <Bug size={15} />
-                </Button>
                 {focusStack.length > 0 && (
                     <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-2 py-1 text-xs shadow-md">
                         <Button
