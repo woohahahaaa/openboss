@@ -1,6 +1,8 @@
 package topologystore
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/woohahahaaa/wogo/center/internal/nodelogic"
@@ -93,5 +95,41 @@ func TestBuiltinFlowPollErrorDebounce(t *testing.T) {
 	}
 	if s := state(); s != "error" {
 		t.Fatalf("after a further sweep → %q, want error (terminal)", s)
+	}
+}
+
+// TestBuiltinFlowErrorStateNotInPollList pins the canvas-data half of "error is
+// terminal": `error` must never join 查询请求常量 — the state filter feeding
+// the EYE poll list — so a session parked in error is not queried again. The
+// legacy system_error stays in the list (historical rows keep being polled and
+// may still revive).
+func TestBuiltinFlowErrorStateNotInPollList(t *testing.T) {
+	var doc struct {
+		Nodes []struct {
+			Data struct {
+				Nickname string            `json:"nickname"`
+				Values   map[string]string `json:"values"`
+			} `json:"data"`
+		} `json:"nodes"`
+	}
+	if err := json.Unmarshal(BuiltinDefaultFlow(), &doc); err != nil {
+		t.Fatalf("builtin flow does not parse: %v", err)
+	}
+	filter := ""
+	for _, n := range doc.Nodes {
+		if n.Data.Nickname == "查询请求常量" {
+			filter = n.Data.Values["value"]
+		}
+	}
+	if filter == "" {
+		t.Fatal("出厂画布缺少「查询请求常量」")
+	}
+	for _, state := range strings.Split(filter, ";") {
+		if strings.TrimSpace(state) == "error" {
+			t.Fatalf("查询请求常量 含 error：%q（error 是终态，不能再进轮询清单）", filter)
+		}
+	}
+	if !strings.Contains(filter, "system_error") {
+		t.Fatalf("查询请求常量 = %q，应保留 system_error（历史行仍要轮询）", filter)
 	}
 }

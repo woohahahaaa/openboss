@@ -29,8 +29,8 @@ func TestBuiltinFlowParentArchived(t *testing.T) {
 			WriteField: "State", NewValue: state, Mode: "writeThenRead",
 		})
 	}
-	// 轮询剧本：C2 自己的结果 archived（优先）；E/E2 查询出错（system_error）；
-	// 父 P/P2 由 EYE 上报 archived；其余 ok。
+	// 轮询剧本：C2 自己的结果 archived（优先）；E/E2 查询出错（防抖 3 次后落
+	// error）；父 P/P2 由 EYE 上报 archived；其余 ok。
 	res := map[string]string{"C2": "archived", "P": "archived", "P2": "archived", "E": "error", "E2": "error"}
 	base.SetRuntime(&base.Runtime{
 		Sheet: sh,
@@ -80,7 +80,7 @@ func TestBuiltinFlowParentArchived(t *testing.T) {
 	if s, _ := state("R"); s != "working" {
 		t.Fatalf("R (root) → %q, want working", s)
 	}
-	// 查询出错有防抖：一轮出错不再直接落 system_error（连续 3 轮才落，
+	// 查询出错有防抖：一轮出错不再直接落 error（连续 3 轮才落，
 	// 期间保持原状态），父归档判定也不参与。
 	if s, _ := state("E"); s != "working" {
 		t.Fatalf("E (one query error, parent archived) → %q, want working (debounce)", s)
@@ -91,17 +91,17 @@ func TestBuiltinFlowParentArchived(t *testing.T) {
 	if s, _ := state("P"); s != "archived" {
 		t.Fatalf("P mutated to %q, want archived", s)
 	}
-	// 第三轮连续出错 → 防抖阈值到达，落 system_error（终态宽限之后由
-	// 剔除节点回收，不再需要广播/兜底回答来判 not_found）。
+	// 第三轮连续出错 → 防抖阈值到达，落 error（error 不在查询请求清单里：
+	// 之后不再轮询，也不需要广播/兜底回答来判 not_found）。
 	for i := 0; i < 2; i++ {
 		if err := eng.RunPollResult(map[string]any{}); err != nil {
 			t.Fatalf("RunPollResult #%d: %v", i+2, err)
 		}
 	}
-	if s, _ := state("E"); s != "system_error" {
-		t.Fatalf("E after 3 error cycles → %q, want system_error", s)
+	if s, _ := state("E"); s != "error" {
+		t.Fatalf("E after 3 error cycles → %q, want error", s)
 	}
-	if s, _ := state("E2"); s != "system_error" {
-		t.Fatalf("E2 after 3 error cycles → %q, want system_error", s)
+	if s, _ := state("E2"); s != "error" {
+		t.Fatalf("E2 after 3 error cycles → %q, want error", s)
 	}
 }

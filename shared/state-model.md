@@ -23,10 +23,27 @@ vocabulary is left: `stateClass`/`StateClass`, `IsLiveChild` and the old
 
 All state names live on the canvas. Today's factory flow writes `working`,
 `subsession_working`, `stopped`, `sick`, `remind_failed`, `deleted`,
-`archived`, `parent_archived` and `system_error` from its write constants, and
+`archived`, `parent_archived` and `error` from its write constants, and
 its conditions compare against the same names (values like
-`working;subsession_working`). Renaming or adding states is a canvas-only
-edit; nothing in Go hardcodes a label.
+`working;subsession_working`). `system_error` is legacy: the factory flow no
+longer writes it, but it stays in the poll list / terminal list so historical
+rows keep being polled and reclaimed. Renaming or adding states is a
+canvas-only edit; nothing in Go hardcodes a label.
+
+### `error` — the unanswered-poll terminal state
+
+Three consecutive query errors (the owner eye unreachable / timing out, the
+`error` result of Query Eye) make the query-error branch write
+`{"State":"error","StateColor":"#868686","PollErrorStreak":"0","PollErrorStreakAt":"0"}`.
+The first two errors only bump the streak counters (no `State` write): a short
+blip keeps the session's current state. The streak fields are reset with the
+state so a session the EYE re-reports later starts counting from scratch.
+
+`error` is terminal because it is deliberately absent from the `查询请求常量`
+poll filter: the poll list is built from that constant, so a session parked in
+`error` is never queried again. Only a fresh EYE report (the revive chain) or
+a manual sheet edit brings it back. Unlike `system_error`, `error` is not in
+the `终态状态清单`, so the terminal-grace eviction leaves the row in place.
 
 ## Anti-revive freezing
 

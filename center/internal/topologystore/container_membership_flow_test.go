@@ -88,6 +88,11 @@ func TestBuiltinFlowQueryErrorBranchInsideContainer(t *testing.T) {
 		"center/internal/nodelogic/constant.go#Constant#26",
 		"center/internal/nodelogic/condition.go#Condition#24",
 		"center/internal/nodelogic/datatable.go#SessionSheet#40",
+		// 第 3 次出错（reached）的终态写入对 + 重读：error 写入值 / 写 error /
+		// 重读写 error。
+		"center/internal/nodelogic/constant.go#Constant#32",
+		"center/internal/nodelogic/datatable.go#SessionSheet#52",
+		"center/internal/nodelogic/datatable.go#SessionSheet#53",
 	} {
 		parent := parents[id]
 		if parent != "group-f2-error" || !containsID(children[parent], id) {
@@ -177,7 +182,7 @@ func TestBuiltinFlowSweepContainerOrganisation(t *testing.T) {
 }
 
 // TestBuiltinFlowForeachTwoBranchCards: 逐条查证 EYE（foreach-2）按分支收成
-// 6 张卡（查询成功 10 / 查询出错 9 / 查不到 8 / 已归档 3 / 父级归档 2 /
+// 6 张卡（查询成功 10 / 查询出错 12 / 查不到 8 / 已归档 3 / 父级归档 2 /
 // 保持 working 3），容器层只留 4 个散节点（进入重查循环 / 重查循环 /
 // 重查结束 / 重查结束写入值）。分支卡片 + 重查循环 = 7 张卡。
 // 卡片边界按「卡片图无环」钉住：成功链（写查询成功 → 读父会话 → 判断父级归档
@@ -220,6 +225,9 @@ func TestBuiltinFlowForeachTwoBranchCards(t *testing.T) {
 			"center/internal/nodelogic/constant.go#Constant#26",
 			"center/internal/nodelogic/constant.go#Constant#8",
 			"center/internal/nodelogic/datatable.go#SessionSheet#40",
+			"center/internal/nodelogic/constant.go#Constant#32",
+			"center/internal/nodelogic/datatable.go#SessionSheet#52",
+			"center/internal/nodelogic/datatable.go#SessionSheet#53",
 		},
 		"group-f2-notfound": {
 			"center/internal/nodelogic/datatable.go#SessionSheet#9",

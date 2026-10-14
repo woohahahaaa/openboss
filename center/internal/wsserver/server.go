@@ -3320,7 +3320,10 @@ func (s *Server) requestSessionGetEnv(ctx context.Context, agent, id string) (pr
 // then the same-process project-slot fallback). Only when no owner eye is
 // recorded (a session that never reported an eyeID) does the legacy resolution
 // run: the eye registered on host, then RequestSessionGet's agent-scoped path
-// (paired eye → directory match → broadcast).
+// (paired eye → directory match → broadcast). A null session from that fallback
+// is authoritative only when an eye on the session's own host answered it;
+// with no connected eye on the host at all the answer surfaces as
+// ErrOwnerUnreachable, never as a not_found.
 //
 // host/agent/sessionID are the sheet's identity triple: two hosts running the
 // same agent can legitimately carry the same session ID, so an owner pin is
@@ -3366,7 +3369,21 @@ func (s *Server) RequestSessionGetForHost(ctx context.Context, host, agent, id s
 	if err != nil {
 		return nil, err
 	}
-	return s.sessionAnswer(id, answeringEyeID, ownerEyeID, env)
+	session, err := s.sessionAnswer(id, answeringEyeID, ownerEyeID, env)
+	if err != nil {
+		return nil, err
+	}
+	if session == nil && host != "" {
+		// The answer came from the fallback path, and hostPinnedTarget found no
+		// connected eye on the session's host — so the responder cannot be that
+		// host's eye (sessionOwnerTarget is host-filtered and hostPinnedTarget
+		// already ran). A null from an eye that cannot serve the session is not
+		// a "not found": surface it as unreachable so the caller keeps the
+		// session and retries later, instead of letting a foreign host's
+		// fallback answer start the deletion path.
+		return nil, ErrOwnerUnreachable
+	}
+	return session, nil
 }
 
 // sessionAnswer decodes a session poll reply and decides whether its verdict is
