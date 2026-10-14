@@ -59,8 +59,11 @@ const (
 	// DefaultProgressReportRemindMin is the interval in minutes after which a
 	// working main session with no fresh progress report is reminded to
 	// report progress via boss_progress. The drawn canvas owns the trigger
-	// (its 「判断进度提醒」 condition); this value is what the prompt text
-	// reports to the agent as %progressReportRemindMin.
+	// node (its 「判断进度提醒」 condition), whose due branch now reads the
+	// Go-derived progressRemindDue field — the interval is wired into that
+	// field when the node gateway is assembled (no hardcoded minutes left).
+	// Templates can still print the configured value as
+	// %progressReportRemindMin.
 	DefaultProgressReportRemindMin = 20
 	// DefaultProgressDisplayStates is the shipped 状态清单 for the session
 	// list's progress rule: a semicolon-separated list of session states. A
