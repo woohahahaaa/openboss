@@ -138,7 +138,7 @@ function instancePath(nodes: Node[], id: string): string {
             segs.unshift(`${custom || d.title || raw}（${raw}）`);
         } else if (cur.type === 'foreach' || cur.type === 'trigger') {
             const trig = isTriggerContainer(cur);
-            const initial = trig ? d.node?.name ?? 'Trigger' : d.loopKind ? 'Loop' : 'Foreach';
+            const initial = trig ? d.node?.name ?? 'Trigger' : d.loopKind ? 'loop' : 'foreach';
             segs.unshift(`${custom || initial}（${raw}）`);
         } else {
             const base = raw.replace(/#\d+$/, '');
@@ -614,6 +614,9 @@ const edgeSeq = useRef(0);
     const deleteVersion = async (id: string): Promise<FlowVersion[]> => putVersions((await fetchVersions()).filter((x) => x.id !== id));
     // 编组导航栈：双击编组进入（只显示该组内部）；「返回上级」出栈。
     const [focusStack, setFocusStack] = useState<string[]>([]);
+    // 测量幕：全层级排布前把所有层级的节点一次性渲染出来，让 React Flow 把
+    // measured（真实卡片尺寸）落进节点；排布结束立刻收起（见 autoLayoutAllLevels）。
+    const [measureAll, setMeasureAll] = useState(false);
     // 编组导航（Blender 式）：双击编组进入下一层——只显示该组内部内容；
     // 「返回上级」回到上一层；顶层只显示不属于任何编组的节点。
     const focusTop = focusStack[focusStack.length - 1] ?? null;
@@ -673,9 +676,10 @@ const edgeSeq = useRef(0);
         return ids;
     }, [focusTop, focusIds, nodes]);
     const displayedNodes = useMemo<Node[]>(() => {
+        if (measureAll) return nodes; // 测量幕：全量渲染（只为 measured 尺寸）
         if (focusTop) return nodes.filter((n) => visibleIds.has(n.id));
         return nodes.filter((n) => !memberParent(n) && !portOf(n));
-    }, [focusTop, visibleIds, nodes]);
+    }, [measureAll, focusTop, visibleIds, nodes]);
 
     const displayedEdges = useMemo<Edge[]>(() => {
         if (focusTop) return edges.filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target));
@@ -972,7 +976,7 @@ const edgeSeq = useRef(0);
             const custom = d.nickname?.trim();
             if (custom) return custom;
             if (n && isTriggerContainer(n)) return nodeUIOf(n).defaultTitle;
-            if (n?.type === 'foreach') return d.loopKind ? 'Loop' : 'Foreach';
+            if (n?.type === 'foreach') return d.loopKind ? 'loop' : 'foreach';
             return d.title ?? fid;
         });
     }, [focusStack, nodes]);
@@ -995,7 +999,7 @@ const edgeSeq = useRef(0);
         // onAddForeach（菜单里按伪 id 分支）。
         const pseudo: ScannedNode = {
             id: '__foreach__',
-            name: 'Foreach',
+            name: 'foreach',
             language: 'go',
             filePath: 'center/internal/nodelogic/foreach.go',
             description: '数组进来，容器内部成员每个元素各跑一遍',
@@ -1009,7 +1013,7 @@ const edgeSeq = useRef(0);
         // 的可执行容器：数据进 = 跑一轮循环体，连回 = 下一轮）。
         const loopPseudo: ScannedNode = {
             id: '__loop__',
-            name: 'Loop 容器',
+            name: 'loop',
             language: 'go',
             filePath: 'center/internal/nodelogic/loop.go',
             description: '数据进容器跑一轮循环体，连回容器 = 下一轮；跳出条件/最大循环在入口判定',
@@ -1428,7 +1432,7 @@ const edgeSeq = useRef(0);
                 zIndex: 1,
                 position: pos,
                 data: {
-                    title: 'Foreach',
+                    title: 'foreach',
                     children: [],
                     arrayField: '',
                     ...(gid ? { parent: gid } : {}),
@@ -1479,7 +1483,7 @@ const edgeSeq = useRef(0);
                 zIndex: 1,
                 position: pos,
                 data: {
-                    title: 'Loop',
+                    title: 'loop',
                     children: [],
                     loopKind: true,
                     values: { maxLoops: '10', breakCondition: '' },
@@ -1562,179 +1566,276 @@ const edgeSeq = useRef(0);
         });
     };
 
-    // 单层自动布局：对 levelId（null=顶层，否则组/容器 id）的直属成员跑
-    // dagre 分层 + 按真实高度重排。工具条按钮与「全层级规范化」共用。
+    // 单层布局核心：对 levelId（null=顶层，否则组/容器 id）的直属成员跑
+    // dagre 分层 + 按真实高度重排，返回「整体平移回原包围盒中心」后的新节点
+    // 数组。工具条「自动排布」与「全层级自动排布（含只读内部）」共用。
     // edges 走 ref，保证延迟/连续调用时拿到的是最新连线。
-    const layoutLevel = useCallback((levelId: string | null) => {
-        if (lockedFocusRef.current) return;
-        setNodes((prev) => {
-            // Dagre 分层布局。参与布局的节点集合跟随当前所在层级：
-            //   · 未进入编组（顶层）→ 布局所有不属于任何编组的节点；
-            //     编组内部子节点保持绝对偏移，跟着所在编组整体平移。
-            //   · 已进入某编组（focusTop）→ 布局该编组的直属成员（嵌套组视为
-            //     整体），其内部更深的节点跟随嵌套组平移。
-            const focusTop = levelId;
-            const inFocus = (n: Node): boolean => {
-                if (!focusTop) return (n.data as { parent?: string }).parent === undefined && !portOf(n);
-                return (n.data as { parent?: string }).parent === focusTop || portOf(n) === focusTop;
-            };
-            const layoutNodes = prev.filter(inFocus);
-            const layoutIds = new Set(layoutNodes.map((n) => n.id));
-            const g = new dagre.graphlib.Graph();
-            g.setGraph({ rankdir: 'LR', nodesep: 40, ranksep: 80, marginx: 20, marginy: 20 });
-            g.setDefaultEdgeLabel(() => ({}));
-            for (const n of layoutNodes) {
-                g.setNode(n.id, { width: n.measured?.width ?? 300, height: n.measured?.height ?? 200 });
+    const computeLevelLayout = useCallback((ns: Node[], levelId: string | null): Node[] => {
+        // Dagre 分层布局。参与布局的节点集合跟随当前所在层级：
+        //   · 未进入编组（顶层）→ 布局所有不属于任何编组的节点；端口节点跟随
+        //     所属容器，不单独参与顶层布局。
+        //   · 已进入某编组（focusTop）→ 布局该编组的直属成员（嵌套组视为
+        //     整体）＋ 属于该编组的端口节点。
+        const focusTop = levelId;
+        const inFocus = (n: Node): boolean => {
+            if (!focusTop) return (n.data as { parent?: string }).parent === undefined && !portOf(n);
+            return (n.data as { parent?: string }).parent === focusTop || portOf(n) === focusTop;
+        };
+        const layoutNodes = ns.filter(inFocus);
+        if (layoutNodes.length === 0) return ns;
+        const layoutIds = new Set(layoutNodes.map((n) => n.id));
+        const g = new dagre.graphlib.Graph();
+        g.setGraph({ rankdir: 'LR', nodesep: 40, ranksep: 80, marginx: 20, marginy: 20 });
+        g.setDefaultEdgeLabel(() => ({}));
+        for (const n of layoutNodes) {
+            g.setNode(n.id, { width: n.measured?.width ?? 300, height: n.measured?.height ?? 200 });
+        }
+        for (const e of edgesRef.current) {
+            if (layoutIds.has(e.source) && layoutIds.has(e.target)) g.setEdge(e.source, e.target);
+        }
+        dagre.layout(g);
+        // dagre 对同 rank 内节点排序不稳定，且复用其 y 会因节点等高差异而重叠：
+        // 排序优先级：① 同一上游节点的不同 output（out:xxx 分路）→ 按上游
+        // 条件分流分路顺序（routeHandles）排；② 无公共上游 → 按「下游连接序」
+        // （下游目标的竖向槽位 + 目标卡片上入线口自上而下的序号）排，连线不
+        // 交叉；③ Case 号；④ 名称兜底。
+        // 然后按各节点真实高度自上而下重新堆叠（间距 nodesep=40），保证不重叠。
+        const byCol = new Map<number, Array<{ id: string; name: string; h: number; up: { id: string; handle: string | null } | null; down: { y: number; slot: number } | null }>>();
+        const caseNum = (name: string) => {
+            const m = name.match(/Case\s*(\d+)/);
+            return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
+        };
+        // 收集每个节点的入边：(上游 id, sourceHandle)。同源多 handle 才能按分路序排。
+        // 注意用 edgesRef.current：computeLevelLayout 是 useCallback([]) 闭包，edges state 是首帧旧值。
+        const inEdge = new Map<string, { id: string; handle: string | null }>();
+        for (const e of edgesRef.current) {
+            if (!layoutIds.has(e.source) || !layoutIds.has(e.target)) continue;
+            inEdge.set(e.target, { id: e.source, handle: e.sourceHandle ?? null });
+        }
+        // 上游节点输出 handle 顺序：条件分流/普通节点都取 data.routeHandles（分路显示名）
+        const handleOrder = (srcId: string) => {
+            const n = ns.find((x) => x.id === srcId);
+            const routes = (n?.data as { routeHandles?: string[] })?.routeHandles ?? [];
+            return new Map(routes.map((name, i) => [`out:${name}`, i]));
+        };
+        // 目标节点入线口（targetHandle）在卡片上自上而下的序号：函数节点取
+        // 参数里输入口的顺序；Session Sheet 的「写入值 / 新建补充」口渲染在
+        // 卡片下方（写入区），序号排在所有顶部输入口之后。
+        const layoutById = new Map(layoutNodes.map((n) => [n.id, n] as const));
+        const inputSlot = (targetId: string, handle: string | null): number => {
+            if (!handle || !handle.startsWith('in:')) return 0;
+            const fn = (layoutById.get(targetId)?.data as { node?: ScannedNode })?.node;
+            if (!fn) return 0;
+            const isSheet = fn.name === 'Session Sheet';
+            const pin = (fn.params ?? []).filter((p) => p.role === 'in' || (p.role !== 'config' && !p.hasDefault));
+            const generic = isSheet ? pin.filter((p) => p.name !== 'createValues' && p.name !== 'writeValues') : pin;
+            const name = handle.slice(3);
+            const i = generic.findIndex((p) => p.name === name);
+            if (i >= 0) return i;
+            if (isSheet && name === 'writeValues') return generic.length;
+            if (isSheet && name === 'createValues') return generic.length + 1;
+            return 1e6;
+        };
+        // 出边索引：用于「下游连接序」——先看下游目标的竖向槽位（dagre y），
+        // 再看接在目标哪个入线口。线接得越靠上的节点排得越靠上。
+        const outEdges = new Map<string, Array<{ target: string; handle: string | null }>>();
+        for (const e of edgesRef.current) {
+            if (!layoutIds.has(e.source) || !layoutIds.has(e.target)) continue;
+            const arr = outEdges.get(e.source) ?? [];
+            arr.push({ target: e.target, handle: e.targetHandle ?? null });
+            outEdges.set(e.source, arr);
+        }
+        const downKeyOf = (id: string): { y: number; slot: number } | null => {
+            let best: { y: number; slot: number } | null = null;
+            for (const o of outEdges.get(id) ?? []) {
+                const y = g.node(o.target)?.y ?? 0;
+                const slot = inputSlot(o.target, o.handle);
+                if (!best || y < best.y || (y === best.y && slot < best.slot)) best = { y, slot };
             }
-            for (const e of edgesRef.current) {
-                if (layoutIds.has(e.source) && layoutIds.has(e.target)) g.setEdge(e.source, e.target);
-            }
-            dagre.layout(g);
-            // dagre 对同 rank 内节点排序不稳定，且复用其 y 会因节点等高差异而重叠：
-            // 排序优先级：① 同一上游节点的不同 output（out:xxx 分路）→ 按上游
-            // 条件分流分路顺序（routeHandles）排；② 无公共上游 → 按「下游连接序」
-            // （下游目标的竖向槽位 + 目标卡片上入线口自上而下的序号）排，连线不
-            // 交叉；③ Case 号；④ 名称兜底。
-            // 然后按各节点真实高度自上而下重新堆叠（间距 nodesep=40），保证不重叠。
-            const byCol = new Map<number, Array<{ id: string; name: string; h: number; up: { id: string; handle: string | null } | null; down: { y: number; slot: number } | null }>>();
-            const caseNum = (name: string) => {
-                const m = name.match(/Case\s*(\d+)/);
-                return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
-            };
-            // 收集每个节点的入边：(上游 id, sourceHandle)。同源多 handle 才能按分路序排。
-            // 注意用 edgesRef.current：layoutLevel 是 useCallback([]) 闭包，edges state 是首帧旧值。
-            const inEdge = new Map<string, { id: string; handle: string | null }>();
-            for (const e of edgesRef.current) {
-                if (!layoutIds.has(e.source) || !layoutIds.has(e.target)) continue;
-                inEdge.set(e.target, { id: e.source, handle: e.sourceHandle ?? null });
-            }
-            // 上游节点输出 handle 顺序：条件分流/普通节点都取 data.routeHandles（分路显示名）
-            const handleOrder = (srcId: string) => {
-                const n = prev.find((x) => x.id === srcId);
-                const routes = (n?.data as { routeHandles?: string[] })?.routeHandles ?? [];
-                return new Map(routes.map((name, i) => [`out:${name}`, i]));
-            };
-            // 目标节点入线口（targetHandle）在卡片上自上而下的序号：函数节点取
-            // 参数里输入口的顺序；Session Sheet 的「写入值 / 新建补充」口渲染在
-            // 卡片下方（写入区），序号排在所有顶部输入口之后。
-            const layoutById = new Map(layoutNodes.map((n) => [n.id, n] as const));
-            const inputSlot = (targetId: string, handle: string | null): number => {
-                if (!handle || !handle.startsWith('in:')) return 0;
-                const fn = (layoutById.get(targetId)?.data as { node?: ScannedNode })?.node;
-                if (!fn) return 0;
-                const isSheet = fn.name === 'Session Sheet';
-                const pin = (fn.params ?? []).filter((p) => p.role === 'in' || (p.role !== 'config' && !p.hasDefault));
-                const generic = isSheet ? pin.filter((p) => p.name !== 'createValues' && p.name !== 'writeValues') : pin;
-                const name = handle.slice(3);
-                const i = generic.findIndex((p) => p.name === name);
-                if (i >= 0) return i;
-                if (isSheet && name === 'writeValues') return generic.length;
-                if (isSheet && name === 'createValues') return generic.length + 1;
-                return 1e6;
-            };
-            // 出边索引：用于「下游连接序」——先看下游目标的竖向槽位（dagre y），
-            // 再看接在目标哪个入线口。线接得越靠上的节点排得越靠上。
-            const outEdges = new Map<string, Array<{ target: string; handle: string | null }>>();
-            for (const e of edgesRef.current) {
-                if (!layoutIds.has(e.source) || !layoutIds.has(e.target)) continue;
-                const arr = outEdges.get(e.source) ?? [];
-                arr.push({ target: e.target, handle: e.targetHandle ?? null });
-                outEdges.set(e.source, arr);
-            }
-            const downKeyOf = (id: string): { y: number; slot: number } | null => {
-                let best: { y: number; slot: number } | null = null;
-                for (const o of outEdges.get(id) ?? []) {
-                    const y = g.node(o.target)?.y ?? 0;
-                    const slot = inputSlot(o.target, o.handle);
-                    if (!best || y < best.y || (y === best.y && slot < best.slot)) best = { y, slot };
-                }
-                return best;
-            };
-            for (const n of layoutNodes) {
-                const d = g.node(n.id);
-                if (!d) continue;
-                const col = Math.round(d.x);
-                const up = inEdge.get(n.id) ?? null;
-                if (!byCol.has(col)) byCol.set(col, []);
-                byCol.get(col)!.push({
-                    id: n.id,
-                    name: (n.data as { node?: ScannedNode })?.node?.name ?? (n.data as { title?: string })?.title ?? n.id,
-                    h: n.measured?.height ?? 200,
-                    up,
-                    down: downKeyOf(n.id),
-                });
-            }
-            // 排序键：优先 Case 号；其余按名称拼音字母表序（一yī/二èr/三sān → 二三一）。
-            const sortKeyOf = (name: string): number | string => {
-                const c = caseNum(name);
-                if (c !== Number.MAX_SAFE_INTEGER) return c;
-                return name;
-            };
-            const cmpKey = (a: number | string, b: number | string): number => {
-                if (typeof a === 'number' && typeof b === 'number') return a - b;
-                if (typeof a === 'number') return -1;
-                if (typeof b === 'number') return 1;
-                return a.localeCompare(b, 'zh-CN-u-co-pinyin');
-            };
-            for (const list of byCol.values()) {
-                list.sort((a, b) => {
-                    // ① 同一上游节点 → 按该上游的分路 handle 顺序（条件分流 out:A/B/C 自上而下）
-                    if (a.up && b.up && a.up.id === b.up.id) {
-                        const ho = handleOrder(a.up.id);
-                        const ia = ho.get(a.up.handle ?? '') ?? 1e6;
-                        const ib = ho.get(b.up.handle ?? '') ?? 1e6;
-                        if (ia !== ib) return ia - ib;
-                    }
-                    // ② 无公共上游（或分路号相同）→ 下游连接序：上游目标槽位 + 入线口序号
-                    if (a.down && b.down) {
-                        if (a.down.y !== b.down.y) return a.down.y - b.down.y;
-                        if (a.down.slot !== b.down.slot) return a.down.slot - b.down.slot;
-                    }
-                    // ③ Case 号优先，其余按拼音字母表序兜底
-                    return cmpKey(sortKeyOf(a.name), sortKeyOf(b.name)) || a.name.localeCompare(b.name, 'zh-CN-u-co-pinyin');
-                });
-                if (list.length === 0) continue;
-                const totalH = list.reduce((s, x) => s + x.h, 0) + 40 * (list.length - 1);
-                const meanCy = list.reduce((s, x) => s + (g.node(x.id)?.y ?? 0), 0) / list.length;
-                let top = meanCy - totalH / 2;
-                for (const x of list) {
-                    const d = g.node(x.id);
-                    if (d) d.y = top + x.h / 2;
-                    top += x.h + 40;
-                }
-            }
-            // 记录每个布局节点的新位置与旧位置，用于平移更深的子节点。
-            const layoutNew = new Map<string, { oldCx: number; oldCy: number; newCx: number; newCy: number; w: number; h: number }>();
-            const oldPos = new Map(prev.map((n) => [n.id, n.position]));
-            for (const n of layoutNodes) {
-                const d = g.node(n.id);
-                if (!d) continue;
-                const w = n.measured?.width ?? 300;
-                const h = n.measured?.height ?? 200;
-                const old = oldPos.get(n.id) ?? { x: 0, y: 0 };
-                layoutNew.set(n.id, {
-                    oldCx: old.x + w / 2,
-                    oldCy: old.y + h / 2,
-                    newCx: d.x,
-                    newCy: d.y,
-                    w,
-                    h,
-                });
-            }
-            return prev.map((n) => {
-                const parentId = (n.data as { parent?: string }).parent;
-                if (parentId && layoutNew.has(parentId)) {
-                    const t = layoutNew.get(parentId)!;
-                    const dx = t.newCx - t.oldCx;
-                    const dy = t.newCy - t.oldCy;
-                    return { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } };
-                }
-                const t = layoutNew.get(n.id);
-                if (t) return { ...n, position: { x: t.newCx - t.w / 2, y: t.newCy - t.h / 2 } };
-                return n;
+            return best;
+        };
+        for (const n of layoutNodes) {
+            const d = g.node(n.id);
+            if (!d) continue;
+            const col = Math.round(d.x);
+            const up = inEdge.get(n.id) ?? null;
+            if (!byCol.has(col)) byCol.set(col, []);
+            byCol.get(col)!.push({
+                id: n.id,
+                name: (n.data as { node?: ScannedNode })?.node?.name ?? (n.data as { title?: string })?.title ?? n.id,
+                h: n.measured?.height ?? 200,
+                up,
+                down: downKeyOf(n.id),
             });
+        }
+        // 排序键：优先 Case 号；其余按名称拼音字母表序（一yī/二èr/三sān → 二三一）。
+        const sortKeyOf = (name: string): number | string => {
+            const c = caseNum(name);
+            if (c !== Number.MAX_SAFE_INTEGER) return c;
+            return name;
+        };
+        const cmpKey = (a: number | string, b: number | string): number => {
+            if (typeof a === 'number' && typeof b === 'number') return a - b;
+            if (typeof a === 'number') return -1;
+            if (typeof b === 'number') return 1;
+            return a.localeCompare(b, 'zh-CN-u-co-pinyin');
+        };
+        for (const list of byCol.values()) {
+            list.sort((a, b) => {
+                // ① 同一上游节点 → 按该上游的分路 handle 顺序（条件分流 out:A/B/C 自上而下）
+                if (a.up && b.up && a.up.id === b.up.id) {
+                    const ho = handleOrder(a.up.id);
+                    const ia = ho.get(a.up.handle ?? '') ?? 1e6;
+                    const ib = ho.get(b.up.handle ?? '') ?? 1e6;
+                    if (ia !== ib) return ia - ib;
+                }
+                // ② 无公共上游（或分路号相同）→ 下游连接序：上游目标槽位 + 入线口序号
+                if (a.down && b.down) {
+                    if (a.down.y !== b.down.y) return a.down.y - b.down.y;
+                    if (a.down.slot !== b.down.slot) return a.down.slot - b.down.slot;
+                }
+                // ③ Case 号优先，其余按拼音字母表序兜底
+                return cmpKey(sortKeyOf(a.name), sortKeyOf(b.name)) || a.name.localeCompare(b.name, 'zh-CN-u-co-pinyin');
+            });
+            if (list.length === 0) continue;
+            const totalH = list.reduce((s, x) => s + x.h, 0) + 40 * (list.length - 1);
+            const meanCy = list.reduce((s, x) => s + (g.node(x.id)?.y ?? 0), 0) / list.length;
+            let top = meanCy - totalH / 2;
+            for (const x of list) {
+                const d = g.node(x.id);
+                if (d) d.y = top + x.h / 2;
+                top += x.h + 40;
+            }
+        }
+        // 记录每个布局节点的新位置与旧位置，用于平移更深的子节点。
+        const layoutNew = new Map<string, { oldCx: number; oldCy: number; newCx: number; newCy: number; w: number; h: number }>();
+        const oldPos = new Map(ns.map((n) => [n.id, n.position]));
+        for (const n of layoutNodes) {
+            const d = g.node(n.id);
+            if (!d) continue;
+            const w = n.measured?.width ?? 300;
+            const h = n.measured?.height ?? 200;
+            const old = oldPos.get(n.id) ?? { x: 0, y: 0 };
+            layoutNew.set(n.id, {
+                oldCx: old.x + w / 2,
+                oldCy: old.y + h / 2,
+                newCx: d.x,
+                newCy: d.y,
+                w,
+                h,
+            });
+        }
+        // 包围盒中心保持：整层结果平移回旧包围盒中心——布局不在画布上「跳位」，
+        // 同一输入重复执行位置逐字节幂等。
+        let oldMinX = Infinity, oldMinY = Infinity, oldMaxX = -Infinity, oldMaxY = -Infinity;
+        let newMinX = Infinity, newMinY = Infinity, newMaxX = -Infinity, newMaxY = -Infinity;
+        for (const n of layoutNodes) {
+            const t = layoutNew.get(n.id);
+            if (!t) continue;
+            oldMinX = Math.min(oldMinX, t.oldCx - t.w / 2);
+            oldMinY = Math.min(oldMinY, t.oldCy - t.h / 2);
+            oldMaxX = Math.max(oldMaxX, t.oldCx + t.w / 2);
+            oldMaxY = Math.max(oldMaxY, t.oldCy + t.h / 2);
+            newMinX = Math.min(newMinX, t.newCx - t.w / 2);
+            newMinY = Math.min(newMinY, t.newCy - t.h / 2);
+            newMaxX = Math.max(newMaxX, t.newCx + t.w / 2);
+            newMaxY = Math.max(newMaxY, t.newCy + t.h / 2);
+        }
+        const shiftX = (oldMinX + oldMaxX) / 2 - (newMinX + newMaxX) / 2;
+        const shiftY = (oldMinY + oldMaxY) / 2 - (newMinY + newMaxY) / 2;
+        // 被移动的布局成员（含容器）：位置变化量 → 其整棵子树与端口节点跟随平移。
+        const byId = new Map(ns.map((n) => [n.id, n] as const));
+        const moved = new Map<string, { dx: number; dy: number }>();
+        for (const n of layoutNodes) {
+            const t = layoutNew.get(n.id);
+            if (!t) continue;
+            const dx = t.newCx - t.w / 2 + shiftX - n.position.x;
+            const dy = t.newCy - t.h / 2 + shiftY - n.position.y;
+            if (dx !== 0 || dy !== 0) moved.set(n.id, { dx, dy });
+        }
+        // 跟随平移：节点的「父容器链」或「端口归属容器链」上有被移动的容器时，
+        // 整棵子树/端口刚性平移——嵌套卡片先排内部、再整体平移，内部相对布局保持。
+        const followDelta = (n: Node): { dx: number; dy: number } | undefined => {
+            const seen = new Set<string>();
+            let pid = (n.data as { parent?: string }).parent;
+            while (pid && !seen.has(pid)) {
+                seen.add(pid);
+                const m = moved.get(pid);
+                if (m) return m;
+                pid = (byId.get(pid)?.data as { parent?: string } | undefined)?.parent;
+            }
+            let owner = portOf(n);
+            while (owner && !seen.has(owner)) {
+                seen.add(owner);
+                const m = moved.get(owner);
+                if (m) return m;
+                owner = (byId.get(owner)?.data as { parent?: string } | undefined)?.parent;
+            }
+            return undefined;
+        };
+        return ns.map((n) => {
+            const delta = followDelta(n);
+            const t = layoutNew.get(n.id);
+            if (t) {
+                return {
+                    ...n,
+                    position: {
+                        x: t.newCx - t.w / 2 + shiftX + (delta?.dx ?? 0),
+                        y: t.newCy - t.h / 2 + shiftY + (delta?.dy ?? 0),
+                    },
+                };
+            }
+            if (delta) return { ...n, position: { x: n.position.x + delta.dx, y: n.position.y + delta.dy } };
+            return n;
         });
     }, []);
+    // 工具条「自动排布」：只排当前所在层级（进入只读容器时不可用）。
+    const layoutLevel = useCallback((levelId: string | null) => {
+        if (lockedFocusRef.current) return;
+        setNodes((prev) => computeLevelLayout(prev, levelId));
+    }, [computeLevelLayout]);
+    // 全层级自动排布（含只读内部）：无视 lockedFocus 守卫，从最深层往上把
+    // 每一层（顶层 + 每个编组/容器/触发器容器）都排一遍；只读容器的内部也照排。
+    // 只排前先把所有层级渲染出来测一帧真实尺寸（测量幕，右下角按钮的自动排布
+    // 看不到未渲染层级的 measured，深度层级会退化成默认高度）；被移动容器的
+    // 整棵子树与端口跟随平移，内部布局保持。结果可撤销。
+    const autoLayoutAllLevels = useCallback(() => {
+        commitHistory();
+        setMeasureAll(true);
+        const started = Date.now();
+        const runWhenMeasured = () => {
+            // 等 React Flow 把所有节点的 measured 落进 state（多为两帧内）；
+            // 保底 800ms 后照常执行（未测到的节点用默认高度兜底）。
+            if (nodesRef.current.some((n) => !n.measured) && Date.now() - started < 800) {
+                window.setTimeout(runWhenMeasured, 50);
+                return;
+            }
+            setNodes((prev) => {
+                const byId = new Map(prev.map((n) => [n.id, n] as const));
+                const depthOf = (n: Node): number => {
+                    let d = 0;
+                    const seen = new Set<string>();
+                    let pid = portOf(n) ?? (n.data as { parent?: string }).parent;
+                    while (pid && !seen.has(pid)) {
+                        seen.add(pid);
+                        d += 1;
+                        pid = (byId.get(pid)?.data as { parent?: string } | undefined)?.parent;
+                    }
+                    return d;
+                };
+                const containers = prev
+                    .filter((n) => isContainerNode(n))
+                    .map((n) => n.id)
+                    .sort((a, b) => depthOf(byId.get(b)!) - depthOf(byId.get(a)!));
+                let next = prev;
+                for (const cid of containers) next = computeLevelLayout(next, cid);
+                return computeLevelLayout(next, null);
+            });
+            setMeasureAll(false);
+            window.setTimeout(() => void fitView({ padding: 0.1, duration: 300, maxZoom: 1.1 }), 50);
+        };
+        window.setTimeout(runWhenMeasured, 0);
+    }, [computeLevelLayout, commitHistory, fitView]);
 
     const autoLayout = useCallback(() => {
         if (lockedFocusRef.current) return;
@@ -3208,8 +3309,17 @@ const edgeSeq = useRef(0);
                     </div>
                 </div>
             )}
-            {/* 左下角：把当前画布覆盖保存为默认拓扑（二次确认）。 */}
-            <div className="absolute bottom-4 left-4 z-20">
+            {/* 左下角：全层级自动排布（含只读内部）+ 覆盖保存为默认拓扑（二次确认）。 */}
+            <div className="absolute bottom-4 left-4 z-20 flex items-center gap-2">
+                <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 gap-1.5 rounded-lg bg-card text-xs shadow-md"
+                    onClick={autoLayoutAllLevels}
+                    title="对画布所有层级（顶层 + 每个编组/容器/触发器容器，含只读容器的内部）跑一遍自动排布；排完可「设为默认拓扑」把只读卡的内部一并定稿"
+                >
+                    全层级自动排布（含只读内部）
+                </Button>
                 <Button
                     variant="outline"
                     size="sm"
@@ -3315,7 +3425,7 @@ const edgeSeq = useRef(0);
                         className="size-9 rounded-lg bg-card shadow-md"
                         onClick={autoLayout}
                         disabled={lockedFocus}
-                        title="自动排布（按连线深度分层）"
+                        title="自动排布（按连线深度分层，只排当前层级；全层级含只读内部在左下角）"
                         aria-label="自动排布"
                     >
                         <AppIcon name="auto_fix_high" />

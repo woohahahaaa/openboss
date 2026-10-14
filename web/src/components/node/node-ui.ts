@@ -107,6 +107,7 @@ const OUTPUT_LABELS: Record<string, string> = {
     ChildCheck: '判断结果',
     'Subsession Check': '判断结果',
     SubsessionCheck: '判断结果',
+    subsessioncheck: '判断结果',
     'Clear Progress': '动作执行结果',
     ClearProgress: '动作执行结果',
     JSON: '字段值',
@@ -135,10 +136,12 @@ const OUT_TYPE_LABELS: Record<string, string> = {
 /** 输出区叫「输出」而不是「分流」的节点：不是决策分流。 */
 const FLOW_OUTPUT_NODES = new Set(['Foreach', 'Query Eye', 'QueryEye', 'Trigger: Timer', 'Trigger: Eye Event']);
 
-/** 卡片高亮配色（扫到即用；旧画布的 Subsession Check 与合并后的 ChildCheck 同敷衍名）。 */
+/** 卡片高亮配色（扫到即用；旧画布的 Subsession Check 与合并后的 ChildCheck /
+ *  新面板名 subsessioncheck 同敷衍名）。 */
 const ACCENT_NODES: Record<string, 'emerald'> = {
     Loop: 'emerald',
     'Subsession Check': 'emerald',
+    subsessioncheck: 'emerald',
 };
 
 /** 循环容器自身参数的声明替身：容器没有扫描函数定义，但这两个参数有固定的
@@ -326,8 +329,8 @@ function containerUIOf(n: NodeLike): NodeUI {
             : kind === 'trigger'
               ? name ?? 'Trigger'
               : loop
-                ? 'Loop'
-                : 'Foreach';
+                ? 'loop'
+                : 'foreach';
     const outputs: NodeUIOutput[] = [];
     return {
         kind,

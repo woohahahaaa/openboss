@@ -93,7 +93,7 @@ export function ForeachNode({ data, selected, id }: NodeProps<ForeachFlowNode>) 
         spotlightKeys?.some((k) => k === 'name' || k === 'title' || k === 'nickname' || k === 'arrayField'),
     );
     const ui = nodeUIOf({ type: 'foreach', data });
-    // 初始名（清空自定义名后回落的默认名）：循环容器 = Loop，foreach 容器 = foreach。
+    // 初始名（清空自定义名后回落的默认名）：循环容器 = loop，foreach 容器 = foreach。
     const initialTitle = ui.defaultTitle;
     const [editingTitle, setEditingTitle] = useState(false);
     // 改名用本地草稿（同 function-node）：输入中不重渲染，失焦才提交。

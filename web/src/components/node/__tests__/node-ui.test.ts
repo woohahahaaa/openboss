@@ -196,6 +196,13 @@ describe('nodeUIOf', () => {
         expect(ui.outputSectionLabel).toBe('分流');
     });
 
+    it('subsessioncheck：新面板名与旧别名同走「判断结果」出口名', () => {
+        for (const name of ['subsessioncheck', 'Child Check', 'Subsession Check']) {
+            const ui = nodeUIOf(node('function', 'check-1', { node: fnDef({ name }) }));
+            expect(ui.outputs).toEqual([{ handle: 'out', label: '判断结果', type: '' }]);
+        }
+    });
+
     it('带 layout 的扫描定义：ui.layout 解析成型；没有 layout 的旧快照为 undefined', () => {
         const def = fnDef({
             name: 'Extract',
@@ -244,15 +251,15 @@ describe('nodeUIOf', () => {
         expect(ui.layout?.rows).toHaveLength(1);
     });
 
-    it('循环容器用固定参数声明，普通 Foreach 没有配置区', () => {
+    it('循环容器用固定参数声明，普通 foreach 没有配置区（默认名统一 loop / foreach）', () => {
         const loopUI = nodeUIOf(node('foreach', 'loop-1', { loopKind: 'count' }));
         expect(loopUI.kind).toBe('foreach');
-        expect(loopUI.defaultTitle).toBe('Loop');
+        expect(loopUI.defaultTitle).toBe('loop');
         expect(loopUI.configs.map((p) => p.name)).toEqual(['maxLoops', 'breakCondition']);
 
         const foreachUI = nodeUIOf(node('foreach', 'foreach-1'));
         expect(foreachUI.kind).toBe('foreach');
-        expect(foreachUI.defaultTitle).toBe('Foreach');
+        expect(foreachUI.defaultTitle).toBe('foreach');
         expect(foreachUI.configs).toEqual([]);
     });
 

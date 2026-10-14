@@ -35,7 +35,7 @@ export function nodeLabelOf(n: Node | undefined): string {
     const d = (n.data ?? {}) as NodeData;
     const nickname = typeof d.nickname === 'string' ? d.nickname.trim() : '';
     if (nickname) return nickname;
-    if (n.type === 'foreach') return d.loopKind ? 'Loop' : 'Foreach';
+    if (n.type === 'foreach') return d.loopKind ? 'loop' : 'foreach';
     if (n.type === 'group') return (typeof d.title === 'string' && d.title) || n.id;
     if (n.type === 'trigger') return (typeof d.title === 'string' && d.title) || n.id;
     const fn = d.node as { name?: string } | undefined;

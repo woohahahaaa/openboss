@@ -57,12 +57,13 @@ func runNode(ctx base.NodeContext) (any, error) {
 		// 「Session Sheet 写 stopped」（stopped 写入值 常量）。Center 不再
 		// 提供「发送中止」节点。
 		return bossTool(jsonField(packetMap(ctx), "eventType"), packetMap(ctx)), nil
-	case "ChildCheck", "Child Check", "SubsessionCheck", "Subsession Check":
-		// 单一口径（旧 Subsession Check 已并入 Child Check）：直接 child 在
-		// 活动表里按 parentSessionID 发现，表里没有时退回包内 childSessionIDs。
+	case "subsessioncheck", "ChildCheck", "Child Check", "SubsessionCheck", "Subsession Check":
+		// 单一口径（旧 Subsession Check 已并入 Child Check，面板名现为
+		// subsessioncheck）：直接 child 在活动表里按 parentSessionID 发现，
+		// 表里没有时退回包内 childSessionIDs。
 		// 状态清单两种给法：外接输入口（常量节点，优先级高）或本节点的
 		// 「状态清单」配置（可提升到父级面板，整组共用一份）。都没有 = 零命中。
-		// 后两个名字是旧画布的历史别名，行为与 Child Check 完全一致。
+		// 后四个名字是旧画布的历史别名，行为与 subsessioncheck 完全一致。
 		states := auxStr(ctx.Aux, ctx.ID, "states")
 		if states == "" {
 			states = values["states"]

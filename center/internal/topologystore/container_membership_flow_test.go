@@ -433,8 +433,8 @@ func TestBuiltinFlowChildCheckParameterWiring(t *testing.T) {
 		t.Fatalf("画布缺少合并后的实例 %s", mergedID)
 	}
 	merged := doc.Nodes[mi]
-	if merged.Type != "function" || merged.Data.Node.Name != "Child Check" {
-		t.Fatalf("%s = type %q / node %q，want function / Child Check", mergedID, merged.Type, merged.Data.Node.Name)
+	if merged.Type != "function" || merged.Data.Node.Name != "subsessioncheck" {
+		t.Fatalf("%s = type %q / node %q，want function / subsessioncheck", mergedID, merged.Type, merged.Data.Node.Name)
 	}
 	if p := doc.Nodes[byID["group-default-6"]]; !containsID(p.Data.Children, mergedID) {
 		t.Fatalf("group-default-6 未把 %s 列进 children", mergedID)
