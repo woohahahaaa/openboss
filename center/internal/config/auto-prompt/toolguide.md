@@ -4,6 +4,6 @@ Single OpenBoss monitoring tool. Choose what to do with the `action` argument:
 - action "quiet": set the OpenBoss quiet threshold (in minutes) for the current session. Accepts an integer in [1, 1440] via `minutes`. The override is persisted by Center and applied to the next quiet-window poll.
 Arguments that do not belong to the chosen action are rejected with an error.
 
-When a reminder reports no real progress, inspect the live state first: the stall may come from the current task, a delegated sub-task, a tool call, or an interrupted upstream request. Reuse valid prior work; only redo work after confirming it cannot be recovered.
-
-
+Reminders and check-ins:
+- Quiet reminder (no real progress for a while): done or waiting on the user → action "stop"; still work to do → do NOT stop — inspect the live state first (the stall may come from the current task, a delegated sub-task, a tool call, or an interrupted upstream request), reuse valid prior work, and only redo work after confirming it cannot be recovered.
+- Progress check-in: NOT an interruption — report and resume your work immediately; never stop, summarize, or wait just because you reported. Only the main session reports progress; subagents do not.

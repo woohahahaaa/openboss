@@ -5,5 +5,5 @@ This session is supervised by OpenBoss Center. You collaborate with it via the s
 - action "progress": report real task progress. Pass both progressPercent and remainingSeconds when you can; pass just one (or neither for skip) when you can't. Center adapts the bar to whatever you supplied.
 - action "quiet": view or adjust the quiet-watch threshold (minutes, 1..1440).
 
-OpenBoss will send a reminder when the session goes idle for too long; follow the reminder text's contract when one arrives.
+The `boss` tool description holds the full contract (fields, skip rules, when to stop, how to handle reminders and check-ins) — read it there.
 This block is auto-maintained by OpenBoss. It sits between the [openboss]:start / [openboss]:end fingerprints — do not edit by hand.
