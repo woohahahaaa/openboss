@@ -359,13 +359,24 @@ func SnapshotNode(n *sheet.Node) map[string]any {
 	// （输出极大值，与硬编码 "LastRemindedAt == 0 || elapsed >= quiet" 的
 	// 或语义一致）；终态宽限以 EndAt 为锚点，0 表示非终态。
 	nowUnix := nowFn().Unix()
-	out["LastActivityAgo"] = 0
+	ago := int64(0)
 	if n.LastValidAt > 0 && nowUnix > n.LastValidAt {
-		out["LastActivityAgo"] = nowUnix - n.LastValidAt
+		ago = nowUnix - n.LastValidAt
 	}
-	out["sinceLastRemindSec"] = 1 << 30
+	out["LastActivityAgo"] = ago
+	sinceRemind := int64(1 << 30)
 	if n.LastRemindedAt > 0 {
-		out["sinceLastRemindSec"] = nowUnix - n.LastRemindedAt
+		sinceRemind = nowUnix - n.LastRemindedAt
+	}
+	out["sinceLastRemindSec"] = sinceRemind
+	// 静默提醒到期（quietDue）：按该行自己的 QuietSeconds 现算，画布的静默门
+	// 只认这个字段——外接输入口的阈值在逐元素扫表里会被下一行的 Extract 覆盖，
+	// 延迟入队的消费节点读到的是别的行的阈值（阈值串行缺陷）。活动时间与上次
+	// 提醒都满阈值才算到期；阈值 <= 0（含从未写入的空值）是非法数据 → 恒
+	// false，本轮不提醒，等「判断静默未设」把默认值写进表后再判。
+	out["quietDue"] = false
+	if q := int64(n.QuietSeconds); q > 0 && ago >= q && sinceRemind >= q {
+		out["quietDue"] = true
 	}
 	out["sinceEndSec"] = 0
 	if n.EndAt > 0 {

@@ -1989,7 +1989,7 @@
           "reportsDebug": false
         },
         "values": {
-          "rules": "[{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"working\"},{\"field\":\"Freezing\",\"op\":\"=\",\"value\":\"0\"},{\"field\":\"QuietSeconds\",\"op\":\">\",\"value\":\"0\"},{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"},{\"field\":\"ReminderedCount\",\"op\":\"<\",\"value\":\"10\"},{\"field\":\"sinceLastRemindSec\",\"op\":\">=\",\"value\":\"\"}]}]"
+          "rules": "[{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"working\"},{\"field\":\"Freezing\",\"op\":\"=\",\"value\":\"0\"},{\"field\":\"ReminderedCount\",\"op\":\"<\",\"value\":\"10\"},{\"field\":\"quietDue\",\"op\":\"=\",\"value\":\"true\"}]}]"
         },
         "routeHandles": [
           "quietReached"
@@ -2011,18 +2011,12 @@
                   "conds.1.field": "Freezing",
                   "conds.1.op": "=",
                   "conds.1.value": "0",
-                  "conds.2.field": "QuietSeconds",
-                  "conds.2.op": ">",
-                  "conds.2.value": "0",
-                  "conds.3.field": "LastActivityAgo",
-                  "conds.3.op": ">=",
-                  "conds.3.value": "",
-                  "conds.4.field": "ReminderedCount",
-                  "conds.4.op": "<",
-                  "conds.4.value": "10",
-                  "conds.5.field": "sinceLastRemindSec",
-                  "conds.5.op": ">=",
-                  "conds.5.value": ""
+                  "conds.2.field": "ReminderedCount",
+                  "conds.2.op": "<",
+                  "conds.2.value": "10",
+                  "conds.3.field": "quietDue",
+                  "conds.3.op": "=",
+                  "conds.3.value": "true"
                 }
               }
             ]
@@ -3011,7 +3005,7 @@
           "reportsDebug": false
         },
         "values": {
-          "rules": "[{\"name\":\"quietUnset\",\"match\":\"all\",\"conds\":[{\"field\":\"QuietSeconds\",\"op\":\"=\",\"value\":\"0\"}]}]"
+          "rules": "[{\"name\":\"quietUnset\",\"match\":\"any\",\"conds\":[{\"field\":\"QuietSeconds\",\"op\":\"<=\",\"value\":\"0\"},{\"field\":\"QuietSeconds\",\"op\":\"empty\",\"value\":\"\"}]}]"
         },
         "routeHandles": [
           "quietUnset"
@@ -3026,10 +3020,13 @@
                 "id": "rules[0]",
                 "values": {
                   "name": "quietUnset",
-                  "match": "all",
+                  "match": "any",
                   "conds.0.field": "QuietSeconds",
-                  "conds.0.op": "=",
-                  "conds.0.value": "0"
+                  "conds.0.op": "<=",
+                  "conds.0.value": "0",
+                  "conds.1.field": "QuietSeconds",
+                  "conds.1.op": "empty",
+                  "conds.1.value": ""
                 }
               }
             ]
@@ -14738,20 +14735,6 @@
       "target": "foreach-1",
       "sourceHandle": "out",
       "targetHandle": "gin:port-in-foreach-1-24"
-    },
-    {
-      "id": "d40",
-      "source": "center/internal/nodelogic/extract.go#Extract",
-      "target": "center/internal/nodelogic/condition.go#Condition#9",
-      "sourceHandle": "out",
-      "targetHandle": "in:value:0:3"
-    },
-    {
-      "id": "d41",
-      "source": "center/internal/nodelogic/extract.go#Extract",
-      "target": "center/internal/nodelogic/condition.go#Condition#9",
-      "sourceHandle": "out",
-      "targetHandle": "in:value:0:5"
     },
     {
       "id": "d42",

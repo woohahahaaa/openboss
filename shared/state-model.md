@@ -124,16 +124,30 @@ already-expired clock fires a reminder on the very next tick. The reset makes
 the clock start when the parent stops waiting: the waiting window is never
 counted, and a genuinely idle parent is still reminded `QuietSeconds` later.
 
-Known separate gap (not fixed by the reset): the quiet chain's threshold is
-fed by the `取静默阈值` (`Extract QuietSeconds`) card through an external-value
-port, and inside the per-element sweep a deferred consumer (`判断静默达标`,
-queued only when the deadline pre-gate fires) reads the threshold of the *last*
-`Extract` run — i.e. another row's `QuietSeconds`. With the factory default
-(every row 300) it is invisible; with per-session `/boss N` overrides it makes
-the effective threshold follow a neighbour row (a late or early reminder).
-Fixing it needs Go: either element-scoped external values in the engine or a
-derived `quietDue` field on the row snapshot (the pattern already used for
-`progressRemindDue`), with the canvas gate comparing that field.
+The quiet threshold is read from the row, never from an external port. The
+gate (`判断静默达标`) compares the Go derived field `quietDue` — computed per
+row at snapshot time as `LastActivityAgo >= QuietSeconds` **and**
+`sinceLastRemindSec >= QuietSeconds` — and the two external comparison ports
+that used to feed the gate (`in:value:0:3` / `in:value:0:5` from
+`取静默阈值`) are removed from the canvas.
+
+Why Go derives it: the sweep is a per-element foreach, and a consumer queued by
+an upstream gate (`判断静默达标`, queued only when the deadline pre-gate
+`判断静默截止` fires) runs after every element has been dispatched. An external
+value port is written per element and overwritten by the next row's `Extract`,
+so the deferred consumer read the *last* row's `QuietSeconds`. With the factory
+default (every row 300) the defect was invisible; with per-session `/boss N`
+overrides the effective threshold followed a neighbour row (a late or early
+reminder). The derived field comes from the row's own snapshot, so a decision
+can never cross rows.
+
+An invalid threshold — `<= 0`, including a never-written empty value — is
+treated as missing data: `quietDue` is false, so the sweep skips the reminder
+on that tick and the row waits for the default write. The write side is canvas
+data too: `判断静默未设` matches `QuietSeconds <= 0` **or** empty (a
+two-condition `any` rule), so the `静默默认值` constant (`300`) is written only
+while the row has no usable threshold — a row that already carries a positive
+value is never overwritten.
 
 ## Trigger scopes — the workflow root
 
