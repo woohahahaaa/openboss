@@ -124,30 +124,46 @@ already-expired clock fires a reminder on the very next tick. The reset makes
 the clock start when the parent stops waiting: the waiting window is never
 counted, and a genuinely idle parent is still reminded `QuietSeconds` later.
 
-The quiet threshold is read from the row, never from an external port. The
-gate (`判断静默达标`) compares the Go derived field `quietDue` — computed per
-row at snapshot time as `LastActivityAgo >= QuietSeconds` **and**
-`sinceLastRemindSec >= QuietSeconds` — and the two external comparison ports
-that used to feed the gate (`in:value:0:3` / `in:value:0:5` from
-`取静默阈值`) are removed from the canvas.
+The quiet threshold is read from the row, never from an external port. Both
+gates of the quiet chain compare Go derived fields, computed per row at snapshot
+time:
+
+- the deadline pre-gate (`判断静默截止`) compares `quietDeadlineDue` —
+  `LastActivityAgo >= QuietSeconds`: the row's own activity clock has reached
+  the row's own threshold;
+- the reminder gate (`判断静默达标`) compares `quietDue` — `quietDeadlineDue`
+  **and** `sinceLastRemindSec >= QuietSeconds`: the deadline is also past the
+  reminder cooldown.
+
+Every external comparison port that used to feed these gates (`in:value:0:3` /
+`in:value:0:5`, and the last one `in:value:0:0` that fed the deadline pre-gate
+from `取静默阈值`) is removed from the canvas, and the `取静默阈值` card itself
+is gone: with both decisions derived it had no consumer left (the first-write
+duty is the `判断静默未设` → `静默默认值` → `设默认静默 300 秒` chain, which
+reads `QuietSeconds` from the packet and writes the constant directly).
 
 Why Go derives it: the sweep is a per-element foreach, and a consumer queued by
 an upstream gate (`判断静默达标`, queued only when the deadline pre-gate
 `判断静默截止` fires) runs after every element has been dispatched. An external
 value port is written per element and overwritten by the next row's `Extract`,
-so the deferred consumer read the *last* row's `QuietSeconds`. With the factory
-default (every row 300) the defect was invisible; with per-session `/boss N`
-overrides the effective threshold followed a neighbour row (a late or early
-reminder). The derived field comes from the row's own snapshot, so a decision
-can never cross rows.
+so the deferred consumer read the *last* row's `QuietSeconds`. The deadline
+pre-gate itself was queued in the same element block as its `Extract`, so it
+read the right value — but only because the edge order happened to run the
+`Extract` first; with the gate's edge first it read the *previous* row's
+threshold, the deadline was missed and the reminder silently never fired (the
+gate is only reached through it). With the factory default (every row 300) both
+defects were invisible; with per-session `/boss N` overrides the effective
+threshold followed a neighbour row (a late, early or missing reminder). The
+derived fields come from the row's own snapshot, so a decision can never cross
+rows and no edge order can change it.
 
 An invalid threshold — `<= 0`, including a never-written empty value — is
-treated as missing data: `quietDue` is false, so the sweep skips the reminder
-on that tick and the row waits for the default write. The write side is canvas
-data too: `判断静默未设` matches `QuietSeconds <= 0` **or** empty (a
-two-condition `any` rule), so the `静默默认值` constant (`300`) is written only
-while the row has no usable threshold — a row that already carries a positive
-value is never overwritten.
+treated as missing data: both `quietDeadlineDue` and `quietDue` are false, so
+the sweep skips the reminder on that tick and the row waits for the default
+write. The write side is canvas data too: `判断静默未设` matches
+`QuietSeconds <= 0` **or** empty (a two-condition `any` rule), so the
+`静默默认值` constant (`300`) is written only while the row has no usable
+threshold — a row that already carries a positive value is never overwritten.
 
 ## Trigger scopes — the workflow root
 
@@ -212,7 +228,8 @@ marker here instead of churning the version.
    eviction: `判断终态宽限` deletes a row whose state is in the editable
    `终态状态清单` and whose idle time exceeds the editable `终态宽限秒数`.
 4. **Reminders/quiet timing**: the drawn deadline gates decide when a session
-   becomes eligible; both read `Freezing = 0`.
+   becomes eligible; both read `Freezing = 0`, and both compare row-derived
+   thresholds (`quietDeadlineDue` / `quietDue`) — never an external value port.
 
 ## Adding or renaming a state
 

@@ -7954,57 +7954,6 @@
       }
     },
     {
-      "id": "center/internal/nodelogic/extract.go#Extract",
-      "type": "function",
-      "position": {
-        "x": 478,
-        "y": 982.375
-      },
-      "data": {
-        "node": {
-          "id": "center/internal/nodelogic/extract.go#Extract",
-          "name": "Extract",
-          "language": "go",
-          "filePath": "center/internal/nodelogic/extract.go",
-          "description": "Extract：从 JSON 取指定字段值。",
-          "params": [
-            {
-              "name": "data",
-              "type": "map[string]any",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "in",
-              "help": "上游输出的整包 JSON（如 EyeEvent 的整包消息）"
-            },
-            {
-              "name": "field",
-              "type": "string",
-              "hasDefault": true,
-              "defaultText": "eventType",
-              "role": "config",
-              "help": "要提取的字段，支持点路径"
-            },
-            {
-              "name": "defaultValue",
-              "type": "string",
-              "hasDefault": false,
-              "defaultText": "",
-              "role": "config",
-              "help": "字段不存在时使用的值"
-            }
-          ],
-          "returnType": "JSON",
-          "reportsDebug": false
-        },
-        "values": {
-          "defaultValue": "",
-          "field": "QuietSeconds"
-        },
-        "nickname": "取静默阈值",
-        "parent": "group-default-7"
-      }
-    },
-    {
       "id": "center/internal/nodelogic/executor.go#SendReminder",
       "type": "function",
       "position": {
@@ -10252,7 +10201,6 @@
       "data": {
         "title": "静默提醒",
         "children": [
-          "center/internal/nodelogic/extract.go#Extract",
           "center/internal/nodelogic/condition.go#Condition#9",
           "center/internal/nodelogic/executor.go#SendReminder",
           "center/internal/nodelogic/condition.go#Condition#10",
@@ -13432,7 +13380,7 @@
           "reportsDebug": false
         },
         "values": {
-          "rules": "[{\"name\":\"deadlinePassed\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"},{\"field\":\"Freezing\",\"op\":\"=\",\"value\":\"0\"},{\"field\":\"ReminderedCount\",\"op\":\"<\",\"value\":\"10\"}]}]"
+          "rules": "[{\"name\":\"deadlinePassed\",\"match\":\"all\",\"conds\":[{\"field\":\"quietDeadlineDue\",\"op\":\"=\",\"value\":\"true\"},{\"field\":\"Freezing\",\"op\":\"=\",\"value\":\"0\"},{\"field\":\"ReminderedCount\",\"op\":\"<\",\"value\":\"10\"}]}]"
         },
         "routeHandles": [
           "deadlinePassed"
@@ -13448,9 +13396,9 @@
                 "values": {
                   "name": "deadlinePassed",
                   "match": "all",
-                  "conds.0.field": "LastActivityAgo",
-                  "conds.0.op": ">=",
-                  "conds.0.value": "",
+                  "conds.0.field": "quietDeadlineDue",
+                  "conds.0.op": "=",
+                  "conds.0.value": "true",
                   "conds.1.field": "Freezing",
                   "conds.1.op": "=",
                   "conds.1.value": "0",
@@ -15297,13 +15245,6 @@
       "targetHandle": "i"
     },
     {
-      "id": "pe125",
-      "source": "port-in-group-default-7-18",
-      "target": "center/internal/nodelogic/extract.go#Extract",
-      "sourceHandle": "o",
-      "targetHandle": "in:data"
-    },
-    {
       "id": "nw40",
       "source": "port-in-group-default-7-18",
       "sourceHandle": "o",
@@ -15610,13 +15551,6 @@
       "target": "center/internal/nodelogic/datatable.go#SessionSheet#44",
       "sourceHandle": "o",
       "targetHandle": "in:data"
-    },
-    {
-      "id": "nw41",
-      "source": "center/internal/nodelogic/extract.go#Extract",
-      "sourceHandle": "out",
-      "target": "center/internal/nodelogic/condition.go#Condition#34",
-      "targetHandle": "in:value:0:0"
     },
     {
       "id": "pe502",

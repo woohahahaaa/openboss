@@ -1,10 +1,13 @@
 // 静默阈值只从表读（缺陷 B：逐元素外接值串行）：
-// 旧画布把「取静默阈值」的外接值喂进「判断静默达标」的两个比较，逐元素扫表
-// 里该口会被下一行的 Extract 覆盖，而消费节点延迟入队（截止前置门命中后才
-// 入队），于是所有行都拿「最后一行」的阈值判——P=5 秒的行被末行的 300 秒
-// 带偏、漏提醒。现在静默门只认 Go 派生字段 quietDue（按该行自己的
-// QuietSeconds 现算），阈值非法（<=0，含从未写入的空值）时恒 false = 本轮
-// 不执行；默认值写入只在阈值非法时发生，表里已有合法值一律不再写。
+// 旧画布把「取静默阈值」的外接值喂进静默门（判断静默达标）与截止前置门
+// （判断静默截止）的比较，逐元素扫表里该口会被下一行的 Extract 覆盖：延迟
+// 入队的消费节点读到的是「最后一行」的阈值（P=5 秒的行被末行的 300 秒带偏、
+// 漏提醒）；截止门虽在同一元素块内同拍读取，那也只是靠边序偶然正确，不是
+// 机制保证。现在两道门都只认 Go 派生字段——静默门 quietDue（截止 + 提醒
+// 冷却）、截止门 quietDeadlineDue（截止到点）——都按该行自己的 QuietSeconds
+// 现算，阈值非法（<=0，含从未写入的空值）时恒 false = 本轮不执行；默认值
+// 写入只在阈值非法时发生，表里已有合法值一律不再写。判定不再有外接比较值：
+// 「取静默阈值」整卡从画布删除（已无消费方）。
 // 四条口径都在出厂画布上钉住（不是同构夹具）。
 package topologystore
 
@@ -170,10 +173,12 @@ func TestBuiltinFlowQuietDefaultWriteOnlyWhenUnset(t *testing.T) {
 	}
 }
 
-// TestBuiltinFlowQuietGateReadsDerivedField 钉住画布接线：静默门判派生字段
-// quietDue，两条阈值外接线（in:value:0:3 / 0:5）已摘掉；「取静默阈值」节点
-// 保留在画布上（只剩「判断静默截止」这一条同拍消费的外接线）。
-func TestBuiltinFlowQuietGateReadsDerivedField(t *testing.T) {
+// TestBuiltinFlowQuietGatesReadDerivedFields 钉住画布接线：两道门都判派生
+// 字段——静默门（判断静默达标）判 quietDue，截止前置门（判断静默截止）判
+// quietDeadlineDue；阈值外接线（in:value:0:3 / 0:5 / 0:0）全部摘掉，
+// 「取静默阈值」节点已无消费方、从画布删除（首次写入由「判断静默未设 +
+// 静默默认值 + 设默认静默 300 秒」直接完成，不经过它）。
+func TestBuiltinFlowQuietGatesReadDerivedFields(t *testing.T) {
 	var doc struct {
 		Nodes []struct {
 			ID   string `json:"id"`
@@ -211,34 +216,30 @@ func TestBuiltinFlowQuietGateReadsDerivedField(t *testing.T) {
 			t.Fatalf("静默门的 %s 比较应已由 quietDue 取代，rules=%s", gone, gate)
 		}
 	}
+	deadline := rules["判断静默截止"]
+	if !strings.Contains(deadline, `"quietDeadlineDue"`) {
+		t.Fatalf("截止前置门必须判派生字段 quietDeadlineDue，rules=%s", deadline)
+	}
+	if strings.Contains(deadline, "LastActivityAgo") {
+		t.Fatalf("截止前置门的活动时间比较应已由 quietDeadlineDue 取代，rules=%s", deadline)
+	}
+	if strings.Contains(deadline, `"value":""`) {
+		t.Fatalf("截止前置门不该再有留空的比较值（= 外接输入口），rules=%s", deadline)
+	}
 	unset := rules["判断静默未设"]
 	for _, want := range []string{`"op":"<="`, `"op":"empty"`, `"match":"any"`} {
 		if !strings.Contains(unset, want) {
 			t.Fatalf("静默未设必须覆盖 <=0 与空值（%s），rules=%s", want, unset)
 		}
 	}
-	if !seen[extractNode] {
-		t.Fatal("「取静默阈值」节点必须保留在画布上")
+	if seen[extractNode] {
+		t.Fatal("「取静默阈值」已无消费方，必须从画布上删除")
 	}
 	for _, e := range doc.Edges {
-		if e.Target == gateNode && strings.HasPrefix(e.TargetHandle, "in:value:") {
-			t.Fatalf("静默门的阈值外接线必须摘掉：%s → %s", e.Source, e.TargetHandle)
+		if (e.Target == gateNode || e.Target == deadlineNode || e.Target == unsetNode) &&
+			strings.HasPrefix(e.TargetHandle, "in:value:") {
+			t.Fatalf("静默链的阈值外接线必须摘掉：%s → %s", e.Source, e.TargetHandle)
 		}
-		if e.Target == unsetNode && strings.HasPrefix(e.TargetHandle, "in:value:") {
-			t.Fatalf("静默未设不该有外接比较值：%s → %s", e.Source, e.TargetHandle)
-		}
-	}
-	// 「取静默阈值」只剩「判断静默截止」一条外接线：该消费在同一元素块内
-	// 同拍读取，拿到的是该行自己的 QuietSeconds（延迟入队的静默门才会串行，
-	// 它已改判 quietDue）。
-	extractTargets := map[string]bool{}
-	for _, e := range doc.Edges {
-		if e.Source == extractNode {
-			extractTargets[e.Target] = true
-		}
-	}
-	if len(extractTargets) != 1 || !extractTargets[deadlineNode] {
-		t.Fatalf("取静默阈值应只剩判断静默截止一条外接线，got %v", extractTargets)
 	}
 }
 
@@ -273,6 +274,66 @@ func TestBuiltinFlowQuietRulesSemantics(t *testing.T) {
 	notDue := map[string]any{"State": "working", "Freezing": 0, "ReminderedCount": 0, "quietDue": false}
 	if out := nodelogic.Condition(notDue, gateRules); out["matched"] != "other" {
 		t.Fatalf("quietDue=false 不该命中静默门，got %v", out["matched"])
+	}
+}
+
+// TestBuiltinFlowQuietDeadlineRulesSemantics 直接按出厂画布的规则文本判截止
+// 前置门：只认该行派生的 quietDeadlineDue（活动时间满本行阈值即到点，与提醒
+// 冷却无关——冷却由静默门 quietDue 把关）；缺派生字段（非法阈值行）不执行，
+// 且不靠任何外接值兜底（留空比较值在旧形态会被整条跳过 = 无条件放行）。
+func TestBuiltinFlowQuietDeadlineRulesSemantics(t *testing.T) {
+	deadlineRules := canvasRulesOf(t, "判断静默截止")
+	for _, tc := range []struct {
+		name   string
+		packet map[string]any
+		want   bool
+	}{
+		{"活动满本行阈值", map[string]any{"Freezing": 0, "ReminderedCount": 0, "quietDeadlineDue": true}, true},
+		{"活动未满本行阈值", map[string]any{"Freezing": 0, "ReminderedCount": 0, "quietDeadlineDue": false}, false},
+		{"提醒冷却未到仍是截止到点（不含冷却）",
+			map[string]any{"Freezing": 0, "ReminderedCount": 0, "quietDeadlineDue": true, "quietDue": false}, true},
+		{"缺派生字段（非法阈值行）不执行", map[string]any{"Freezing": 0, "ReminderedCount": 0}, false},
+		{"缺派生字段也不靠外接兜底", map[string]any{"LastActivityAgo": 100000, "Freezing": 0, "ReminderedCount": 0}, false},
+		{"冷冻中不执行", map[string]any{"Freezing": 5, "ReminderedCount": 0, "quietDeadlineDue": true}, false},
+		{"超提醒上限不执行", map[string]any{"Freezing": 0, "ReminderedCount": 10, "quietDeadlineDue": true}, false},
+	} {
+		t.Run("静默截止/"+tc.name, func(t *testing.T) {
+			out := nodelogic.Condition(tc.packet, deadlineRules)
+			if hit := out["matched"] == "deadlinePassed"; hit != tc.want {
+				t.Fatalf("deadlinePassed 命中=%v, want %v（packet=%v）", hit, tc.want, tc.packet)
+			}
+		})
+	}
+}
+
+// TestBuiltinFlowQuietDeadlineUsesRowThreshold 截止前置门按「该行自己的」阈值
+// 判：大阈值行在前、小阈值行在后（旧形态下截止门读的是上一行 Extract 留在同
+// 拍外接口里的阈值，会把小阈值行的截止误判为未到——静默门根本不入队，漏提
+// 醒）；两侧都按各自的 QuietSeconds 判，互不带偏。
+func TestBuiltinFlowQuietDeadlineUsesRowThreshold(t *testing.T) {
+	h := newQuietHarness(t)
+	now := time.Now().Unix()
+	h.sh.EnsureNodeForHost("opencode", "h1", "PC", nil)
+	h.sh.EnsureNodeForHost("opencode", "h1", "P", nil)
+	h.seed("PC", "State;QuietSeconds;LastValidAt;ReminderedCount;LastRemindedAt", fmt.Sprintf("working;300;%d;0;0", now-10))
+	h.seed("P", "State;QuietSeconds;LastValidAt;ReminderedCount;LastRemindedAt", fmt.Sprintf("working;5;%d;0;0", now-10))
+
+	runSweepOnce(t, BuiltinDefaultFlow())
+	if got := h.sentTo("P"); got != 1 {
+		t.Fatalf("P 按自己的 5 秒阈值应提醒 1 次（截止门读到邻行的 300 秒？）：发送=%d", got)
+	}
+	if got := h.sentTo("PC"); got != 0 {
+		t.Fatalf("PC 的 300 秒还没到，不该被提醒：发送=%d", got)
+	}
+
+	// 下一轮：PC 的活动时间拨旧 → 只有 PC 按自己的 300 秒到期（P 在冷却内）。
+	h.sh.SetLastActivityAt("PC", now-400)
+	runSweepOnce(t, BuiltinDefaultFlow())
+	if got := h.sentTo("P"); got != 1 {
+		t.Fatalf("P 的提醒冷却未满，不该重复提醒：发送=%d", got)
+	}
+	if got := h.sentTo("PC"); got != 1 {
+		t.Fatalf("PC 满自己的 300 秒阈值应提醒 1 次：发送=%d", got)
 	}
 }
 

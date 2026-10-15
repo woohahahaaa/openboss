@@ -43,8 +43,8 @@ func TestBuiltinFlowParentWaitingOnChildIsNotReminded(t *testing.T) {
 		})
 	}
 	// 父会话：working、阈值 5 秒、活动时间已陈旧 600 秒（等子会话期间时钟一直在走）。
-	// 两行同阈值：静默链的门槛由「取静默阈值」外接输入口喂进条件，跨行不同阈值
-	// 会牵进逐元素外接值的另一处缺陷，不是这条回归要钉的东西。
+	// 两行同阈值：阈值一律按行派生（quietDeadlineDue / quietDue），跨行不同阈值
+	// 的串行口径不是这条回归要钉的东西（见 quiet_threshold_flow_test.go）。
 	seed("P", "State;QuietSeconds;LastValidAt;ReminderedCount;LastRemindedAt", fmt.Sprintf("working;5;%d;0;0", now-600))
 	seed("PC", "State;QuietSeconds;LastValidAt", fmt.Sprintf("working;5;%d", now))
 	state := func(id string) string { n, _ := sh.Find(id); return n.State }

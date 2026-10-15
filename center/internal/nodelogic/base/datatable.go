@@ -369,15 +369,18 @@ func SnapshotNode(n *sheet.Node) map[string]any {
 		sinceRemind = nowUnix - n.LastRemindedAt
 	}
 	out["sinceLastRemindSec"] = sinceRemind
-	// 静默提醒到期（quietDue）：按该行自己的 QuietSeconds 现算，画布的静默门
-	// 只认这个字段——外接输入口的阈值在逐元素扫表里会被下一行的 Extract 覆盖，
-	// 延迟入队的消费节点读到的是别的行的阈值（阈值串行缺陷）。活动时间与上次
-	// 提醒都满阈值才算到期；阈值 <= 0（含从未写入的空值）是非法数据 → 恒
-	// false，本轮不提醒，等「判断静默未设」把默认值写进表后再判。
-	out["quietDue"] = false
-	if q := int64(n.QuietSeconds); q > 0 && ago >= q && sinceRemind >= q {
-		out["quietDue"] = true
-	}
+	// 静默截止（quietDeadlineDue）与静默提醒到期（quietDue）：都按该行自己的
+	// QuietSeconds 现算，画布的截止前置门（判断静默截止）与静默门
+	// （判断静默达标）只认这两个字段——外接输入口的阈值在逐元素扫表里会被
+	// 下一行的 Extract 覆盖，延迟入队的消费节点读到的是别的行的阈值（阈值
+	// 串行缺陷）。活动时间满阈值 = 截止到点（quietDeadlineDue）；在截止之上
+	// 再要求上次提醒的冷却也满阈值才算到期（quietDue）。阈值 <= 0（含从未
+	// 写入的空值）是非法数据 → 两者恒 false，本轮不执行，等「判断静默未设」
+	// 把默认值写进表后再判。
+	q := int64(n.QuietSeconds)
+	deadlineDue := q > 0 && ago >= q
+	out["quietDeadlineDue"] = deadlineDue
+	out["quietDue"] = deadlineDue && sinceRemind >= q
 	out["sinceEndSec"] = 0
 	if n.EndAt > 0 {
 		out["sinceEndSec"] = nowUnix - n.EndAt
