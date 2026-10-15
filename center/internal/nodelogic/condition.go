@@ -48,16 +48,12 @@ type condRule struct {
 //	    "branches": {
 //	      "lines": [
 //	        [
-//	          {"key":"name","component":"text","label":"分支名","placeholder":"quietReached"}
+//	          {"key":"name","component":"text","label":"分支名","placeholder":"quietReached","width":"fill"},
+//	          {"key":"match","component":"dropdown","label":"组合","options":["all","any"],"default":"all","width":96}
 //	        ],
 //	        [
-//	          {"key":"match","component":"dropdown","label":"组合","options":["all","any"],"default":"all"}
-//	        ],
-//	        [
-//	          {"key":"conds.0.field","component":"text","label":"字段","placeholder":"LastActivityAgo"}
-//	        ],
-//	        [
-//	          {"key":"conds.0.op","component":"dropdown","label":"操作符","options":["=","!=",">",">=","<","<=","contains","notContains","between","empty","notEmpty"],"default":"="}
+//	          {"key":"conds.0.field","component":"text","label":"字段","placeholder":"LastActivityAgo","width":"fill"},
+//	          {"key":"conds.0.op","component":"dropdown","label":"操作符","options":["=","!=",">",">=","<","<=","contains","notContains","between","empty","notEmpty"],"default":"=","width":96}
 //	        ],
 //	        [
 //	          {"key":"conds.0.value","component":"text","label":"比较值","placeholder":"留空 = 取外接口"}

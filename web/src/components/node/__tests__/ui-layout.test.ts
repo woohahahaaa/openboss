@@ -21,8 +21,8 @@ const Port: ComponentType<PortRendererProps> = ({ type, id }) =>
     createElement('span', { 'data-port': `${type}:${id}` });
 
 /** 分支组（与 condition.go 的 @ui 同形：行 = 一条分支、行内是条件编号块；
- *  行模板走多行写法 lines——分支名 / 组合 / 字段 / 操作符 / 比较值 各一行，
- *  按钮名词走 rowLabel=分支 / itemLabel=条件）。 */
+ *  行模板走多行写法 lines——能同行的同行（分支名 fill + 组合 96 / 字段 fill +
+ *  操作符 96）、比较值整行宽独占一行，按钮名词走 rowLabel=分支 / itemLabel=条件）。 */
 const BRANCH_UI = {
     layout: [
         [{ key: 'data', component: 'port', label: '上游数据', dir: 'in' }],
@@ -32,10 +32,14 @@ const BRANCH_UI = {
     groups: {
         branches: {
             lines: [
-                [{ key: 'name', component: 'text', label: '分支名' }],
-                [{ key: 'match', component: 'dropdown', label: '组合', options: ['all', 'any'], default: 'all' }],
-                [{ key: 'conds.0.field', component: 'text', label: '字段' }],
-                [{ key: 'conds.0.op', component: 'dropdown', label: '操作符', options: ['=', '>=', 'empty'], default: '=' }],
+                [
+                    { key: 'name', component: 'text', label: '分支名', width: 'fill' },
+                    { key: 'match', component: 'dropdown', label: '组合', options: ['all', 'any'], default: 'all', width: 96 },
+                ],
+                [
+                    { key: 'conds.0.field', component: 'text', label: '字段', width: 'fill' },
+                    { key: 'conds.0.op', component: 'dropdown', label: '操作符', options: ['=', '>=', 'empty'], default: '=', width: 96 },
+                ],
                 [{ key: 'conds.0.value', component: 'text', label: '比较值' }],
             ],
             rowLabel: '分支',
@@ -270,7 +274,7 @@ describe('LayoutBody 组行模板多行（lines，规范 §5）', () => {
         expect(one).not.toContain('my-1 h-px w-full bg-border');
     });
 
-    it('分支条目按行模板分行：每个小标题各一行（字段 → 操作符 → 比较值）', () => {
+    it('分支条目按行模板分行：字段+操作符一行、比较值整行宽独占一行', () => {
         const html = render(specOf(BRANCH_UI), {
             rules: {
                 seq: 1,
@@ -279,17 +283,19 @@ describe('LayoutBody 组行模板多行（lines，规范 §5）', () => {
         });
         // 条目第二行以比较值格开头：编号角标不再占条目行最左。
         expect(html).toContain('pr-2 text-[10.5px] pt-0.5"><div class="flex min-w-12 flex-1 flex-col gap-0.5">');
-        // 字段 / 操作符 / 比较值 各占一行，顺序不变。
+        // 字段+操作符同行、比较值独占下一行，顺序不变。
         const fieldAt = html.indexOf('title="conds.0.field"');
         const opAt = html.indexOf('title="conds.0.op"');
         const valueAt = html.indexOf('title="conds.0.value"');
         expect(fieldAt).toBeGreaterThan(0);
         expect(fieldAt).toBeLessThan(opAt);
         expect(opAt).toBeLessThan(valueAt);
-        // 每个小标题一行：字段行与操作符行之间隔着各自的格子容器（不在同一行容器里）。
-        const fieldLine = html.slice(html.lastIndexOf('<div class="relative flex items-start gap-1 pl-2 pr-2', fieldAt), fieldAt);
-        expect(fieldLine).toContain('pt-1'); // 条目首行
-        expect(html.slice(opAt - 200, opAt)).toContain('pt-0.5'); // 操作符在下一行
+        // 字段与操作符在同一个条目行容器里（条目首行 pt-1）；比较值在下一个行容器里。
+        const lineStartOf = (at: number) => html.lastIndexOf('<div class="relative flex items-start gap-1 pl-2 pr-2', at);
+        const fieldLine = lineStartOf(fieldAt);
+        expect(html.slice(fieldLine, fieldLine + 80)).toContain('pt-1');
+        expect(lineStartOf(opAt)).toBe(fieldLine);
+        expect(lineStartOf(valueAt)).toBeGreaterThan(fieldLine);
     });
 
     it('条目动作与行动作各自独占一行（不挤在控件旁边）', () => {

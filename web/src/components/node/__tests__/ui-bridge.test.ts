@@ -325,14 +325,13 @@ describe('分支组行内条目', () => {
 
     it('branchItemLines / groupHeaderLines：编号格子按行模板分行，普通格子归组头（多行模板）', () => {
         const group = condGroup();
-        // 每个小标题各一行（Condition 的行模板）：条目格子一行一个。
+        // 能同行的同行（Condition 的行模板）：字段+操作符一行、比较值一行；组头同理（分支名+组合）。
         expect(branchItemLines(group, 1).map((l) => l.map((c) => c.key))).toEqual([
-            ['conds.1.field'],
-            ['conds.1.op'],
+            ['conds.1.field', 'conds.1.op'],
             ['conds.1.value'],
         ]);
         expect(branchItemLines(group, 1).flat()).toEqual(branchItemCells(group, 1)); // 摊平口径不变
-        expect(groupHeaderLines(group).map((l) => l.map((c) => c.key))).toEqual([['name'], ['match']]);
+        expect(groupHeaderLines(group).map((l) => l.map((c) => c.key))).toEqual([['name', 'match']]);
         // 单行模板（旧写法 row）：所有格子一行，组头也一行。
         const plain = repeatTargetsOf(
             parseUILayout({

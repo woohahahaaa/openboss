@@ -301,9 +301,11 @@ func Demo(data map[string]any, mode string, limit int, rows string) map[string]a
 ### ① 条件节点的 `groups.branches`（桥接到现有 `rules`）
 
 目标：把旧 `condition-rules` 区块换成组，**Go 节点零改动**——画布在调用前把
-行序列化成节点现在认的 `rules` JSON 字符串。行模板走多行写法（§5）：每个小标题
-（分支名 / 组合 / 字段 / 操作符 / 比较值）各占一行——300px 卡宽下控件整行宽、
-值完整可读；按钮文案走 `rowLabel`（分支）/ `itemLabel`（条件）：
+行序列化成节点现在认的 `rules` JSON 字符串。行模板走多行写法（§5）：**能同行的
+同行**——分支名（`width=fill`）+ 组合（`width=96`）一行、字段（`width=fill`）+
+操作符（`width=96`）一行，比较值整行宽独占一行（300px 卡宽下值完整可读）；
+行标签、动作行与出口行仍是渲染器独占行（§5.1）；按钮文案走 `rowLabel`（分支）/
+`itemLabel`（条件）：
 
 ```json
 "layout": [
@@ -314,11 +316,17 @@ func Demo(data map[string]any, mode string, limit int, rows string) map[string]a
 "groups": {
   "branches": {
     "lines": [
-      [{"key":"name","component":"text","label":"分支名","placeholder":"quietReached"}],
-      [{"key":"match","component":"dropdown","label":"组合","options":["all","any"],"default":"all"}],
-      [{"key":"conds.0.field","component":"text","label":"字段","placeholder":"LastActivityAgo"}],
-      [{"key":"conds.0.op","component":"dropdown","label":"操作符","options":["=","!=",">",">=","<","<=","contains","notContains","empty","notEmpty"],"default":"="}],
-      [{"key":"conds.0.value","component":"text","label":"比较值","placeholder":"留空 = 取外接口"}]
+      [
+        {"key":"name","component":"text","label":"分支名","placeholder":"quietReached","width":"fill"},
+        {"key":"match","component":"dropdown","label":"组合","options":["all","any"],"default":"all","width":96}
+      ],
+      [
+        {"key":"conds.0.field","component":"text","label":"字段","placeholder":"LastActivityAgo","width":"fill"},
+        {"key":"conds.0.op","component":"dropdown","label":"操作符","options":["=","!=",">",">=","<","<=","contains","notContains","empty","notEmpty"],"default":"=","width":96}
+      ],
+      [
+        {"key":"conds.0.value","component":"text","label":"比较值","placeholder":"留空 = 取外接口"}
+      ]
     ],
     "rowLabel": "分支",
     "itemLabel": "条件",

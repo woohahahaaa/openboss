@@ -473,7 +473,7 @@ function BranchOutlet({ name, Port }: { name: string; Port: ComponentType<PortRe
 }
 
 /** 分支组的一行（= 一条分支）：行标签独占一行 → 行头（行内普通格）→ 每条条目
- *  （按行模板的行排开，如 Condition 的「字段」/「操作符」/「比较值」各一行）→
+ *  （按行模板的行排开，如 Condition 的「字段+操作符」/「比较值整行宽」）→
  *  条目动作行（✕删<条目>）→ 行动作行（＋<条目> / ＋<行> / ✕删<行>）→ 分支出口行。
  *  按钮文案一律带文字（名词取 rowLabel / itemLabel，规范 §5.1）。
  *
