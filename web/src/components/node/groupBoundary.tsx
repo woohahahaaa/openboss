@@ -10,6 +10,7 @@ import type { Node, NodeProps } from '@xyflow/react';
 import { Handle, Position } from '@xyflow/react';
 import { useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
+import { portHandleCls, portHandleStubCls } from '@/components/node/port-handle';
 import { useSpotlightKeys } from '@/components/node/search-spotlight';
 
 export interface PortNodeData {
@@ -33,10 +34,8 @@ export interface PortNodeData {
 
 export type PortFlowNode = Node<PortNodeData & Record<string, unknown>, 'group-input' | 'group-output'>;
 
-const stubCls =
-    '!size-3 !rounded-full !border-2 !border-dashed !border-muted-foreground/50 !bg-background nodrag';
-const realCls =
-    '!size-3 !rounded-full !border-2 !border-primary !bg-card transition-transform hover:!scale-125 hover:!bg-primary nodrag';
+// 端口节点两端的 handle：外接端 = 容器虚线灰槽，组内实口 = 常规实心口——都用
+// port-handle 的集中样式（全应用 slot 统一正方形，不再本地另写一套）。
 
 function PortShell({
     dir,
@@ -127,8 +126,8 @@ function PortShell({
 export function GroupInputNode({ id, data }: NodeProps<PortFlowNode>) {
     return (
         <PortShell dir="in" data={data} id={id}>
-            <Handle type="target" position={Position.Left} id="ext" className={stubCls} style={{ left: -7, top: '50%', transform: 'translateY(-50%)' }} />
-            <Handle type="source" position={Position.Right} id="o" className={realCls} style={{ right: -7, top: '50%', transform: 'translateY(-50%)' }} />
+            <Handle type="target" position={Position.Left} id="ext" className={portHandleStubCls} style={{ left: -7, top: '50%', transform: 'translateY(-50%)' }} />
+            <Handle type="source" position={Position.Right} id="o" className={portHandleCls} style={{ right: -7, top: '50%', transform: 'translateY(-50%)' }} />
         </PortShell>
     );
 }
@@ -136,8 +135,8 @@ export function GroupInputNode({ id, data }: NodeProps<PortFlowNode>) {
 export function GroupOutputNode({ id, data }: NodeProps<PortFlowNode>) {
     return (
         <PortShell dir="out" data={data} id={id}>
-            <Handle type="target" position={Position.Left} id="i" className={realCls} style={{ left: -7, top: '50%', transform: 'translateY(-50%)' }} />
-            <Handle type="source" position={Position.Right} id="ext" className={stubCls} style={{ right: -7, top: '50%', transform: 'translateY(-50%)' }} />
+            <Handle type="target" position={Position.Left} id="i" className={portHandleCls} style={{ left: -7, top: '50%', transform: 'translateY(-50%)' }} />
+            <Handle type="source" position={Position.Right} id="ext" className={portHandleStubCls} style={{ right: -7, top: '50%', transform: 'translateY(-50%)' }} />
         </PortShell>
     );
 }

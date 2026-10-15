@@ -23,6 +23,7 @@ import { cn } from '@/lib/utils';
 import { DerivedParamsSection, type GroupSlot } from '@/components/node/group';
 import { ConfigControl } from '@/components/node/config-control';
 import { valueText, type ParamValue } from '@/components/node/link-check';
+import { portHandleBase } from '@/components/node/port-handle';
 import { nodeUIOf, typeLineOf, type DerivedParamRow } from '@/components/node/node-ui';
 import { useSpotlightKeys } from '@/components/node/search-spotlight';
 
@@ -63,9 +64,9 @@ const accentHead = 'bg-emerald-400/15';
 const accentDot = 'bg-emerald-400';
 const accentHandle = '!border-emerald-400';
 const accentText = 'text-emerald-600';
-// 常规端口 handle：与 function-node 同样的实心口。
-const handleCls = '!size-3 !rounded-full !border-2 !border-primary !bg-card';
-const arrayHandleCls = `!size-3 !rounded-full !border-2 !bg-card ${accentHandle}`;
+// 常规端口 handle：与 function-node 同样的实心口（尺寸/方角来自 portHandleBase）。
+const handleCls = `${portHandleBase} !border-primary !bg-card`;
+const arrayHandleCls = `${portHandleBase} !bg-card ${accentHandle}`;
 
 function ForeachHandle({ type, id, array }: { type: 'target' | 'source'; id: string; array?: boolean }) {
     const isIn = type === 'target';

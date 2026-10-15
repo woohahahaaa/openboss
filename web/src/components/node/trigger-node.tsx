@@ -27,6 +27,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import type { FunctionNode } from '@/lib/topologyTypes';
 import { cn } from '@/lib/utils';
 import { DerivedParamsSection, type GroupSlot } from '@/components/node/group';
+import { portHandleBase } from '@/components/node/port-handle';
 import type { ParamValue } from '@/components/node/link-check';
 import { nodeUIOf, typeLineOf, type DerivedParamRow } from '@/components/node/node-ui';
 import { FallbackBody, LayoutBody } from '@/components/node/ui-layout';
@@ -78,8 +79,8 @@ const accentChipText = 'text-blue-200';
 // 徽标再描一圈蓝让它成形（图标圆底板本身已是实心蓝盘，不描）。
 const accentChipRing = 'ring-1 ring-blue-400/40';
 // 端口 handle：贴卡片左/右边框；实线中性口（编组的虚线灰口才是容器通用形态）。
-const handleCls =
-    '!size-3 !rounded-full !border-2 !border-solid !border-primary !bg-background nodrag';
+// 尺寸/方角来自 portHandleBase（全应用 slot 统一正方形）。
+const handleCls = `${portHandleBase} !border-solid !border-primary !bg-background nodrag`;
 
 function TriggerHandle({ type, id }: { type: 'target' | 'source'; id: string }) {
     const isIn = type === 'target';

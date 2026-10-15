@@ -21,6 +21,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfigControl } from '@/components/node/config-control';
 import { paramDisplayLabel } from '@/components/node/param-labels';
 import { nodeUIOf, typeLineOf, type DerivedParamRow } from '@/components/node/node-ui';
+import { portHandleStubCls } from '@/components/node/port-handle';
 import { cn } from '@/lib/utils';
 
 export interface GroupSlot {
@@ -140,10 +141,8 @@ export function DerivedParamsSection({
 // data 需要 RF 的 Record<string, unknown> 约束（v12 节点数据类型约束）。
 export type GroupFlowNode = Node<GroupData & Record<string, unknown>, 'group'>;
 
-// 端口 handle：贴卡片左/右边框。和 function-node 同样的样式与定位。
-const handleCls =
-    '!size-3 !rounded-full !border-2 !border-dashed !border-muted-foreground/50 !bg-background nodrag';
-
+// 端口 handle：贴卡片左/右边框。和 function-node 同样的样式与定位；
+// 容器外接口一律用集中的虚线灰槽（portHandleStubCls，方形）。
 function GroupHandle({ type, id }: { type: 'target' | 'source'; id: string }) {
     const isIn = type === 'target';
     return (
@@ -151,7 +150,7 @@ function GroupHandle({ type, id }: { type: 'target' | 'source'; id: string }) {
             type={type}
             position={isIn ? Position.Left : Position.Right}
             id={id}
-            className={handleCls}
+            className={portHandleStubCls}
             style={{
                 left: isIn ? -7 : undefined,
                 right: isIn ? undefined : -7,
