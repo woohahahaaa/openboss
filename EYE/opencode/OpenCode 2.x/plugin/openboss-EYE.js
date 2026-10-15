@@ -155,6 +155,7 @@ var CLASSIFIED_TTL_MS = 60000;
 var SLOT_TTL_MS = 30 * 60000;
 var PRUNE_THROTTLE_MS = 1000;
 var TOOL_NAME_CAP = 500;
+var STREAM_ACTIVITY_THROTTLE_MS = 5000;
 var reminderGlobal = globalThis;
 var newState = () => ({
   slotBySession: new Map,
@@ -323,6 +324,8 @@ function modelFromEvent(event) {
 }
 function makeEventHook(deps) {
   const { send, suppressor, directory, getSession, reminderTracker, ownsSession, projectName } = deps;
+  const streamThrottleMs = deps.streamThrottleMs ?? STREAM_ACTIVITY_THROTTLE_MS;
+  const now = deps.now ?? Date.now;
   const withDir = (payload) => ({
     ...payload,
     directory
@@ -334,6 +337,7 @@ function makeEventHook(deps) {
   const reportedMessageIDs = new Map;
   const reportedCommandIDs = new Map;
   const reportedToolIDs = new Map;
+  const streamFrameAtBySession = new Map;
   const toolNameByCall = new Map;
   const REPORTED_MESSAGE_CAP = 2000;
   const cachedName = (sessionID) => sessionNameCache.get(sessionID) ?? "";
@@ -411,7 +415,7 @@ function makeEventHook(deps) {
       const action = eventActionFor(event, toolNameByCall);
       if (action === undefined)
         return;
-      if (action.kind === "active" || action.kind === "command") {
+      if (action.kind === "active" || action.kind === "command" || action.kind === "stream") {
         const meta = await resolveSelfMeta(action.payload.sessionID, getSession, selfMetaCache);
         if (meta.parentID !== undefined)
           action.payload.parentSessionID = meta.parentID;
@@ -432,7 +436,7 @@ function makeEventHook(deps) {
       if ((action.kind === "abort" || action.kind === "idle" || action.kind === "stop" || action.kind === "deleted") && reminderTracker !== undefined) {
         reminderTracker.clearTerminal(payload.sessionID);
       }
-      if (action.kind === "active" && suppressor.isSuppressed(payload.sessionID)) {
+      if ((action.kind === "active" || action.kind === "stream") && suppressor.isSuppressed(payload.sessionID)) {
         if (isUserInput(event)) {
           const src = stopSourceBySession.get(payload.sessionID);
           const mid = userMessageID(event);
@@ -460,6 +464,13 @@ function makeEventHook(deps) {
           }
         }
       }
+      if (action.kind === "stream") {
+        const last = streamFrameAtBySession.get(payload.sessionID);
+        const ts = now();
+        if (last !== undefined && ts - last < streamThrottleMs)
+          return;
+        streamFrameAtBySession.set(payload.sessionID, ts);
+      }
       if (action.kind === "command") {
         if (action.payload.command === "boss") {
           suppressor.suppress(payload.sessionID);
@@ -480,7 +491,7 @@ function makeEventHook(deps) {
           sessionNameCache.set(info.sessionID, info.title);
         return;
       }
-      if (action.kind === "active") {
+      if (action.kind === "active" || action.kind === "stream") {
         const active = payload;
         await attachName(active);
         await attachModel(active, modelFromEvent(rawEvent));
@@ -572,6 +583,17 @@ function eventActionFor(event, toolNameByCall) {
             }
             return { kind: "active", payload: { sessionID } };
           }
+        }
+        if (st === undefined || stringOrUndefined(st.status) !== "completed") {
+          if (stringOrUndefined(part.text) !== undefined) {
+            return { kind: "stream", payload: { sessionID } };
+          }
+        }
+        return;
+      }
+      if (stringOrUndefined(part.type) === "reasoning") {
+        if (stringOrUndefined(part.text) !== undefined) {
+          return { kind: "stream", payload: { sessionID } };
         }
         return;
       }
@@ -689,6 +711,26 @@ function eventActionFor(event, toolNameByCall) {
       if (sessionID === undefined)
         return;
       return { kind: "active", payload: { sessionID } };
+    }
+    case "session.text.delta":
+    case "session.next.text.delta":
+    case "session.reasoning.delta":
+    case "session.next.reasoning.delta": {
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined)
+        return;
+      return { kind: "stream", payload: { sessionID } };
+    }
+    case "message.part.delta": {
+      const data = v2Data(event);
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined)
+        return;
+      const field = stringOrUndefined(data?.field);
+      if (field === "text" || field === "reasoning") {
+        return { kind: "stream", payload: { sessionID } };
+      }
+      return;
     }
     case "session.execution.succeeded": {
       const sessionID = v2SessionID(event);
@@ -843,9 +885,10 @@ function toEnvelope(action, payload, sessionName) {
     ...project !== undefined && project !== "" ? { projectName: project } : {}
   };
   switch (action.kind) {
-    case "active": {
+    case "active":
+    case "stream": {
       const p = payload;
-      if (p.user === true) {
+      if (action.kind === "active" && p.user === true) {
         return {
           ...common,
           event: {
@@ -859,7 +902,7 @@ function toEnvelope(action, payload, sessionName) {
           }
         };
       }
-      if (p.tool === true) {
+      if (action.kind === "active" && p.tool === true) {
         return {
           ...common,
           event: {
@@ -2963,7 +3006,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.36";
+var EYE_VERSION = "0.2.37";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

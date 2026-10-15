@@ -63,6 +63,11 @@ export interface EventHookDeps {
    *  sessions' active frames so Center can fill the Session Sheet's
    *  projectName without waiting for a session poll. */
   projectName?: string;
+  /** Throttle window for streaming activity frames, per session. Defaults to
+   *  STREAM_ACTIVITY_THROTTLE_MS (5s); injectable for tests. */
+  streamThrottleMs?: number;
+  /** Clock for the stream throttle. Defaults to Date.now; injectable for tests. */
+  now?: () => number;
 }
 
 /** The send surface the event hook needs: one unified EYE→Center envelope
@@ -118,6 +123,13 @@ const SLOT_TTL_MS = 30 * 60_000;
 const PRUNE_THROTTLE_MS = 1_000;
 /** Memory guard for the V2 tool-name memo (one entry per in-flight tool call). */
 const TOOL_NAME_CAP = 500;
+
+/** Streaming activity throttle: during a long stream (text/reasoning deltas)
+ *  the hook emits at most one lightweight activity frame per session per this
+ *  window, so Center's activity clock (LastValidAt) stays fresh instead of
+ *  going stale mid-reply — without one frame per delta. The frame carries no
+ *  body: it is plain agent_text_output activity. */
+export const STREAM_ACTIVITY_THROTTLE_MS = 5_000;
 
 type ReminderGlobal = typeof globalThis & {
   __wogoReminderState?: ReminderState;
@@ -253,6 +265,11 @@ export function makeReminderTracker(
 
 export type EventAction =
   | { kind: "active"; payload: ActivePayload }
+  // Streaming activity (text/reasoning delta): a lightweight agent_text_output
+  // frame throttled per session (STREAM_ACTIVITY_THROTTLE_MS) so a long stream
+  // keeps Center's activity clock fresh. Never deduped by message ID — the
+  // throttle is the rate limit — and never revives a stopped session.
+  | { kind: "stream"; payload: ActivePayload }
   | { kind: "sessionInfo"; payload: SessionInfoPayload }
   // sourceMessageID, when present, is the message whose text part carried the
   // stop marker. It lets the event hook avoid treating that same message's
@@ -318,6 +335,8 @@ function modelFromEvent(event: RawEvent): string | undefined {
 
 export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) => Promise<void> {
   const { send, suppressor, directory, getSession, reminderTracker, ownsSession, projectName } = deps;
+  const streamThrottleMs = deps.streamThrottleMs ?? STREAM_ACTIVITY_THROTTLE_MS;
+  const now = deps.now ?? Date.now;
   const withDir = <P extends { sessionID: string }>(payload: P): P => ({
     ...payload,
     directory,
@@ -350,6 +369,12 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
   // 先到的 assistant 文本会吞掉后到的工具行（Agent 调用其他工具）。按家族
   // 拆分：文本 / 工具 / 命令各自独立计数，互不互斥。
   const reportedToolIDs = new Map<string, boolean>();
+  // Per-session timestamp of the last streaming activity frame sent
+  // (STREAM_ACTIVITY_THROTTLE_MS window). Stream frames deliberately stay out
+  // of the (sessionID, messageID) dedup maps: they are rate-limited by this
+  // clock instead, so the completed-text frame of the same message is never
+  // swallowed by its own stream frames (and vice versa).
+  const streamFrameAtBySession = new Map<string, number>();
   // V2 (opencode ≥ 2.0) tool events carry no tool name: only
   // session.tool.input.started does. Remember it keyed by (sessionID, callID)
   // so the called/success/failed frame can name the tool; bounded so it cannot
@@ -446,9 +471,9 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       const action = eventActionFor(event as RawEvent, toolNameByCall);
       if (action === undefined) return;
       // Attach the host's own hierarchy facts (direct parent + record-update
-      // time) to active/command frames so Center can rebuild the session tree
-      // from the upward link and arbitrate conflicts by updatedAt.
-      if (action.kind === "active" || action.kind === "command") {
+      // time) to active/command/stream frames so Center can rebuild the session
+      // tree from the upward link and arbitrate conflicts by updatedAt.
+      if (action.kind === "active" || action.kind === "command" || action.kind === "stream") {
         const meta = await resolveSelfMeta(action.payload.sessionID, getSession, selfMetaCache);
         if (meta.parentID !== undefined) action.payload.parentSessionID = meta.parentID;
         if (meta.updatedAt !== undefined) action.payload.updatedAt = meta.updatedAt;
@@ -468,12 +493,12 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       if ((action.kind === "abort" || action.kind === "idle" || action.kind === "stop" || action.kind === "deleted") && reminderTracker !== undefined) {
         reminderTracker.clearTerminal(payload.sessionID);
       }
-      if (action.kind === "active" && suppressor.isSuppressed(payload.sessionID)) {
+      if ((action.kind === "active" || action.kind === "stream") && suppressor.isSuppressed(payload.sessionID)) {
         // Session is suppressed (stopped): only a genuine new user message may
         // revive it. Everything else (assistant message updates, text parts,
-        // session.status busy, session.compacted, command.executed…) is the
-        // agent's own wrap-up and is dropped — indefinitely, until the user
-        // speaks again.
+        // streaming deltas, session.status busy, session.compacted,
+        // command.executed…) is the agent's own wrap-up and is dropped —
+        // indefinitely, until the user speaks again.
         if (isUserInput(event as RawEvent)) {
           // A user message whose own text part carried the stop marker is the
           // stop, not a resume — keep it suppressed. Any other user message
@@ -495,6 +520,9 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       // abort / idle / stop / deleted 不受影响。active 与 command 按"家族"
       // 各自去重：文本 / 工具 / 命令互不占用，避免同一消息的助手文本分片
       // 吞掉后续工具行（Agent 调用其他工具）或用户活动行（用户输入）。
+      // stream（流式活动帧）不走这层去重：它由下面的时间节流限速，且不能
+      // 占用 (sessionID, messageID) —— 否则同一消息的 completed 文本帧会被
+      // 自己的流式帧吃掉。
       if (action.kind === "active" || action.kind === "command") {
         const mid = messageIDFromEvent(rawEvent);
         if (mid !== undefined) {
@@ -512,6 +540,15 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
             if (oldest !== undefined) dedup.delete(oldest);
           }
         }
+      }
+      if (action.kind === "stream") {
+        // 流式活动帧节流：每个会话每 STREAM_ACTIVITY_THROTTLE_MS 至多一条
+        // （默认 5s）。长流式期间 Center 的 LastValidAt 不再陈旧，也就不会
+        // 在整块文本落地前误报静默；帧不带正文，只是活动刷新。
+        const last = streamFrameAtBySession.get(payload.sessionID);
+        const ts = now();
+        if (last !== undefined && ts - last < streamThrottleMs) return;
+        streamFrameAtBySession.set(payload.sessionID, ts);
       }
       if (action.kind === "command") {
         // A slash command is a directive: forward it as user_command. It is
@@ -549,7 +586,7 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
         if (info.title !== undefined) sessionNameCache.set(info.sessionID, info.title);
         return;
       }
-      if (action.kind === "active") {
+      if (action.kind === "active" || action.kind === "stream") {
         // Every activity event carries the session title and model when the
         // host knows them, so Center refreshes both on every event instead of
         // waiting for the next session.created. The model comes from the
@@ -696,6 +733,21 @@ function eventActionFor(
             return { kind: "active", payload: { sessionID } };
           }
         }
+        // V1 流式中的文本分片（state 缺失或非 completed）：按节流报一条轻量
+        // 活动帧，长流式期间 Center 的活动时钟不再陈旧。完成态照旧走上面。
+        if (st === undefined || stringOrUndefined(st.status) !== "completed") {
+          if (stringOrUndefined(part.text) !== undefined) {
+            return { kind: "stream", payload: { sessionID } };
+          }
+        }
+        return undefined;
+      }
+      // V1 推理（reasoning）分片：与文本分片同属「模型正在输出」，按节流报
+      // 轻量活动帧；推理没有用户侧，无需 role 判别。
+      if (stringOrUndefined(part.type) === "reasoning") {
+        if (stringOrUndefined(part.text) !== undefined) {
+          return { kind: "stream", payload: { sessionID } };
+        }
         return undefined;
       }
       // A user-typed /boss quiet-threshold command arrives as a plain text
@@ -832,6 +884,30 @@ function eventActionFor(
       const sessionID = v2SessionID(event);
       if (sessionID === undefined) return undefined;
       return { kind: "active", payload: { sessionID } };
+    }
+    // V2 流式增量（opencode ≥ 2.0）：文本/推理分片每几毫秒一条，按节流报
+    // 轻量活动帧（不落正文）。SDK 类型名带 `.next.` 前缀，运行时不带，两种
+    // 拼法都认，避免宿主版本差异丢帧。
+    case "session.text.delta":
+    case "session.next.text.delta":
+    case "session.reasoning.delta":
+    case "session.next.reasoning.delta": {
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined) return undefined;
+      return { kind: "stream", payload: { sessionID } };
+    }
+    // V2 的通用部件增量（message.part.delta，流式优化：整块 Part 更新被换成
+    // 轻量 delta）。只把内容字段（text / reasoning）算作 Agent 输出；工具入参
+    // 等其它字段照旧跳过（工具工作中不刷新活动，静默照常累积）。
+    case "message.part.delta": {
+      const data = v2Data(event);
+      const sessionID = v2SessionID(event);
+      if (sessionID === undefined) return undefined;
+      const field = stringOrUndefined(data?.field);
+      if (field === "text" || field === "reasoning") {
+        return { kind: "stream", payload: { sessionID } };
+      }
+      return undefined;
     }
     case "session.execution.succeeded": {
       // V2 回合结束信号（opencode ≥ 2.0）：模型答复完毕 / 用户停下。语义等同
@@ -1031,9 +1107,13 @@ function toEnvelope(
     ...(project !== undefined && project !== "" ? { projectName: project } : {}),
   };
   switch (action.kind) {
-    case "active": {
+    case "active":
+    case "stream": {
+      // stream frames are always the plain agent_text_output shape: they only
+      // refresh activity (LastValidAt / reminder count) and never carry the
+      // user/revive or tool semantics.
       const p = payload as ActivePayload;
-      if (p.user === true) {
+      if (action.kind === "active" && p.user === true) {
         return {
           ...common,
           event: {
@@ -1047,7 +1127,7 @@ function toEnvelope(
           },
         };
       }
-      if (p.tool === true) {
+      if (action.kind === "active" && p.tool === true) {
         return {
           ...common,
           event: {

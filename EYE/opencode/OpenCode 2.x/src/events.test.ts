@@ -624,3 +624,175 @@ test("a foreign session's activity carries no projectName", async () => {
   expect(actives.length).toBe(1);
   expect(actives[0]?.projectName).toBeUndefined();
 });
+
+// ---- 流式活动帧（stream）：长流式期间按节流刷新 Center 的活动时钟 --------
+// 文本/推理 delta 每几毫秒一条，全部上报会把 Center 打爆；完全不上报则长
+// 流式（> 静默阈值）期间 LastValidAt 陈旧、误报静默。按会话节流：每
+// STREAM_ACTIVITY_THROTTLE_MS（默认 5s）至多一条轻量 agent_text_output。
+
+/** Harness with an injectable clock for the stream-throttle tests. */
+function streamHarness(opts?: { now?: () => number; streamThrottleMs?: number }) {
+  const sent: UnifiedEnvelopeInput[] = [];
+  const hook = makeEventHook({
+    send: (env) => {
+      sent.push(env);
+      return true;
+    },
+    suppressor: makeStopSuppressor(),
+    directory: "/ws",
+    getSession: (async () => undefined) as never,
+    reminderTracker: undefined,
+    now: opts?.now,
+    streamThrottleMs: opts?.streamThrottleMs,
+  });
+  return { sent, fire: (e: unknown) => hook({ event: e }) };
+}
+
+const v2TextDelta = (sessionID: string, assistantMessageID = "m1"): Record<string, unknown> =>
+  v2Event("session.text.delta", { sessionID, assistantMessageID, textID: "t1", delta: "字" });
+
+test("streaming deltas emit at most one activity frame per 5s window", async () => {
+  let t = 1_000;
+  const { sent, fire } = streamHarness({ now: () => t });
+  await fire(v2TextDelta("S1"));
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(1);
+  // 同一 5 秒窗口内的多条 delta：只保留第一条。
+  t = 1_001;
+  await fire(v2TextDelta("S1"));
+  t = 5_999;
+  await fire(v2TextDelta("S1"));
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(1);
+  // 跨过窗口：再发一条。
+  t = 6_000;
+  await fire(v2TextDelta("S1"));
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(2);
+});
+
+test("reasoning deltas share the same per-session window as text deltas", async () => {
+  let t = 0;
+  const { sent, fire } = streamHarness({ now: () => t });
+  await fire(v2Event("session.reasoning.delta", {
+    sessionID: "S1", assistantMessageID: "m1", reasoningID: "r1", delta: "想",
+  }));
+  await fire(v2TextDelta("S1"));
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(1);
+  t = 5_000;
+  await fire(v2Event("session.reasoning.delta", {
+    sessionID: "S1", assistantMessageID: "m1", reasoningID: "r1", delta: "再想",
+  }));
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(2);
+});
+
+test("session.next.text.delta (SDK spelling) is accepted too", async () => {
+  const { sent, fire } = streamHarness();
+  await fire(v2Event("session.next.text.delta", {
+    sessionID: "S1", assistantMessageID: "m1", textID: "t1", delta: "字",
+  }));
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(1);
+});
+
+test("the throttle window is per session", async () => {
+  let t = 0;
+  const { sent, fire } = streamHarness({ now: () => t });
+  await fire(v2TextDelta("S1"));
+  await fire(v2TextDelta("S2"));
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(2);
+});
+
+test("the throttle window is configurable (streamThrottleMs)", async () => {
+  let t = 0;
+  const { sent, fire } = streamHarness({ now: () => t, streamThrottleMs: 1_000 });
+  await fire(v2TextDelta("S1"));
+  t = 999;
+  await fire(v2TextDelta("S1"));
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(1);
+  t = 1_000;
+  await fire(v2TextDelta("S1"));
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(2);
+});
+
+test("stream frames skip the message dedup: the completed frame still reports", async () => {
+  const { sent, fire } = streamHarness();
+  // 同一条消息 m1：流式分片（非 completed）先到 → stream 帧；随后 completed
+  // 文本帧照旧上报（stream 帧不占用 (sessionID, messageID) 去重键）。
+  await fire({
+    type: "message.part.updated",
+    properties: {
+      part: {
+        sessionID: "S1", messageID: "m1", role: "assistant", type: "text",
+        text: "写到一半", synthetic: false, state: { status: "streaming" },
+      },
+    },
+  });
+  await fire({
+    type: "message.part.updated",
+    properties: {
+      part: {
+        sessionID: "S1", messageID: "m1", role: "assistant", type: "text",
+        text: "完整正文", synthetic: false, state: { status: "completed" },
+      },
+    },
+  });
+  // 同一条消息的 message.updated 快照照旧被去重吞掉（只报第一次）。
+  await fire({ type: "message.updated", properties: { info: { sessionID: "S1", id: "m1", role: "assistant" } } });
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(2);
+});
+
+test("V2 deltas do not swallow the text.ended frame of the same message", async () => {
+  const { sent, fire } = streamHarness();
+  await fire(v2TextDelta("S1", "m1"));
+  await fire(v2Event("session.text.ended", {
+    sessionID: "S1", assistantMessageID: "m1", textID: "t1", text: "正文",
+  }));
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(2);
+});
+
+test("V1 assistant text part without a completed state streams", async () => {
+  const { sent, fire } = streamHarness();
+  await fire({
+    type: "message.part.updated",
+    properties: {
+      part: { sessionID: "S1", messageID: "m1", role: "assistant", type: "text", text: "流式", synthetic: false },
+    },
+  });
+  const frames = ofEvent(sent, EVENT.AgentTextOutput);
+  expect(frames.length).toBe(1);
+  // 轻量帧：不带 user/tool 语义，只是活动刷新。
+  expect(frames[0]?.event.detail.user).toBeUndefined();
+  expect(frames[0]?.event.detail.tool).toBeUndefined();
+});
+
+test("V1 reasoning part updates stream as activity", async () => {
+  const { sent, fire } = streamHarness();
+  await fire({
+    type: "message.part.updated",
+    properties: { part: { sessionID: "S1", messageID: "m1", type: "reasoning", text: "想一想" } },
+  });
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(1);
+});
+
+test("message.part.delta counts only content fields (text/reasoning)", async () => {
+  const { sent, fire } = streamHarness();
+  await fire(v2Event("message.part.delta", {
+    sessionID: "S1", messageID: "m1", partID: "p1", field: "text", delta: "字",
+  }));
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(1);
+  // 工具入参等其它字段照旧跳过：工具工作中不刷新活动。
+  await fire(v2Event("message.part.delta", {
+    sessionID: "S2", messageID: "m2", partID: "p2", field: "input", delta: '{"a"',
+  }));
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(1);
+});
+
+test("stream frames never revive a stopped session", async () => {
+  const { sent, fire } = streamHarness();
+  await fire({
+    type: "message.part.updated",
+    properties: {
+      part: { sessionID: "S1", messageID: "m0", type: "text", text: "boss_stop", synthetic: false },
+    },
+  });
+  expect(ofEvent(sent, EVENT.BossStop).length).toBe(1);
+  await fire(v2TextDelta("S1"));
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(0);
+});
