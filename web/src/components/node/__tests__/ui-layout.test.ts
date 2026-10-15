@@ -21,7 +21,8 @@ const Port: ComponentType<PortRendererProps> = ({ type, id }) =>
     createElement('span', { 'data-port': `${type}:${id}` });
 
 /** 分支组（与 condition.go 的 @ui 同形：行 = 一条分支、行内是条件编号块；
- *  行模板走多行写法 lines：分支名+组合 / 字段+操作符 / 比较值整行宽）。 */
+ *  行模板走多行写法 lines——分支名 / 组合 / 字段 / 操作符 / 比较值 各一行，
+ *  按钮名词走 rowLabel=分支 / itemLabel=条件）。 */
 const BRANCH_UI = {
     layout: [
         [{ key: 'data', component: 'port', label: '上游数据', dir: 'in' }],
@@ -31,16 +32,14 @@ const BRANCH_UI = {
     groups: {
         branches: {
             lines: [
-                [
-                    { key: 'name', component: 'text', label: '分支名' },
-                    { key: 'match', component: 'dropdown', label: '组合', options: ['all', 'any'], default: 'all' },
-                ],
-                [
-                    { key: 'conds.0.field', component: 'text', label: '字段' },
-                    { key: 'conds.0.op', component: 'dropdown', label: '操作符', options: ['=', '>=', 'empty'], default: '=' },
-                ],
+                [{ key: 'name', component: 'text', label: '分支名' }],
+                [{ key: 'match', component: 'dropdown', label: '组合', options: ['all', 'any'], default: 'all' }],
+                [{ key: 'conds.0.field', component: 'text', label: '字段' }],
+                [{ key: 'conds.0.op', component: 'dropdown', label: '操作符', options: ['=', '>=', 'empty'], default: '=' }],
                 [{ key: 'conds.0.value', component: 'text', label: '比较值' }],
             ],
+            rowLabel: '分支',
+            itemLabel: '条件',
             addLabel: '加一条规则',
             removable: true,
         },
@@ -128,12 +127,19 @@ describe('LayoutBody 分支组渲染（Condition 试点）', () => {
         expect(html).toContain(port('target', 'in:value:1:0'));
     });
 
-    it('行内条目有编号（①②…）与增删按钮；行本身有 ＋/✕（removable）', () => {
+    it('行内条目有编号（①②…）；按钮一律带文字、各指一处（＋条件 / ✕删条件 / ＋分支 / ✕删分支）', () => {
         expect(html).toContain('①');
         expect(html).toContain('②');
-        expect(html).toContain('＋条件');
+        expect(html).toContain('＋条件'); // 本行加一条条目
+        expect(html).toContain('✕删条件'); // 删这一条条目
+        expect(html).toContain('＋分支'); // 本行后面插一行
+        expect(html).toContain('✕删分支'); // 删本行（removable）
         expect(html).toContain('加一条规则');
-        expect(html).toContain('aria-label="删除该行"');
+        expect(html).toContain('aria-label="在这条分支里加一条条件"');
+        expect(html).toContain('aria-label="删除这条分支（连带删除挂在行 key 上的连线）"');
+        // 不留光秃秃的图标按钮：同一行里不再出现两个只差名词的加号。
+        expect(html).not.toContain('>＋<');
+        expect(html).not.toContain('>✕<');
     });
 });
 
@@ -225,19 +231,46 @@ describe('LayoutBody 组行模板多行（lines，规范 §5）', () => {
         },
     };
 
-    it('普通组按行渲染：行 key 在第一行，＋/✕ 在最后一个有内容的行尾', () => {
+    it('普通组按行渲染：行标签独占一行、模板行照模板排开、行动作独占一行（按钮带文字）', () => {
         const html = render(specOf(PLAIN_LINES_UI), {
             rows: { seq: 1, rows: [{ id: 'rows[0]', values: { name: '甲', kind: 'b' } }] },
         });
-        expect(html.match(/flex items-start gap-1\.5/g)?.length).toBe(2); // 两行
-        expect(html).toContain('rows[0]');
+        expect(html.match(/flex items-start gap-1\.5/g)?.length).toBe(2); // 两行模板
         expect(html).toContain('data-port="target:in:rows[0]:ext"'); // 第二行的通用行内口照旧
-        // 行操作按钮在最后一行（外接值之后）。
-        expect(html.indexOf('data-port="target:in:rows[0]:ext"')).toBeLessThan(html.indexOf('aria-label="删除该行"'));
+        // 行标签独占一行：这一行里除行 key 外没有别的内容。
+        expect(html).toMatch(
+            /<div class="flex items-center px-2 pb-0\.5"><span class="min-w-0 truncate font-mono text-\[9px\] text-muted-foreground\/50" title="行 key：rows\[0\]（连线\/序列化按它引用该行）">rows\[0\]<\/span><\/div>/,
+        );
+        // 顺序：行标签行 → 模板行 → 行动作行。
+        const keyAt = html.indexOf('rows[0]');
+        const cellAt = html.indexOf('title="name"');
+        const actAt = html.indexOf('＋行');
+        expect(keyAt).toBeGreaterThan(-1);
+        expect(keyAt).toBeLessThan(cellAt);
+        expect(cellAt).toBeLessThan(actAt);
+        // 组没声明 rowLabel → 名词缺省「行」；两个按钮都带文字。
+        expect(html).toContain('＋行');
+        expect(html).toContain('✕删行');
         expect(html).toContain('加一行');
+        expect(html).not.toContain('>＋<');
+        expect(html).not.toContain('>✕<');
     });
 
-    it('分支条目按行模板分行：字段+操作符一行、比较值一行（整行宽）', () => {
+    it('行与行之间整行分割线（贯穿卡片宽度）：普通组与分支组同一套', () => {
+        const plain = render(specOf(PLAIN_LINES_UI), {
+            rows: { seq: 2, rows: [{ id: 'rows[0]', values: {} }, { id: 'rows[1]', values: {} }] },
+        });
+        expect(plain.match(/my-1 h-px w-full bg-border/g)?.length).toBe(1); // 两行之间恰好一条
+        const branch = render(specOf(BRANCH_UI), {
+            rules: { seq: 2, rows: [{ id: 'rules[0]', values: {} }, { id: 'rules[1]', values: {} }] },
+        });
+        expect(branch.match(/my-1 h-px w-full bg-border/g)?.length).toBe(1);
+        // 单行的组没有行间分割线（组区块自己的上下边线照旧）。
+        const one = render(specOf(BRANCH_UI), { rules: { seq: 1, rows: [{ id: 'rules[0]', values: {} }] } });
+        expect(one).not.toContain('my-1 h-px w-full bg-border');
+    });
+
+    it('分支条目按行模板分行：每个小标题各一行（字段 → 操作符 → 比较值）', () => {
         const html = render(specOf(BRANCH_UI), {
             rules: {
                 seq: 1,
@@ -246,13 +279,33 @@ describe('LayoutBody 组行模板多行（lines，规范 §5）', () => {
         });
         // 条目第二行以比较值格开头：编号角标不再占条目行最左。
         expect(html).toContain('pr-2 text-[10.5px] pt-0.5"><div class="flex min-w-12 flex-1 flex-col gap-0.5">');
-        // 字段/操作符格在第一行（两者同排），比较值格在第二行。
+        // 字段 / 操作符 / 比较值 各占一行，顺序不变。
         const fieldAt = html.indexOf('title="conds.0.field"');
         const opAt = html.indexOf('title="conds.0.op"');
         const valueAt = html.indexOf('title="conds.0.value"');
         expect(fieldAt).toBeGreaterThan(0);
         expect(fieldAt).toBeLessThan(opAt);
         expect(opAt).toBeLessThan(valueAt);
+        // 每个小标题一行：字段行与操作符行之间隔着各自的格子容器（不在同一行容器里）。
+        const fieldLine = html.slice(html.lastIndexOf('<div class="relative flex items-start gap-1 pl-2 pr-2', fieldAt), fieldAt);
+        expect(fieldLine).toContain('pt-1'); // 条目首行
+        expect(html.slice(opAt - 200, opAt)).toContain('pt-0.5'); // 操作符在下一行
+    });
+
+    it('条目动作与行动作各自独占一行（不挤在控件旁边）', () => {
+        const html = render(specOf(BRANCH_UI), {
+            rules: {
+                seq: 1,
+                rows: [{ id: 'rules[0]', values: { name: 'r', 'conds.0.field': 'a', 'conds.0.op': '=', 'conds.0.value': 'v' } }],
+            },
+        });
+        // 条目动作行：删这一条条目；行动作行：加一条 / 插一行 / 删本行。
+        expect(html).toContain('<div class="flex items-center px-2 pt-0.5"><button');
+        expect(html).toContain('<div class="flex items-center gap-1.5 px-2 pt-1"><button');
+        // 删条目按钮不在比较值格所在的行里（控件行以格子开头、到格子结束）。
+        const valueLineStart = html.lastIndexOf('<div class="relative flex items-start gap-1 pl-2 pr-2', html.indexOf('title="conds.0.value"'));
+        const valueLineEnd = html.indexOf('</div></div>', html.indexOf('title="conds.0.value"'));
+        expect(html.slice(valueLineStart, valueLineEnd)).not.toContain('✕删条件');
     });
 
     it('编号角标 + 外接输入口在该条目「比较值」格的格内锚点（标签行行首，不再挤在条目行最左）', () => {

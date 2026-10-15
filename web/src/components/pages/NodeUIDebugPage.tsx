@@ -15,9 +15,11 @@ import { PortDot } from '@/components/node/port-handle';
 import {
     UI_COMPONENTS,
     UI_COMPONENT_REGISTRY,
+    addBranchItem,
     addGroupRow,
     demoGroupRows,
     parseUILayout,
+    removeBranchItem,
     removeGroupRow,
     setGroupCell,
     type UIComponent,
@@ -28,8 +30,9 @@ import {
 
 /** 默认示例（按 shared/node-ui-spec.md 的总表）：输入口 / 多列并排 / showIf
  *  （equals + in）/ 组件目录全览 / 行内排列（align 一左一右、width 撑满 + 固定宽）/
- *  groups 的组头 +、行内 +、组尾按钮、行 ✕、行内 showIf、行内外接口——组行模板走
- *  多行写法 lines（分支名+操作符 / 比较值+上限 / 外接值三行）。 */
+ *  groups 的两个组——普通组（branches：行标签独占一行、模板行上下排开、行动作
+ *  独占一行、行间整行分割）与分支组（conditions：行内编号条目 ①② + 条目动作
+ *  行）——按钮文案走 rowLabel/itemLabel（规范 §5.1）。 */
 const DEFAULT_UI_JSON = `{
   "layout": [
     [{"key":"title","component":"h1","text":"条件判断"}],
@@ -50,6 +53,7 @@ const DEFAULT_UI_JSON = `{
       {"key":"fixedDemo","component":"output","label":"固定宽 96px","type":"JSON","width":96,"align":"right"}
     ],
     {"key":"rules","repeat":"branches"},
+    {"key":"conds","repeat":"conditions"},
     [
       {"key":"out","component":"output","label":"命中","type":"JSON","align":"left"},
       {"key":"other","component":"output","label":"其他","type":"JSON","align":"right"}
@@ -58,20 +62,26 @@ const DEFAULT_UI_JSON = `{
   "groups": {
     "branches": {
       "lines": [
-        [
-          {"key":"name","component":"text","label":"分支名","placeholder":"quietReached"},
-          {"key":"op","component":"dropdown","label":"操作符","options":["=","!=","between","empty"],"default":"="}
-        ],
-        [
-          {"key":"value","component":"text","label":"比较值","showIf":{"key":"op","in":["=","!=","between"]}},
-          {"key":"upper","component":"number","label":"上限","showIf":{"key":"op","equals":"between"}}
-        ],
-        [
-          {"key":"ext","component":"port","label":"外接值","dir":"in"}
-        ]
+        [{"key":"name","component":"text","label":"分支名","placeholder":"quietReached"}],
+        [{"key":"match","component":"dropdown","label":"组合","options":["all","any"],"default":"all"}],
+        [{"key":"ext","component":"port","label":"外接值","dir":"in"}]
       ],
+      "rowLabel": "分支",
       "addLabel": "＋ 添加分支",
       "addStart": true,
+      "removable": true
+    },
+    "conditions": {
+      "lines": [
+        [{"key":"conds.0.field","component":"text","label":"字段","placeholder":"State"}],
+        [{"key":"conds.0.op","component":"dropdown","label":"操作符","options":["=","!=","between","empty"],"default":"="}],
+        [{"key":"conds.0.value","component":"text","label":"比较值","showIf":{"key":"conds.0.op","in":["=","!=","between"]}}],
+        [{"key":"conds.0.upper","component":"number","label":"上限","min":0,"max":100,"showIf":{"key":"conds.0.op","equals":"between"}}],
+        [{"key":"conds.0.ext","component":"port","label":"外接值","dir":"in"}]
+      ],
+      "rowLabel": "规则",
+      "itemLabel": "条件",
+      "addLabel": "＋ 添加规则",
       "removable": true
     }
   }
@@ -80,13 +90,31 @@ const DEFAULT_UI_JSON = `{
 /** 演示值（副本）：op=between 让 showIf 的两个格子都先亮着，切到 empty 即隐藏。 */
 const DEMO_VALUES: Record<string, string> = { field: 'State', op: 'between' };
 
-/** 演示组行（副本）：rules[0]/rules[1] 两条，编号从 0 起（行 key = <repeat key>[n]）。 */
+/** 演示组行（副本）：rules[0]/rules[1] 两条普通组行、conds[0] 一条分支组行
+ *  （行内两条编号条目 ①②）——行 key = <repeat key>[n]，编号从 0 起。 */
 const DEMO_ROWS: UIGroupRowsMap = {
     rules: {
         seq: 2,
         rows: [
-            { id: 'rules[0]', values: { name: '安静达标', op: 'between', value: '1', upper: '3' } },
-            { id: 'rules[1]', values: { name: '已停止', op: '=', value: 'stopped' } },
+            { id: 'rules[0]', values: { name: '安静达标', match: 'any' } },
+            { id: 'rules[1]', values: { name: '已停止', match: 'all' } },
+        ],
+    },
+    conds: {
+        seq: 1,
+        rows: [
+            {
+                id: 'conds[0]',
+                values: {
+                    'conds.0.field': 'State',
+                    'conds.0.op': 'between',
+                    'conds.0.value': '1',
+                    'conds.0.upper': '3',
+                    'conds.1.field': 'LastActivityAgo',
+                    'conds.1.op': '>=',
+                    'conds.1.value': '',
+                },
+            },
         ],
     },
 };
@@ -139,6 +167,14 @@ function repeatKeysOf(spec: UILayoutSpec): Record<string, string> {
         if (row.kind === 'repeat') out[row.group] = row.key || row.group;
     }
     return out;
+}
+
+/** groupOfRepeat repeat 目标参数键 → 组名（条目增删要拿组声明算编号块）。 */
+function groupOfRepeat(spec: UILayoutSpec, repeatKey: string): string {
+    for (const row of spec.rows) {
+        if (row.kind === 'repeat' && (row.key || row.group) === repeatKey) return row.group;
+    }
+    return repeatKey;
 }
 
 /** ensureDemoRows 给新声明/空行的组播一行演示数据（已有行不动）。 */
@@ -235,6 +271,23 @@ export function NodeUIDebugPage() {
                                 onGroupRowRemove={(repeatKey, rowId) =>
                                     setRows((cur) => ({ ...cur, [repeatKey]: removeGroupRow(cur[repeatKey], rowId) }))
                                 }
+                                onGroupItemAdd={(repeatKey, rowId) =>
+                                    setRows((cur) => ({
+                                        ...cur,
+                                        [repeatKey]: addBranchItem(cur[repeatKey], spec.groups[groupOfRepeat(spec, repeatKey)], rowId),
+                                    }))
+                                }
+                                onGroupItemRemove={(repeatKey, rowId, index) =>
+                                    setRows((cur) => ({
+                                        ...cur,
+                                        [repeatKey]: removeBranchItem(
+                                            cur[repeatKey],
+                                            spec.groups[groupOfRepeat(spec, repeatKey)],
+                                            rowId,
+                                            index,
+                                        ),
+                                    }))
+                                }
                             />
                         ) : (
                             <div className="px-3 py-4 text-xs text-muted-foreground">
@@ -281,8 +334,10 @@ export function NodeUIDebugPage() {
                 元素可选排列字段（所有组件通用）：align（left|center|right，行内对齐；right 起整段右推）、
                 width（auto|fill|数字 px，行内宽度）；不写 = 现状（等分/贴边，与现在完全一致）。
                 <br />
-                组行模板：row（单行）或 lines（多行，每行一个非空元素数组，行与行上下堆叠）；格子统一
-                min-width、值超宽省略号截断、悬停显示全值。
+                组行模板：row（单行）或 lines（多行，每行一个非空元素数组，行与行上下堆叠）；行标签
+                独占一行、行与行之间整行分割线、行动作与条目动作各自独占一行——按钮一律带文字
+                （rowLabel / itemLabel 给名词，规范 §5.1）。格子统一 min-width、值超宽省略号截断、
+                悬停显示全值。
             </footer>
         </div>
     );

@@ -1,5 +1,6 @@
 // nodeui.go：@ui 新 UI 模型的组件目录与校验（layout / groups / showIf /
-// align / width；组的行模板支持单行 row 与多行 lines）。
+// align / width；组的行模板支持单行 row 与多行 lines，行内按钮的名词走
+// rowLabel / itemLabel）。
 //
 // 节点界面是数据：函数的 @ui 块声明卡片长什么样，扫描器只抽取文本并做严格
 // 校验（永不执行函数），渲染器按数据渲染、没有任何兜底。本文件是组件白名单
@@ -239,9 +240,9 @@ func validateUIGroup(name string, raw any, params map[string]Param) error {
 	}
 	for _, field := range sortedKeys(g) {
 		switch field {
-		case "row", "lines", "addLabel", "addStart", "removable":
+		case "row", "lines", "addLabel", "addStart", "removable", "rowLabel", "itemLabel":
 		default:
-			return fmt.Errorf("%s 不接受字段 %q（只许 row/lines/addLabel/addStart/removable）", where, field)
+			return fmt.Errorf("%s 不接受字段 %q（只许 row/lines/addLabel/addStart/removable/rowLabel/itemLabel）", where, field)
 		}
 	}
 	lines, multiline, err := uiGroupLines(where, g)
@@ -256,6 +257,17 @@ func validateUIGroup(name string, raw any, params map[string]Param) error {
 		if v, ok := g[field]; ok {
 			if _, isBool := v.(bool); !isBool {
 				return fmt.Errorf("%s 的 %s 必须是布尔", where, field)
+			}
+		}
+	}
+	// 行内按钮的名词（可选）：写了就必须是非空字符串——按钮文案由渲染器拼
+	// （＋<rowLabel> / ✕删<rowLabel> / ＋<itemLabel> / ✕删<itemLabel>），空串会
+	// 拼出光秃秃的图标。
+	for _, field := range []string{"rowLabel", "itemLabel"} {
+		if v, ok := g[field]; ok {
+			text, isStr := v.(string)
+			if !isStr || strings.TrimSpace(text) == "" {
+				return fmt.Errorf("%s 的 %s 必须是非空字符串（行内按钮里的名词）", where, field)
 			}
 		}
 	}

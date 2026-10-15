@@ -103,15 +103,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -129,7 +131,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -159,7 +163,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -376,15 +381,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -402,7 +409,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -432,7 +441,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -561,15 +571,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -587,7 +599,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -617,7 +631,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -746,15 +761,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -772,7 +789,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -802,7 +821,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -934,15 +954,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -960,7 +982,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -990,7 +1014,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -1119,15 +1144,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -1145,7 +1172,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -1175,7 +1204,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -1304,15 +1334,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -1330,7 +1362,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -1360,7 +1394,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -1489,15 +1524,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -1515,7 +1552,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -1545,7 +1584,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -1674,15 +1714,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -1700,7 +1742,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -1730,7 +1774,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -1876,15 +1921,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -1902,7 +1949,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -1932,7 +1981,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -2076,15 +2126,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -2102,7 +2154,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -2132,7 +2186,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -2261,15 +2316,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -2287,7 +2344,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -2317,7 +2376,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -2446,15 +2506,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -2472,7 +2534,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -2502,7 +2566,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -2688,15 +2753,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -2714,7 +2781,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -2744,7 +2813,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -2873,15 +2943,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -2899,7 +2971,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -2929,7 +3003,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -3058,15 +3133,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -3084,7 +3161,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -3114,7 +3193,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -3246,15 +3326,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -3272,7 +3354,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -3302,7 +3386,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -3431,15 +3516,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -3457,7 +3544,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -3487,7 +3576,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -3616,15 +3706,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -3642,7 +3734,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -3672,7 +3766,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -9390,15 +9485,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -9416,7 +9513,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -9446,7 +9545,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -10591,15 +10691,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -10617,7 +10719,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -10647,7 +10751,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -11064,15 +11169,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -11090,7 +11197,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -11120,7 +11229,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -11249,15 +11359,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -11275,7 +11387,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -11305,7 +11419,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -11666,15 +11781,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -11692,7 +11809,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -11722,7 +11841,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -11851,15 +11971,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -11877,7 +11999,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -11907,7 +12031,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -12522,15 +12647,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -12548,7 +12675,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -12578,7 +12707,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -12825,15 +12955,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -12851,7 +12983,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -12881,7 +13015,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",
@@ -13232,15 +13367,17 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
+              "itemLabel": "条件",
               "lines": [
                 [
                   {
                     "component": "text",
                     "key": "name",
                     "label": "分支名",
-                    "placeholder": "quietReached",
-                    "width": 136
-                  },
+                    "placeholder": "quietReached"
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "all",
@@ -13258,7 +13395,9 @@
                     "key": "conds.0.field",
                     "label": "字段",
                     "placeholder": "LastActivityAgo"
-                  },
+                  }
+                ],
+                [
                   {
                     "component": "dropdown",
                     "default": "=",
@@ -13288,7 +13427,8 @@
                   }
                 ]
               ],
-              "removable": true
+              "removable": true,
+              "rowLabel": "分支"
             }
           },
           "returnType": "JSON",

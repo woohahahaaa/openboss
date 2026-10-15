@@ -5,9 +5,10 @@
 //
 //   layout    卡片正文的行数组：一行 = 元素对象数组（并排），或 repeat 行
 //             {"key": 序列化目标参数, "repeat": 组名, "showIf"?: …}。
-//   groups    可增删行的组声明：{row | lines, addLabel, addStart, removable}；
-//             行模板单行写 row（旧写法）、多行写 lines（每行一个非空元素数组，
-//             规范 §5）——解析后统一成 lines，row 是 lines 的单行简写。
+//   groups    可增删行的组声明：{row | lines, addLabel, addStart, removable,
+//             rowLabel, itemLabel}；行模板单行写 row（旧写法）、多行写 lines（每行
+//             一个非空元素数组，规范 §5）——解析后统一成 lines，row 是 lines 的
+//             单行简写。行内按钮的名词取 rowLabel/itemLabel（规范 §5.1）。
 //   元素      {key, component, props…, showIf, align?, width?}；component 见
 //             UI_COMPONENTS 白名单（h1 h2 divider divider-weak text textarea
 //             number switch dropdown json file port output）。不认识的 component
@@ -159,6 +160,10 @@ export interface UILayoutGroup {
     addStart?: boolean;
     /** 行可删（✕），默认 false。 */
     removable?: boolean;
+    /** 行级按钮里的名词（可选，缺省「行」）：＋<名词> / ✕删<名词>。 */
+    rowLabel?: string;
+    /** 行内条目按钮里的名词（可选，缺省「条目」）：＋<名词> / ✕删<名词>。 */
+    itemLabel?: string;
 }
 
 /** 一行：普通行（多列并排）或组行区（repeat）。 */
@@ -269,6 +274,8 @@ function parseGroups(raw: unknown): Record<string, UILayoutGroup> {
             addLabel: str(o.addLabel) || undefined,
             addStart: o.addStart === true,
             removable: o.removable === true,
+            rowLabel: str(o.rowLabel) || undefined,
+            itemLabel: str(o.itemLabel) || undefined,
         };
     }
     return out;
@@ -573,6 +580,31 @@ export function groupHeaderLines(group: UILayoutGroup): UILayoutElement[][] {
     return group.lines
         .map((line) => line.filter((c) => !parseIndexedCell(c.key)))
         .filter((line) => line.length > 0);
+}
+
+/** UIGroupActionLabels 组行四个按钮的文案（通用：一律带文字，见规范 §5.1）。 */
+export interface UIGroupActionLabels {
+    /** 行级名词（按钮文案与提示共用；缺省「行」）。 */
+    row: string;
+    /** 条目名词（缺省「条目」）。 */
+    item: string;
+    /** 行内插入一行（在本行后）：`＋<row>`。 */
+    rowAdd: string;
+    /** 删除本行（removable 时）：`✕删<row>`。 */
+    rowRemove: string;
+    /** 本行加一条编号条目（分支组）：`＋<item>`。 */
+    itemAdd: string;
+    /** 删除这一条编号条目（分支组）：`✕删<item>`。 */
+    itemRemove: string;
+}
+
+/** groupActionLabels 组行按钮文案：名词取组声明的 rowLabel / itemLabel（缺省
+ *  「行」/「条目」），＋ / ✕删 由渲染器拼上——两个加号各指什么，看字面即知，
+ *  不留光秃秃的图标。 */
+export function groupActionLabels(group: UILayoutGroup): UIGroupActionLabels {
+    const row = group.rowLabel || '行';
+    const item = group.itemLabel || '条目';
+    return { row, item, rowAdd: `＋${row}`, rowRemove: `✕删${row}`, itemAdd: `＋${item}`, itemRemove: `✕删${item}` };
 }
 
 /** repeatTargetsOf repeat 目标参数键（= 组行数据的存储键）→ 组声明。 */

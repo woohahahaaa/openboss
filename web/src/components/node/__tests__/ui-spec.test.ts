@@ -12,6 +12,7 @@ import {
     effectiveValue,
     elementDefault,
     evalShowIf,
+    groupActionLabels,
     groupRowHandle,
     groupRowsOf,
     handleBelongsToRow,
@@ -177,6 +178,41 @@ describe('parseUILayout', () => {
         expect(spec!.groups['branches'].removable).toBe(false);
         expect(spec!.groups['branches'].addStart).toBe(false);
         expect(spec!.groups['empty']).toBeUndefined();
+    });
+
+    it('组行按钮名词：rowLabel/itemLabel 解析（缺省 undefined，按钮文案回落「行」/「条目」）', () => {
+        const spec = parseUILayout({
+            layout: [{ key: 'rules', repeat: 'branches' }],
+            groups: {
+                branches: {
+                    row: [{ key: 'name', component: 'text', label: '名' }],
+                    rowLabel: '分支',
+                    itemLabel: '条件',
+                    addLabel: '加一条',
+                },
+            },
+        });
+        const g = spec!.groups['branches'];
+        expect(g.rowLabel).toBe('分支');
+        expect(g.itemLabel).toBe('条件');
+        // 缺省：名词回落「行」/「条目」，按钮文案一律带文字（规范 §5.1）。
+        const plain = { name: 'g', lines: [], row: [] };
+        expect(groupActionLabels(plain)).toEqual({
+            row: '行',
+            item: '条目',
+            rowAdd: '＋行',
+            rowRemove: '✕删行',
+            itemAdd: '＋条目',
+            itemRemove: '✕删条目',
+        });
+        expect(groupActionLabels(g)).toEqual({
+            row: '分支',
+            item: '条件',
+            rowAdd: '＋分支',
+            rowRemove: '✕删分支',
+            itemAdd: '＋条件',
+            itemRemove: '✕删条件',
+        });
     });
 
     it('showIf 归一化：equals 字符串 / in 字符串数组；缺 key 或非对象丢弃', () => {

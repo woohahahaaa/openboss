@@ -182,12 +182,32 @@ type/accept/dir；数字 = rows/min/max/default(number)；布尔 = default(switc
 | `addLabel` | string | 是 | 新增行按钮文案 |
 | `addStart` | bool | 否 | 默认 false；true 时组首另有新增按钮（unshift） |
 | `removable` | bool | 否 | 默认 false；true 时行可删（✕） |
+| `rowLabel` | string | 否 | 行内行级按钮里的**名词**（缺省「行」）：`＋<名词>` = 在本行后插一行、`✕删<名词>` = 删本行（`removable` 时） |
+| `itemLabel` | string | 否 | 行内条目按钮里的**名词**（缺省「条目」，只有分支组有条目）：`＋<名词>` = 本行加一条、`✕删<名词>` = 删这一条 |
+
+行内按钮**一律带文字**：名词取 `rowLabel`/`itemLabel`，`＋`/`✕删` 由渲染器拼上；
+不留光秃秃的图标、也不出现两个只差名词的加号并排（`＋条件` 与 `＋分支` 各指什么，看字面即知）。
 
 行模板的两种写法二选一（都缺、都写都报错）；**作用域是整份行模板**：`key` 在
-组里恰好出现一次（跨行也算），`showIf` 可引用同一组里**任意一行**的元素。渲染
-时：行 key（`rules[0]`）在第一行，行内 ＋/✕ 在最后一个有内容的行尾；分支组
-（行内带编号段的格子）的每个条目按模板行排开——编号角标与外接输入口在该条目
-「比较值」格的格内锚点（见 §3.2）。
+组里恰好出现一次（跨行也算），`showIf` 可引用同一组里**任意一行**的元素。
+
+### 5.1 组行渲染（通用：普通组与分支组同一套）
+
+渲染器对**每一个组行**有一致的行为（不在 `@ui` 里逐节点声明，也不需要局部
+样式）：
+
+| 位置 | 渲染 |
+|---|---|
+| 行标签 | 行 key（`rules[0]`）**独占一行**（行首，低对比等宽小字）——不与模板格子挤在一行 |
+| 行分隔 | 行与行之间一条**贯穿卡片宽度的分割线**（吃掉行内边距，整行满宽；组区块上下边线同一观感） |
+| 行内条目 | 分支组（行模板带编号段格子）：每个条目按模板行排开——编号角标与外接输入口在该条目「比较值」格的格内锚点（见 §3.2） |
+| 条目动作 | 条目自己的动作行（`✕删<itemLabel>`，分支组）——不挤在该条目最后一个控件旁边 |
+| 行动作 | 行自己的动作行：`＋<itemLabel>`（本行加一条，分支组）/ `＋<rowLabel>`（本行后插一行）/ `✕删<rowLabel>`（删本行） |
+| 分支出口 | 分支组：出口行（`out:<行名>` + 分支名）独占一行，在行动作之后——handle 贴卡片右外边框 |
+| 组尾 | `addLabel` 按钮（push）照旧；`addStart` 的组首 ＋ 照旧 |
+
+模板行按 `lines` 原样上下排开（一行一个语义块）；行标签、动作行、出口行与
+分割线都是**渲染器行为**，写在模板里的格子只管自己那一行。
 
 ```json
 "lines": [
@@ -225,11 +245,13 @@ layout 里的 **repeat 行**把组接到参数上：
 - **行 key 编号只增不改**：行实例 key 形如 `<repeat key>[<n>]`（如 `rules[0]`），
   `n` 由画布维护的单调计数器分配；删除行不回收编号，既有行的编号永不改写
   （连线锚点稳定）。行序 = 数组序，按视觉顺序序列化。
-- **行内 `+` = insert(index+1)**：在当前行后插入一条新行。
-- **组尾 `+`（文案 = `addLabel`）= push**：追加到末尾。
-- **`addStart: true` 时组首另有 `+` = unshift**：插到最前。
-- **`✕`（`removable: true` 时出现）= splice**：删除该行，并**连带删除**挂在它
-  元素上的所有连线（上游边一起消失，不悬空）。
+- **行内 `＋<rowLabel>` = insert(index+1)**：在当前行后插入一条新行。
+- **组尾 `＋`（文案 = `addLabel`）= push**：追加到末尾。
+- **`addStart: true` 时组首另有 `＋` = unshift**：插到最前。
+- **`✕删<rowLabel>`（`removable: true` 时出现）= splice**：删除该行，并**连带删除**
+  挂在它元素上的所有连线（上游边一起消失，不悬空）。
+- **条目 `＋<itemLabel>` / `✕删<itemLabel>`（分支组）**：行内编号条目的增删——
+  条目是行内数组元素（如 `conds`），删中间一条时后面的编号前移（外接口名跟着挪）。
 
 ## 7. 抽象例子
 
@@ -279,8 +301,9 @@ func Demo(data map[string]any, mode string, limit int, rows string) map[string]a
 ### ① 条件节点的 `groups.branches`（桥接到现有 `rules`）
 
 目标：把旧 `condition-rules` 区块换成组，**Go 节点零改动**——画布在调用前把
-行序列化成节点现在认的 `rules` JSON 字符串。行模板走多行写法（§5）：分支名+组合
-一行、字段+操作符一行、比较值整行宽一行——300px 卡宽下字段与比较值都完整可读：
+行序列化成节点现在认的 `rules` JSON 字符串。行模板走多行写法（§5）：每个小标题
+（分支名 / 组合 / 字段 / 操作符 / 比较值）各占一行——300px 卡宽下控件整行宽、
+值完整可读；按钮文案走 `rowLabel`（分支）/ `itemLabel`（条件）：
 
 ```json
 "layout": [
@@ -291,23 +314,23 @@ func Demo(data map[string]any, mode string, limit int, rows string) map[string]a
 "groups": {
   "branches": {
     "lines": [
-      [
-        {"key":"name","component":"text","label":"分支名","placeholder":"quietReached","width":136},
-        {"key":"match","component":"dropdown","label":"组合","options":["all","any"],"default":"all"}
-      ],
-      [
-        {"key":"conds.0.field","component":"text","label":"字段","placeholder":"LastActivityAgo"},
-        {"key":"conds.0.op","component":"dropdown","label":"操作符","options":["=","!=",">",">=","<","<=","contains","notContains","empty","notEmpty"],"default":"="}
-      ],
-      [
-        {"key":"conds.0.value","component":"text","label":"比较值","placeholder":"留空 = 取外接口"}
-      ]
+      [{"key":"name","component":"text","label":"分支名","placeholder":"quietReached"}],
+      [{"key":"match","component":"dropdown","label":"组合","options":["all","any"],"default":"all"}],
+      [{"key":"conds.0.field","component":"text","label":"字段","placeholder":"LastActivityAgo"}],
+      [{"key":"conds.0.op","component":"dropdown","label":"操作符","options":["=","!=",">",">=","<","<=","contains","notContains","empty","notEmpty"],"default":"="}],
+      [{"key":"conds.0.value","component":"text","label":"比较值","placeholder":"留空 = 取外接口"}]
     ],
+    "rowLabel": "分支",
+    "itemLabel": "条件",
     "addLabel": "加一条规则",
     "removable": true
   }
 }
 ```
+
+卡片上的按钮因此各带文字、各指一处：`＋条件`（这条分支加一条条件）、
+`✕删条件`（删这一条）、`＋分支`（在这条分支后插一条分支）、`✕删分支`（删这条
+分支，连带删线）、组尾 `加一条规则`（末尾追加一条分支）。
 
 桥接：行序列（每行 = 一条规则 `{name, match, conds:[{field,op,value}]}`）由画布
 序列化成 `rules` 参数值（JSON 文本），`Condition(data, rules)` 一行不改。行的
@@ -348,8 +371,9 @@ func Demo(data map[string]any, mode string, limit int, rows string) map[string]a
 4. **layout 不许重复/空行**：同一作用域 key 恰好出现一次；每组恰好被引用一次；
    行数组不许为空；**layout 完整**——每个参数恰好出现一次，声明出口每个出现一次。
 5. **groups 声明了就必须被引用**；组字段只许 `row`/`lines`/`addLabel`/`addStart`/
-   `removable`；`addLabel` 必填，行模板必须**恰好**用 `row`（单行）或 `lines`
-   （多行）声明一个，每行非空。
+   `removable`/`rowLabel`/`itemLabel`；`addLabel` 必填，`rowLabel`/`itemLabel` 写了
+   就必须是非空字符串；行模板必须**恰好**用 `row`（单行）或 `lines`（多行）声明
+   一个，每行非空。
 6. **showIf 只许 key + 恰好一个 `equals`/`in`**，且只许引用同一作用域里的 key。
 7. **渲染器无兜底**：layout 没声明的参数/出口就是不渲染；不存在「按类型猜
    控件」「按节点名特判」「旧 widgets/parts 字段回落」的第二条路径。唯一的

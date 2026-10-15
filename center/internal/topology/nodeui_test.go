@@ -644,6 +644,85 @@ func TestScanUILayoutLinesInvalid(t *testing.T) {
 	}
 }
 
+// TestScanUIGroupActionLabels 钉住组行按钮的名词声明（rowLabel / itemLabel，
+// 规范 §5.1）：可选字段、扫描输出原样下发；写了就必须是非空字符串，未知字段
+// 照旧报错（组字段白名单）。
+func TestScanUIGroupActionLabels(t *testing.T) {
+	base := `"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[{"key":"a","repeat":"g"}]`
+	row := `[{"key":"x","component":"text","label":"x"}]`
+
+	dir := t.TempDir()
+	write(t, dir, "labels.go", `package nodedemo
+
+// Demo 演示。
+// @ui {
+//   "name": "Demo",
+//   "description": "演示。",
+//   "params": [
+//     {"name":"a","type":"string","hasDefault":true,"defaultText":"1","role":"config","help":"序列"}
+//   ],
+//   "layout": [
+//     {"key":"a","repeat":"g"}
+//   ],
+//   "groups": {
+//     "g": {
+//       "row": [{"key":"x","component":"text","label":"x"}],
+//       "rowLabel": "分支",
+//       "itemLabel": "条件",
+//       "addLabel": "加一条"
+//     }
+//   }
+// }
+func Demo(a string) {}
+`)
+	res, err := Scan(dir, "")
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	group, ok := res.Nodes[0].Groups["g"].(map[string]any)
+	if !ok {
+		t.Fatalf("groups.g = %+v", res.Nodes[0].Groups["g"])
+	}
+	if group["rowLabel"] != "分支" || group["itemLabel"] != "条件" {
+		t.Fatalf("rowLabel/itemLabel 应原样下发: %+v", group)
+	}
+
+	bad := []struct {
+		name string
+		ui   string
+		want string
+	}{
+		{
+			"rowLabel 空串",
+			`{` + base + `,"groups":{"g":{"row":` + row + `,"addLabel":"加","rowLabel":"  "}}}`,
+			"rowLabel 必须是非空字符串",
+		},
+		{
+			"itemLabel 不是字符串",
+			`{` + base + `,"groups":{"g":{"row":` + row + `,"addLabel":"加","itemLabel":7}}}`,
+			"itemLabel 必须是非空字符串",
+		},
+		{
+			"未知组字段照旧报错",
+			`{` + base + `,"groups":{"g":{"row":` + row + `,"addLabel":"加","rowLabelX":"x"}}}`,
+			"不接受字段",
+		},
+	}
+	for _, tc := range bad {
+		t.Run(tc.name, func(t *testing.T) {
+			d := t.TempDir()
+			write(t, d, "bad.go", "package nodedemo\n\n// Demo 演示。\n// @ui "+tc.ui+"\nfunc Demo(a string) {}\n")
+			res, err := Scan(d, "")
+			if err == nil {
+				t.Fatalf("坏 @ui 必须报错，得到节点 %+v", res)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("错误信息应包含 %q: %v", tc.want, err)
+			}
+		})
+	}
+}
+
 // TestScanAllNodesValid 扫全部节点：任何 @ui 校验错误都让测试失败——
 // scripts/check.sh 的裁判步骤直接跑它（扫描器就是唯一裁判）。
 func TestScanAllNodesValid(t *testing.T) {

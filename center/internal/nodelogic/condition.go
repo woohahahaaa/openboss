@@ -48,17 +48,23 @@ type condRule struct {
 //	    "branches": {
 //	      "lines": [
 //	        [
-//	          {"key":"name","component":"text","label":"分支名","placeholder":"quietReached","width":136},
+//	          {"key":"name","component":"text","label":"分支名","placeholder":"quietReached"}
+//	        ],
+//	        [
 //	          {"key":"match","component":"dropdown","label":"组合","options":["all","any"],"default":"all"}
 //	        ],
 //	        [
-//	          {"key":"conds.0.field","component":"text","label":"字段","placeholder":"LastActivityAgo"},
+//	          {"key":"conds.0.field","component":"text","label":"字段","placeholder":"LastActivityAgo"}
+//	        ],
+//	        [
 //	          {"key":"conds.0.op","component":"dropdown","label":"操作符","options":["=","!=",">",">=","<","<=","contains","notContains","between","empty","notEmpty"],"default":"="}
 //	        ],
 //	        [
 //	          {"key":"conds.0.value","component":"text","label":"比较值","placeholder":"留空 = 取外接口"}
 //	        ]
 //	      ],
+//	      "rowLabel": "分支",
+//	      "itemLabel": "条件",
 //	      "addLabel": "加一条规则",
 //	      "removable": true
 //	    }

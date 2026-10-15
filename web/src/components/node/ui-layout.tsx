@@ -14,9 +14,10 @@
 //     格子等分、内容贴边）；align = center/right 调内容对齐（right 还把该格起
 //     整段往右推），width = auto（按内容）/ fill（撑满剩余）/ 数字（固定 px）。
 //     连线 handle 始终贴所在格子的边缘，不因排列漂移。
-//   · repeat 行渲染组行区：组头 +（addStart，unshift）/ 行（行模板按行渲染：
-//     行 key 在第一行、＋/✕ 在最后一个有内容的行尾）/ 组尾按钮（addLabel，push）。
-//     组行模板单行写 row、多行写 lines（规范 §5），渲染器只认解析后的行数组。
+//   · repeat 行渲染组行区：组头 ＋（addStart，unshift）/ 行（行标签独占一行、
+//     模板行照模板上下排开、行动作独占一行）/ 行与行之间整行分割线 / 组尾按钮
+//     （addLabel，push）。组行模板单行写 row、多行写 lines（规范 §5），渲染器只
+//     认解析后的行数组；按钮文案一律带文字（名词取 rowLabel/itemLabel，规范 §5.1）。
 //   · component → 控件：text/textarea/number/switch/dropdown/json/file 写副本
 //     值，port（dir=in|out）与 output 是连线锚点行，h1/h2/divider/divider-weak
 //     是静态块。不认识的 component 画报错块，不做兜底渲染。
@@ -28,7 +29,7 @@
 //   · FallbackBody：极老快照（没有 layout）的极简兜底——按参数声明顺序平铺
 //     渲染输入口与配置控件，末尾输出锚点；不读旧字段、不按节点名特判。
 
-import { useRef, type ComponentType, type ReactNode } from 'react';
+import { Fragment, useRef, type ComponentType, type ReactNode } from 'react';
 import { File as FileIcon } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
@@ -45,6 +46,7 @@ import {
     componentMetaOf,
     effectiveValue,
     evalShowIf,
+    groupActionLabels,
     groupCellText,
     groupHeaderLines,
     groupRowHandle,
@@ -84,7 +86,8 @@ export interface LayoutBodyProps {
 }
 
 /** 弱分割线：极细、低对比的横线（divider-weak 组件）。区块内的轻分隔用它——
- *  区块之间的强分隔用 divider。分支行内的轻分隔（出口行）共用同一观感。 */
+ *  区块之间的强分隔用 divider。组行之间的分隔是渲染器的通用整行线（GroupRowDivider），
+ *  与这里的弱线无关（见规范 §5.1）。 */
 export function WeakDivider({ className }: { className?: string }) {
     return <div aria-hidden="true" className={cn('h-px w-full bg-border/50', className)} />;
 }
@@ -398,25 +401,66 @@ function LayoutCell({
     );
 }
 
+/** 行内动作按钮：一律带文字（名词取组声明的 rowLabel / itemLabel，规范 §5.1）——
+ *  同一处不出现两个只差位置的加号，也不留光秃秃的图标。 */
+function RowAction({
+    label,
+    hint,
+    danger,
+    onClick,
+}: {
+    label: string;
+    /** 悬停说明（同时是 aria-label）。 */
+    hint: string;
+    danger?: boolean;
+    onClick: () => void;
+}) {
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            className={cn(
+                'rounded px-0.5 text-[10px] leading-none transition-colors nodrag',
+                danger
+                    ? 'text-muted-foreground hover:bg-destructive/10 hover:text-destructive'
+                    : 'text-muted-foreground hover:bg-primary/15 hover:text-primary',
+            )}
+            title={hint}
+            aria-label={hint}
+        >
+            {label}
+        </button>
+    );
+}
+
+/** 行标签（行 key）：独占一行（规范 §5.1）——不与模板格子挤在一行。 */
+function RowKeyLine({ rowId, hint }: { rowId: string; hint: string }) {
+    return (
+        <div className="flex items-center px-2 pb-0.5">
+            <span
+                className="min-w-0 truncate font-mono text-[9px] text-muted-foreground/50"
+                title={`行 key：${rowId}（${hint}）`}
+            >
+                {rowId}
+            </span>
+        </div>
+    );
+}
+
+/** 组行分隔：贯穿卡片宽度的整行分割线（组行渲染的通用样式——普通组与分支组
+ *  同一套，规范 §5.1；行内边距不参与，线跟着卡片走）。 */
+function GroupRowDivider() {
+    return <div aria-hidden="true" className="my-1 h-px w-full bg-border" />;
+}
+
 /** 分支出口：按行名渲染 out:<行名>（引擎按规则名原文认出口，所以 handle 用原文；
  *  显示名去掉两端空白）。行名为空 = 未命名分支：不画 handle（避免 out: 这种空口）。
  *
- *  独占一行且行满宽 —— handle 的定位祖先是这一行本身（不是行里的格子），
- *  right:-7 正好落在卡片右外边框上；行首的弱分割线把出口与条件块轻轻连起来。 */
-function BranchOutlet({
-    name,
-    actions,
-    Port,
-}: {
-    name: string;
-    /** 行操作按钮（＋条件 / ＋ / ✕）：放在出口行首——行头让位给字段，不再挤成一坨。 */
-    actions?: ReactNode;
-    Port: ComponentType<PortRendererProps>;
-}) {
+ *  独占一行且行满宽（在行动作之后）——handle 的定位祖先是这一行本身（不是行里的
+ *  格子），right:-7 正好落在卡片右外边框上；行名贴右、与口相邻。 */
+function BranchOutlet({ name, Port }: { name: string; Port: ComponentType<PortRendererProps> }) {
     return (
-        <div className="relative mt-1 flex items-center gap-1 pl-2 pr-3 text-[11px]">
-            {actions && <div className="flex shrink-0 items-center gap-0.5">{actions}</div>}
-            <WeakDivider className="mx-1.5 flex-1" />
+        <div className="relative flex items-center justify-end gap-1 pl-2 pr-3 pt-0.5 text-[11px]">
             {name && <Port type="source" id={`out:${name}`} />}
             <span
                 className={cn('min-w-0 shrink-0 truncate font-mono', !name.trim() && 'text-muted-foreground/50')}
@@ -428,10 +472,13 @@ function BranchOutlet({
     );
 }
 
-/** 分支组的一行（= 一条分支）：行头（行 key + 行内普通格 + 分支出口 + 行按钮），
- *  下面逐条渲染行内条目（= 一条条件）：按行模板的行排开（如 Condition 的「字段+
- *  操作符」一行、「比较值」整行宽一行），编号角标 + 外接输入口在该条目「比较值」
- *  格的格内锚点（标签行行首——不再挤在条目行最左，见规范 §3.2）。
+/** 分支组的一行（= 一条分支）：行标签独占一行 → 行头（行内普通格）→ 每条条目
+ *  （按行模板的行排开，如 Condition 的「字段」/「操作符」/「比较值」各一行）→
+ *  条目动作行（✕删<条目>）→ 行动作行（＋<条目> / ＋<行> / ✕删<行>）→ 分支出口行。
+ *  按钮文案一律带文字（名词取 rowLabel / itemLabel，规范 §5.1）。
+ *
+ *  行内编号条目的编号角标 + 外接输入口在该条目「比较值」格的格内锚点（标签行
+ *  行首——不再挤在条目行最左，见规范 §3.2）。
  *
  *  外接输入口（只在这一条的比较值留空、且操作符需要比较值时出现，口径与旧卡片
  *  condUsesExternal、引擎 runner.go 的 condExternal 一致）：口名
@@ -468,55 +515,13 @@ function BranchRow({
     const shot = (key: string) => Boolean(spotlightKeys?.includes(`value:${key}`));
     const headerLines = groupHeaderLines(group);
     const nameCell = group.row.find((c) => c.key === 'name');
-    const actions = (
-        <>
-            {onItemAdd && (
-                <button
-                    type="button"
-                    onClick={() => onItemAdd(row.id)}
-                    className="rounded px-0.5 text-[10px] leading-none text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary nodrag"
-                    title="在这条分支里加一条条件"
-                    aria-label="在这条分支里加一条条件"
-                >
-                    ＋条件
-                </button>
-            )}
-            {onRowAdd && (
-                <button
-                    type="button"
-                    onClick={() => onRowAdd('end', row.id)}
-                    className="rounded px-0.5 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary nodrag"
-                    title="在该行下面插入一行"
-                    aria-label="在该行下面插入一行"
-                >
-                    ＋
-                </button>
-            )}
-            {group.removable && onRowRemove && (
-                <button
-                    type="button"
-                    onClick={() => onRowRemove(row.id)}
-                    className="rounded px-0.5 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive nodrag"
-                    title="删除该行（连带删除挂在行 key 上的连线）"
-                    aria-label="删除该行"
-                >
-                    ✕
-                </button>
-            )}
-        </>
-    );
+    const labels = groupActionLabels(group);
+    const hasActions = !!onItemAdd || !!onRowAdd || (group.removable && !!onRowRemove);
     return (
         <div className="relative flex flex-col pb-0.5">
+            <RowKeyLine rowId={row.id} hint="分支出口与序列化按它引用该行" />
             {headerLines.map((cells, li) => (
                 <div key={`h${li}`} className={cn('flex items-start gap-1.5 px-2', li > 0 && 'pt-0.5')}>
-                    {li === 0 && (
-                        <span
-                            className="mt-0.5 w-12 shrink-0 truncate font-mono text-[9px] text-muted-foreground/50"
-                            title={`行 key：${row.id}（分支出口与序列化按它引用该行）`}
-                        >
-                            {row.id}
-                        </span>
-                    )}
                     {cells.map((c) => (
                         <LayoutCell
                             key={c.key}
@@ -555,8 +560,8 @@ function BranchRow({
                                 className="flex size-4 shrink-0 items-center justify-center rounded border border-border bg-muted/50 font-mono text-[9px] text-muted-foreground/80"
                                 title={
                                     external
-                                        ? `第 ${i + 1} 条条件：比较值留空 → 外接输入口 value:${rowIndex}:${i}`
-                                        : `第 ${i + 1} 条条件`
+                                        ? `第 ${i + 1} 条${labels.item}：比较值留空 → 外接输入口 value:${rowIndex}:${i}`
+                                        : `第 ${i + 1} 条${labels.item}`
                                 }
                             >
                                 {condIndexLabel(i)}
@@ -587,32 +592,63 @@ function BranchRow({
                                         Port={Port}
                                     />
                                 ))}
-                                {li === lines.length - 1 && onItemRemove && (
-                                    <button
-                                        type="button"
-                                        onClick={() => onItemRemove(row.id, i)}
-                                        className="mt-2.5 shrink-0 rounded px-0.5 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive nodrag"
-                                        title="删掉这条条件（后面的条件序号前移，外接口连线跟着挪）"
-                                        aria-label="删掉这条条件"
-                                    >
-                                        ✕
-                                    </button>
-                                )}
                             </div>
                         ))}
+                        {/* 条目动作独占一行（不挤在条目最后一个控件旁边）。 */}
+                        {onItemRemove && (
+                            <div className="flex items-center px-2 pt-0.5">
+                                <RowAction
+                                    label={labels.itemRemove}
+                                    hint={`删掉这条${labels.item}（后面的${labels.item}序号前移，外接口连线跟着挪）`}
+                                    danger
+                                    onClick={() => onItemRemove(row.id, i)}
+                                />
+                            </div>
+                        )}
                     </div>
                 );
             })}
-            {/* 分支出口在条件块之后独占一行（行满宽 → handle 贴卡片右外边框）；
-                行操作按钮也挪到这一行，行头的字段因此不再被挤窄。 */}
-            <BranchOutlet name={nameCell ? cellValue(nameCell) : ''} actions={actions} Port={Port} />
+            {/* 行动作独占一行：本行加一条条目 / 本行后插一行 / 删本行（一律带文字）。 */}
+            {hasActions && (
+                <div className="flex items-center gap-1.5 px-2 pt-1">
+                    {onItemAdd && (
+                        <RowAction
+                            label={labels.itemAdd}
+                            hint={`在这条${labels.row}里加一条${labels.item}`}
+                            onClick={() => onItemAdd(row.id)}
+                        />
+                    )}
+                    {onRowAdd && (
+                        <RowAction
+                            label={labels.rowAdd}
+                            hint={`在这条${labels.row}后面插入一条${labels.row}`}
+                            onClick={() => onRowAdd('end', row.id)}
+                        />
+                    )}
+                    {group.removable && onRowRemove && (
+                        <RowAction
+                            label={labels.rowRemove}
+                            hint={`删除这条${labels.row}（连带删除挂在行 key 上的连线）`}
+                            danger
+                            onClick={() => onRowRemove(row.id)}
+                        />
+                    )}
+                </div>
+            )}
+            {/* 分支出口在条件块之后独占一行（行满宽 → handle 贴卡片右外边框）。 */}
+            <BranchOutlet name={nameCell ? cellValue(nameCell) : ''} Port={Port} />
         </div>
     );
 }
 
-/** 组行区：组头 + / 行 / 行内 + / ✕（removable）/ 组尾按钮（addLabel）。
+/** 组行区：组头 ＋（addStart）/ 行（行标签独占一行 + 模板行 + 行动作行）/ 行与行
+ *  之间的整行分割线 / 组尾按钮（addLabel）。
  *  行模板里带编号段单元格（`conds.0.field`…）的组是**分支组**（Condition 试点）：
- *  一行 = 一条分支，走 BranchRow；其余组保持通用行渲染（无差别、无特判）。 */
+ *  一行 = 一条分支，走 BranchRow；其余组保持通用行渲染（无差别、无特判）。
+ *
+ *  通用渲染（普通组与分支组同一套，规范 §5.1）：行与行之间一条**贯穿卡片宽度**
+ *  的分割线；行标签（行 key）与行动作各自**独占一行**；按钮文案一律带文字
+ *  （名词取组声明的 rowLabel / itemLabel）。 */
 function GroupArea({
     group,
     rows,
@@ -641,6 +677,7 @@ function GroupArea({
     const list = rows?.rows ?? [];
     const shot = (key: string) => Boolean(spotlightKeys?.includes(`value:${key}`));
     const branch = hasIndexedCells(group);
+    const labels = groupActionLabels(group);
     // 组行字段的值口径：已存值 → 字段 default → 空串（字段是数组元素字段，
     // 没有参数声明可回落），与桥的序列化同一口径（groupCellText）。
     const cellValue = (row: UIGroupRow, cell: UILayoutElement): string => groupCellText(row, cell);
@@ -648,15 +685,11 @@ function GroupArea({
         <section className="border-y border-border bg-muted/40 py-1.5">
             {group.addStart && onRowAdd && (
                 <div className="flex items-center justify-end px-2 pb-0.5">
-                    <button
-                        type="button"
+                    <RowAction
+                        label={labels.rowAdd}
+                        hint={`在组首插入一条${labels.row}（unshift）`}
                         onClick={() => onRowAdd('start')}
-                        className="rounded px-1 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary nodrag"
-                        title="在组首插入一行"
-                        aria-label="在组首插入一行"
-                    >
-                        ＋
-                    </button>
+                    />
                 </div>
             )}
             {list.length === 0 ? (
@@ -665,21 +698,23 @@ function GroupArea({
                 list.map((row, rowIndex) => {
                     if (branch) {
                         return (
-                            <BranchRow
-                                key={row.id}
-                                group={group}
-                                row={row}
-                                rowIndex={rowIndex}
-                                params={params}
-                                nodeName={nodeName}
-                                onCellChange={onCellChange}
-                                onRowAdd={onRowAdd}
-                                onRowRemove={onRowRemove}
-                                onItemAdd={onItemAdd}
-                                onItemRemove={onItemRemove}
-                                spotlightKeys={spotlightKeys}
-                                Port={Port}
-                            />
+                            <Fragment key={row.id}>
+                                {rowIndex > 0 && <GroupRowDivider />}
+                                <BranchRow
+                                    group={group}
+                                    row={row}
+                                    rowIndex={rowIndex}
+                                    params={params}
+                                    nodeName={nodeName}
+                                    onCellChange={onCellChange}
+                                    onRowAdd={onRowAdd}
+                                    onRowRemove={onRowRemove}
+                                    onItemAdd={onItemAdd}
+                                    onItemRemove={onItemRemove}
+                                    spotlightKeys={spotlightKeys}
+                                    Port={Port}
+                                />
+                            </Fragment>
                         );
                     }
                     const valueOf = (key: string) => {
@@ -687,65 +722,55 @@ function GroupArea({
                         return cell ? cellValue(row, cell) : '';
                     };
                     // 行模板按行渲染（lines 多行写法；row 单行 = 一行，旧观感不变）：
-                    // 行 key 在第一行，＋/✕ 在最后一个有内容的行尾。
+                    // 行标签独占一行，模板行照模板上下排开，行动作独占一行。
                     const visibleLines = group.lines
                         .map((line) => line.filter((c) => evalShowIf(c.showIf, valueOf)))
                         .filter((line) => line.length > 0);
+                    const hasActions = !!onRowAdd || (group.removable && !!onRowRemove);
                     return (
-                        <div key={row.id} className="relative flex flex-col px-2 py-0.5">
-                            {visibleLines.map((cells, li) => (
-                                <div key={li} className={cn('flex items-start gap-1.5', li > 0 && 'pt-0.5')}>
-                                    {li === 0 && (
-                                        <span
-                                            className="mt-0.5 w-12 shrink-0 truncate font-mono text-[9px] text-muted-foreground/50"
-                                            title={`行 key：${row.id}（连线/序列化按它引用该行）`}
-                                        >
-                                            {row.id}
-                                        </span>
-                                    )}
-                                    {cells.map((c) => (
-                                        <LayoutCell
-                                            key={c.key}
-                                            el={c}
-                                            value={cellValue(row, c)}
-                                            onChange={(v) => onCellChange?.(row.id, c.key, v)}
-                                            params={params}
-                                            nodeName={nodeName}
-                                            handleIn={groupRowHandle(row.id, c.key, 'in')}
-                                            handleOut={groupRowHandle(row.id, c.key, 'out')}
-                                            spotlight={shot(c.key)}
-                                            Port={Port}
-                                        />
-                                    ))}
-                                    {li === visibleLines.length - 1 && (
-                                        <div className="mt-0.5 flex shrink-0 items-center gap-0.5">
-                                            {onRowAdd && (
-                                                <button
-                                                    type="button"
-                                                    onClick={() => onRowAdd('end', row.id)}
-                                                    className="rounded px-0.5 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-primary/15 hover:text-primary nodrag"
-                                                    title="在该行下面插入一行"
-                                                    aria-label="在该行下面插入一行"
-                                                >
-                                                    ＋
-                                                </button>
-                                            )}
-                                            {group.removable && onRowRemove && (
-                                                <button
-                                                    type="button"
-                                                    onClick={() => onRowRemove(row.id)}
-                                                    className="rounded px-0.5 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive nodrag"
-                                                    title="删除该行（连带删除挂在行 key 上的连线）"
-                                                    aria-label="删除该行"
-                                                >
-                                                    ✕
-                                                </button>
-                                            )}
-                                        </div>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
+                        <Fragment key={row.id}>
+                            {rowIndex > 0 && <GroupRowDivider />}
+                            <div className="relative flex flex-col px-2 py-0.5">
+                                <RowKeyLine rowId={row.id} hint="连线/序列化按它引用该行" />
+                                {visibleLines.map((cells, li) => (
+                                    <div key={li} className={cn('flex items-start gap-1.5', li > 0 && 'pt-0.5')}>
+                                        {cells.map((c) => (
+                                            <LayoutCell
+                                                key={c.key}
+                                                el={c}
+                                                value={cellValue(row, c)}
+                                                onChange={(v) => onCellChange?.(row.id, c.key, v)}
+                                                params={params}
+                                                nodeName={nodeName}
+                                                handleIn={groupRowHandle(row.id, c.key, 'in')}
+                                                handleOut={groupRowHandle(row.id, c.key, 'out')}
+                                                spotlight={shot(c.key)}
+                                                Port={Port}
+                                            />
+                                        ))}
+                                    </div>
+                                ))}
+                                {hasActions && (
+                                    <div className="flex items-center gap-1.5 pt-1">
+                                        {onRowAdd && (
+                                            <RowAction
+                                                label={labels.rowAdd}
+                                                hint={`在这条${labels.row}后面插入一条${labels.row}`}
+                                                onClick={() => onRowAdd('end', row.id)}
+                                            />
+                                        )}
+                                        {group.removable && onRowRemove && (
+                                            <RowAction
+                                                label={labels.rowRemove}
+                                                hint={`删除这条${labels.row}（连带删除挂在行 key 上的连线）`}
+                                                danger
+                                                onClick={() => onRowRemove(row.id)}
+                                            />
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        </Fragment>
                     );
                 })
             )}

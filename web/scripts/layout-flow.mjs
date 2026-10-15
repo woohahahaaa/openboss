@@ -149,6 +149,13 @@ const countConds = (values) => {
 const groupTemplateLines = (gdef) =>
     Array.isArray(gdef.lines) && gdef.lines.length > 0 ? gdef.lines : [gdef.row || []];
 
+// 组行渲染的固定行高（规范 §5.1）：行标签独占一行、行动作与条目动作各自独占一行、
+// 行与行之间一条整行分割线——模板格子之外这几行也是高度的一部分。
+const ROW_KEY_H = 14; // 行标签行（行 key）
+const ROW_ACTION_H = 16; // 行动作行（＋<行> / ✕删<行>）
+const ITEM_ACTION_H = 16; // 条目动作行（✕删<条目>）
+const ROW_SEP_H = 9; // 行间分割线（1px + my-1 上下各 4px）
+
 /** isIndexedKey 单元格 key 是否带编号段（`conds.0.field` = 分支组的行内条目格子）。 */
 const isIndexedKey = (key) =>
     typeof key === 'string' && key.split('.').some((s) => /^\d+$/.test(s));
@@ -184,8 +191,8 @@ const deriveRowsFromValues = (node, key) => {
 const repeatRowHeight = (spec, row, node) => {
     // 组行区（见 ui-layout.tsx）：组头（模板里不参与编号条目的格子）+ 行 +
     // 每条编号条目（分支组：一行 = 一条分支、行内条目按模板的编号格子行堆叠）+
-    // addLabel。行模板两种写法（规范 §5）：row（单行）或 lines（多行）——都按
-    // 「行的数组」算高度。
+    // 行动作行 / 条目动作行 / 行间分割线（规范 §5.1）+ addLabel。行模板两种写法
+    // （规范 §5）：row（单行）或 lines（多行）——都按「行的数组」算高度。
     const gkey = row.key || row.repeat;
     const gdef = ((spec.groups || {})[row.repeat]) || {};
     const stored = node.data && node.data.groupRows && node.data.groupRows[gkey];
@@ -202,14 +209,21 @@ const repeatRowHeight = (spec, row, node) => {
             .map((l) => l.filter((c) => isIndexedKey(c.key)))
             .filter((l) => l.length > 0)
             .reduce((sum, l) => sum + Math.max(44, lineHeightOf(l)), 0) || 44;
-    if (rows.length === 0) return 43 + 22 + addLabel; // 「暂无行」
+    if (rows.length === 0) return ROW_KEY_H + 22 + addLabel; // 「暂无行」
     let conds = 0;
     for (const r of rows) conds += Math.max(1, countConds(r.values));
-    // 分支组（行内带编号段格子）：每条分支另有出口行（弱分割线 + 分支名 + 行按钮，
-    // 含 mt-1）——行头 43 + 每条分支的行头 + 每条条目（按模板行堆叠）+ 出口行 + addLabel。
+    // 分支组（行内带编号段格子）：每条分支另有出口行（分支名 + out handle）——
+    // 每条分支 = 行标签行 + 行头 + 行动作行 + 每条条目（模板行 + 条目动作行）+ 出口行；
+    // 行与行之间一条整行分割线。
     const branch = lines.some((l) => l.some((c) => isIndexedKey(c.key)));
     const outlet = branch ? 24 * rows.length : 0;
-    return 43 + headerH * rows.length + itemH * conds + outlet + addLabel;
+    return (
+        (ROW_KEY_H + headerH + ROW_ACTION_H) * rows.length +
+        ROW_SEP_H * (rows.length - 1) +
+        (itemH + ITEM_ACTION_H) * conds +
+        outlet +
+        addLabel
+    );
 };
 
 const functionHeight = (node, spec) => {
