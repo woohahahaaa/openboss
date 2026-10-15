@@ -239,13 +239,14 @@ func entry3TestFlow() string {
 			"position": map[string]any{"x": 720, "y": 0},
 			"data":     map[string]any{"title": "Foreach 逐条", "children": boxChildren},
 		},
-		// 前置子会话检查：有活跃子 → subsession_working；已是 sub 且无活跃子 → 退回 working；
+		// 前置子会话检查：有活跃子 → subsession_working；已是 sub 且无活跃子 → 退回 working
+		// （并重新起算静默计时，LastValidAt=now：等子会话的整段时间不算父会话的静默）；
 		// 其余情况交给后面的既有逻辑。
 		fnNode("scpre", "Subsession Check", 3, 0, map[string]string{"states": "working;subsession_working", "field": "State"}),
 		fnNode("csubany", "Condition", 4, 0, map[string]string{"rules": e3SubAnyRules()}),
 		fnNode("wsubany", "Session Sheet", 5, 0, sheetCfg("write", "sessionID", "State;StateColor", "subsession_working;#4cc157")),
 		fnNode("cissub", "Condition", 6, 0, map[string]string{"rules": e3IsSubRules()}),
-		fnNode("wdemote", "Session Sheet", 7, 0, sheetCfg("write", "sessionID", "State;StateColor", "working;#4cc157")),
+		fnNode("wdemote", "Session Sheet", 7, 0, sheetCfg("write", "sessionID", "State;LastValidAt;StateColor", "working;now;#4cc157")),
 		fnNode("exq", "Extract", 3, 1, map[string]string{"field": "QuietSeconds", "defaultValue": ""}),
 		fnNode("cevict", "Condition", 4, 1, map[string]string{"rules": e3EvictRules()}),
 		fnNode("del", "Session Sheet", 5, 1, map[string]string{"op": "delete", "matchFields": "sessionID", "writeFields": "", "newValues": ""}),

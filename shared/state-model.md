@@ -92,6 +92,49 @@ Both quiet-deadline conditions (`判断静默达标`, `判断静默截止`) read
 `Freezing = 0`, so a freezing session cannot be reminded or failed by the
 deadline; the next non-frozen sweep tick picks it up.
 
+## Waiting on a subsession — `subsession_working` and the quiet clock
+
+The 1s sweep reconciles every row against its live children (`检查子会话` —
+the direct children whose `State` is `working` or `subsession_working`):
+
+- a parent with at least one live child is written `subsession_working`
+  (`标记 subsession_working`) — but only from `working`, `subsession_working`,
+  `stopped`, `sick` or `remind_failed`, so a stopped parent waiting on a child
+  is not left stopped;
+- a parent whose state is already `subsession_working` and that has no live
+  child left is written back to `working` (`退回 working`).
+
+The routing, not the state name, is what keeps a waiting parent out of the
+reminder chain: `判断静默达标` and its deadline pre-gate are reached only
+through the `other` exit of `是否有活跃子`, so a row with a live child never
+reaches them at all. The invariant to preserve when editing either list:
+**every state the quiet gate accepts (`State = working`) must also appear in
+`是否有活跃子`'s state list**, otherwise a waiting parent in that state would
+fall through to the quiet chain with the child still running.
+
+The write-back to `working` must reset the quiet clock in the same write
+(`退回 working` carries `LastValidAt: now`). A parent that waits on a child
+emits no activity frames of its own, so its `LastValidAt` stays at the moment
+it handed over; the `subsession_working` label only *masks* the quiet gate, it
+does not stop or restart the clock. Without the reset the whole child-work
+window counts as the parent's quiet time, and the moment the child leaves the
+live set (its own `boss_stop` / `sick` / `remind_failed`, which can land
+minutes before the child actually finishes) the mask drops and an
+already-expired clock fires a reminder on the very next tick. The reset makes
+the clock start when the parent stops waiting: the waiting window is never
+counted, and a genuinely idle parent is still reminded `QuietSeconds` later.
+
+Known separate gap (not fixed by the reset): the quiet chain's threshold is
+fed by the `取静默阈值` (`Extract QuietSeconds`) card through an external-value
+port, and inside the per-element sweep a deferred consumer (`判断静默达标`,
+queued only when the deadline pre-gate fires) reads the threshold of the *last*
+`Extract` run — i.e. another row's `QuietSeconds`. With the factory default
+(every row 300) it is invisible; with per-session `/boss N` overrides it makes
+the effective threshold follow a neighbour row (a late or early reminder).
+Fixing it needs Go: either element-scoped external values in the engine or a
+derived `quietDue` field on the row snapshot (the pattern already used for
+`progressRemindDue`), with the canvas gate comparing that field.
+
 ## Trigger scopes — the workflow root
 
 Every executable branch hangs off a trigger container (`Trigger Scope`), and

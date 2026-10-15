@@ -9233,7 +9233,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"State\":\"working\",\"StateColor\":\"#4cc157\"}"
+          "value": "{\"State\":\"working\",\"LastValidAt\":\"now\",\"StateColor\":\"#4cc157\"}"
         },
         "nickname": "working 写入值（退回）",
         "parent": "group-default-6"
