@@ -130,6 +130,42 @@ describe('parseUILayout', () => {
         expect(spec!.groups['branches']).toMatchObject({ addLabel: '加一条规则', addStart: true, removable: true });
     });
 
+    it('组行模板多行（lines）：按行解析、row 摊平；row 单行 = lines 一行（向后兼容）', () => {
+        const spec = parseUILayout({
+            layout: [{ key: 'rules', repeat: 'branches' }],
+            groups: {
+                branches: {
+                    lines: [
+                        [{ key: 'name', component: 'text', label: '分支名' }],
+                        [
+                            { key: 'conds.0.field', component: 'text', label: '字段' },
+                            { key: 'conds.0.value', component: 'text', label: '比较值' },
+                        ],
+                    ],
+                    addLabel: '加一条规则',
+                },
+            },
+        });
+        const g = spec!.groups['branches'];
+        expect(g.lines.map((l) => l.map((c) => c.key))).toEqual([['name'], ['conds.0.field', 'conds.0.value']]);
+        expect(g.row.map((c) => c.key)).toEqual(['name', 'conds.0.field', 'conds.0.value']); // 摊平读取口径
+
+        // 旧写法 row：单行 lines（渲染与解析都不变）。
+        const old = parseUILayout({
+            layout: [{ key: 'r', repeat: 'g' }],
+            groups: { g: { row: [{ key: 'k', component: 'text', label: 'K' }], addLabel: '加' } },
+        })!;
+        expect(old.groups['g'].lines.map((l) => l.map((c) => c.key))).toEqual([['k']]);
+        expect(old.groups['g'].row.map((c) => c.key)).toEqual(['k']);
+
+        // lines 里的空行 / 非数组行丢掉；全无效 = 组未声明（渲染器不兜底）。
+        const empty = parseUILayout({
+            layout: [{ key: 'r', repeat: 'g' }],
+            groups: { g: { lines: [[], [5], 'x'], addLabel: '加' } },
+        })!;
+        expect(empty.groups['g']).toBeUndefined();
+    });
+
     it('组声明：removable/addStart 缺省 false；没有行模板的组视为未声明', () => {
         const spec = parseUILayout({
             layout: [{ key: 'rules', repeat: 'branches' }, { key: 'rules2', repeat: 'empty' }],
@@ -296,16 +332,14 @@ describe('组行数据与操作', () => {
     });
 
     it('demoGroupRows 播一行：dropdown 取 default/首个候选、switch 关、其余空', () => {
-        const group = {
-            name: 'branches',
-            row: [
-                { key: 'name', component: 'text' },
-                { key: 'op', component: 'dropdown', options: ['=', 'between'] },
-                { key: 'mode', component: 'dropdown', options: ['a', 'b'], default: 'b' },
-                { key: 'on', component: 'switch' },
-                { key: 'ext', component: 'port' },
-            ],
-        };
+        const cells = [
+            { key: 'name', component: 'text' },
+            { key: 'op', component: 'dropdown', options: ['=', 'between'] },
+            { key: 'mode', component: 'dropdown', options: ['a', 'b'], default: 'b' },
+            { key: 'on', component: 'switch' },
+            { key: 'ext', component: 'port' },
+        ];
+        const group = { name: 'branches', lines: [cells], row: cells };
         const state = demoGroupRows(group, 'rules', 1);
         expect(state.rows.map((r) => r.id)).toEqual(['rules[0]']);
         expect(state.rows[0].values).toEqual({ name: '', op: '=', mode: 'b', on: 'false' });

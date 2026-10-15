@@ -31,7 +31,7 @@ type condRule struct {
 //	  "description": "Condition：规则逐条匹配，命中即透传整包（否则走 other 出口）。",
 //	  "params": [
 //	    {"name":"data","type":"map[string]any","hasDefault":false,"defaultText":"","role":"in","help":"上游 JSON（如 Session Sheet 记录）"},
-//	    {"name":"rules","type":"string","hasDefault":false,"defaultText":"","role":"config","help":"JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"}
+//	    {"name":"rules","type":"string","hasDefault":false,"defaultText":"","role":"config","help":"JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"}
 //	  ],
 //	  "layout": [
 //	    [{"key":"data","component":"port","label":"上游数据","dir":"in"}],
@@ -46,12 +46,18 @@ type condRule struct {
 //	  ],
 //	  "groups": {
 //	    "branches": {
-//	      "row": [
-//	        {"key":"name","component":"text","label":"分支名","placeholder":"quietReached","width":136},
-//	        {"key":"match","component":"dropdown","label":"组合","options":["all","any"],"default":"all"},
-//	        {"key":"conds.0.field","component":"text","label":"字段","placeholder":"LastActivityAgo"},
-//	        {"key":"conds.0.op","component":"dropdown","label":"操作符","options":["=","!=",">",">=","<","<=","contains","notContains","between","empty","notEmpty"],"default":"="},
-//	        {"key":"conds.0.value","component":"text","label":"比较值","placeholder":"留空 = 取外接口","width":104}
+//	      "lines": [
+//	        [
+//	          {"key":"name","component":"text","label":"分支名","placeholder":"quietReached","width":136},
+//	          {"key":"match","component":"dropdown","label":"组合","options":["all","any"],"default":"all"}
+//	        ],
+//	        [
+//	          {"key":"conds.0.field","component":"text","label":"字段","placeholder":"LastActivityAgo"},
+//	          {"key":"conds.0.op","component":"dropdown","label":"操作符","options":["=","!=",">",">=","<","<=","contains","notContains","between","empty","notEmpty"],"default":"="}
+//	        ],
+//	        [
+//	          {"key":"conds.0.value","component":"text","label":"比较值","placeholder":"留空 = 取外接口"}
+//	        ]
 //	      ],
 //	      "addLabel": "加一条规则",
 //	      "removable": true

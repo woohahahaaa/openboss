@@ -22,7 +22,9 @@ import {
     applyGroupRowsEdit,
     branchIndexes,
     branchItemCells,
+    branchItemLines,
     deriveGroupRows,
+    groupHeaderLines,
     groupRowsValueText,
     hasIndexedCells,
     parseUILayout,
@@ -321,13 +323,46 @@ describe('分支组行内条目', () => {
         expect(hasIndexedCells(plain)).toBe(false);
     });
 
+    it('branchItemLines / groupHeaderLines：编号格子按行模板分行，普通格子归组头（多行模板）', () => {
+        const group = condGroup();
+        expect(branchItemLines(group, 1).map((l) => l.map((c) => c.key))).toEqual([
+            ['conds.1.field', 'conds.1.op'],
+            ['conds.1.value'],
+        ]);
+        expect(branchItemLines(group, 1).flat()).toEqual(branchItemCells(group, 1)); // 摊平口径不变
+        expect(groupHeaderLines(group).map((l) => l.map((c) => c.key))).toEqual([['name', 'match']]);
+        // 单行模板（旧写法 row）：所有格子一行，组头也一行。
+        const plain = repeatTargetsOf(
+            parseUILayout({
+                layout: [[{ key: 'a', component: 'text', label: 'A' }], { key: 'b', repeat: 'g' }],
+                groups: {
+                    g: {
+                        row: [
+                            { key: 'name', component: 'text', label: '名字' },
+                            { key: 'conds.0.field', component: 'text', label: '字段' },
+                        ],
+                        addLabel: '加',
+                    },
+                },
+            }),
+        )['b'];
+        expect(branchItemLines(plain, 0).map((l) => l.map((c) => c.key))).toEqual([['conds.0.field']]);
+        expect(groupHeaderLines(plain).map((l) => l.map((c) => c.key))).toEqual([['name']]);
+    });
+
     it('branchIndexes / branchItemCells：编号清单与格子 key（含 showIf 引用）跟着编号走', () => {
+        const base = condGroup();
+        const extra = {
+            key: 'conds.0.value',
+            component: 'text',
+            label: '比较值2',
+            showIf: { key: 'conds.0.op', equals: '=' },
+        };
+        // 模板加一行（lines 与摊平的 row 保持同一口径，同 parseGroups）。
         const group: UILayoutGroup = {
-            ...condGroup(),
-            row: [
-                ...condGroup().row,
-                { key: 'conds.0.value', component: 'text', label: '比较值2', showIf: { key: 'conds.0.op', equals: '=' } },
-            ],
+            ...base,
+            lines: [...base.lines, [extra]],
+            row: [...base.row, extra],
         };
         const rows = rowsOf([
             ['rules[0]', { 'conds.0.field': 'a', 'conds.1.field': 'b', 'conds.3.field': 'd' }],

@@ -20,7 +20,8 @@ import { parseUILayout, type UIGroupRowsMap, type UILayoutSpec } from '@/compone
 const Port: ComponentType<PortRendererProps> = ({ type, id }) =>
     createElement('span', { 'data-port': `${type}:${id}` });
 
-/** 分支组（与 condition.go 的 @ui 同形：行 = 一条分支、行内是条件编号块）。 */
+/** 分支组（与 condition.go 的 @ui 同形：行 = 一条分支、行内是条件编号块；
+ *  行模板走多行写法 lines：分支名+组合 / 字段+操作符 / 比较值整行宽）。 */
 const BRANCH_UI = {
     layout: [
         [{ key: 'data', component: 'port', label: '上游数据', dir: 'in' }],
@@ -29,12 +30,16 @@ const BRANCH_UI = {
     ],
     groups: {
         branches: {
-            row: [
-                { key: 'name', component: 'text', label: '分支名' },
-                { key: 'match', component: 'dropdown', label: '组合', options: ['all', 'any'], default: 'all' },
-                { key: 'conds.0.field', component: 'text', label: '字段' },
-                { key: 'conds.0.op', component: 'dropdown', label: '操作符', options: ['=', '>=', 'empty'], default: '=' },
-                { key: 'conds.0.value', component: 'text', label: '比较值' },
+            lines: [
+                [
+                    { key: 'name', component: 'text', label: '分支名' },
+                    { key: 'match', component: 'dropdown', label: '组合', options: ['all', 'any'], default: 'all' },
+                ],
+                [
+                    { key: 'conds.0.field', component: 'text', label: '字段' },
+                    { key: 'conds.0.op', component: 'dropdown', label: '操作符', options: ['=', '>=', 'empty'], default: '=' },
+                ],
+                [{ key: 'conds.0.value', component: 'text', label: '比较值' }],
             ],
             addLabel: '加一条规则',
             removable: true,
@@ -63,12 +68,12 @@ function specOf(ui: unknown): UILayoutSpec {
     return spec;
 }
 
-function render(spec: UILayoutSpec, groupRows: UIGroupRowsMap): string {
+function render(spec: UILayoutSpec, groupRows: UIGroupRowsMap, values: Record<string, string> = {}): string {
     return renderToStaticMarkup(
         createElement(LayoutBody, {
             spec,
             params: [],
-            values: {},
+            values,
             onChange: () => {},
             groupRows,
             portRenderer: Port,
@@ -174,9 +179,9 @@ describe('LayoutBody 行内排列（align / width，规范 §3.1）', () => {
         expect(html).toContain('flex-1');
     });
 
-    it('不写 align/width = 现状：格子仍是等分 flex-1，无对齐/推位/行内样式', () => {
+    it('不写 align/width = 现状：格子仍是等分 flex-1，无对齐/推位/行内样式（外加统一的格级 min-width）', () => {
         const html = render(specOf({ layout: [[{ key: 'plain', component: 'text', label: '不写' }]] }), {});
-        expect(html).toContain('class="flex min-w-0 flex-1 flex-col gap-0.5"');
+        expect(html).toContain('class="flex min-w-12 flex-1 flex-col gap-0.5"');
         expect(html).not.toContain('flex-none');
         expect(html).not.toContain('ml-auto');
         expect(html).not.toContain('mx-auto');
@@ -187,8 +192,90 @@ describe('LayoutBody 行内排列（align / width，规范 §3.1）', () => {
     it('不写的出口格 = 现状：内容贴右（justify-end），handle 贴格子右边缘', () => {
         const html = render(specOf({ layout: [[{ key: 'out', component: 'output', label: '结果', type: 'JSON' }]] }), {});
         expect(html).toContain(
-            'class="relative flex min-w-0 flex-1 items-center justify-end gap-1 text-[11px] -mr-3 pr-6"',
+            'class="relative flex min-w-12 flex-1 items-center justify-end gap-1 text-[11px] -mr-3 pr-6"',
         );
+    });
+
+    it('格子通用行为（规范 §3.2）：统一 min-width；值控件悬停 title = 全值（label 的 title 仍是参数说明）', () => {
+        const spec = specOf({ layout: [[{ key: 'plain', component: 'text', label: '字段' }]] });
+        const html = render(spec, {}, { plain: 'eventType' });
+        expect(html).toContain('min-w-12'); // 所有格子统一的最小宽度
+        expect(html).toContain('<div class="w-full min-w-0" title="eventType">'); // 控件容器挂全值 title
+        expect(html).toContain('title="plain"'); // label 的 tooltip（参数说明，缺声明时回落 key）不受影响
+        // 没有值时不给空 title（不弹空气泡）。
+        expect(render(spec, {})).toContain('<div class="w-full min-w-0"><input');
+    });
+});
+
+describe('LayoutBody 组行模板多行（lines，规范 §5）', () => {
+    const PLAIN_LINES_UI = {
+        layout: [[{ key: 'data', component: 'port', label: '上游数据', dir: 'in' }], { key: 'rows', repeat: 'g' }],
+        groups: {
+            g: {
+                lines: [
+                    [
+                        { key: 'name', component: 'text', label: '名字' },
+                        { key: 'kind', component: 'dropdown', label: '类型', options: ['a', 'b'], default: 'a' },
+                    ],
+                    [{ key: 'ext', component: 'port', label: '外接值', dir: 'in' }],
+                ],
+                addLabel: '加一行',
+                removable: true,
+            },
+        },
+    };
+
+    it('普通组按行渲染：行 key 在第一行，＋/✕ 在最后一个有内容的行尾', () => {
+        const html = render(specOf(PLAIN_LINES_UI), {
+            rows: { seq: 1, rows: [{ id: 'rows[0]', values: { name: '甲', kind: 'b' } }] },
+        });
+        expect(html.match(/flex items-start gap-1\.5/g)?.length).toBe(2); // 两行
+        expect(html).toContain('rows[0]');
+        expect(html).toContain('data-port="target:in:rows[0]:ext"'); // 第二行的通用行内口照旧
+        // 行操作按钮在最后一行（外接值之后）。
+        expect(html.indexOf('data-port="target:in:rows[0]:ext"')).toBeLessThan(html.indexOf('aria-label="删除该行"'));
+        expect(html).toContain('加一行');
+    });
+
+    it('分支条目按行模板分行：字段+操作符一行、比较值一行（整行宽）', () => {
+        const html = render(specOf(BRANCH_UI), {
+            rules: {
+                seq: 1,
+                rows: [{ id: 'rules[0]', values: { name: 'r', 'conds.0.field': 'a', 'conds.0.op': '=', 'conds.0.value': 'v' } }],
+            },
+        });
+        // 条目第二行以比较值格开头：编号角标不再占条目行最左。
+        expect(html).toContain('pr-2 text-[10.5px] pt-0.5"><div class="flex min-w-12 flex-1 flex-col gap-0.5">');
+        // 字段/操作符格在第一行（两者同排），比较值格在第二行。
+        const fieldAt = html.indexOf('title="conds.0.field"');
+        const opAt = html.indexOf('title="conds.0.op"');
+        const valueAt = html.indexOf('title="conds.0.value"');
+        expect(fieldAt).toBeGreaterThan(0);
+        expect(fieldAt).toBeLessThan(opAt);
+        expect(opAt).toBeLessThan(valueAt);
+    });
+
+    it('编号角标 + 外接输入口在该条目「比较值」格的格内锚点（标签行行首，不再挤在条目行最左）', () => {
+        const html = render(specOf(BRANCH_UI), {
+            rules: {
+                seq: 1,
+                rows: [
+                    {
+                        id: 'rules[0]',
+                        values: { name: 'r', 'conds.0.field': 'a', 'conds.0.op': '=', 'conds.0.value': '' },
+                    },
+                ],
+            },
+        });
+        // 口 + 角标在同一个格内锚点里，紧跟在该格的「比较值」标签之前。
+        expect(html).toContain(
+            '<span class="relative flex shrink-0 items-center"><span data-port="target:in:value:0:0"></span>' +
+                '<span class="flex size-4 shrink-0 items-center justify-center rounded border border-border bg-muted/50 font-mono text-[9px] text-muted-foreground/80" ' +
+                'title="第 1 条条件：比较值留空 → 外接输入口 value:0:0">①</span></span>',
+        );
+        expect(html.indexOf('data-port="target:in:value:0:0"')).toBeLessThan(html.indexOf('title="conds.0.value"'));
+        // 角标在条目里（比较值格），不在条目行最左：条目行以格子开头。
+        expect(html).not.toContain('text-[10.5px] pt-1"><span class="flex size-4');
     });
 });
 

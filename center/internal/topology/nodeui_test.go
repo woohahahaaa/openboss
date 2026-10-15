@@ -516,6 +516,134 @@ func Demo(a string, b string, rows string) {}
 	}
 }
 
+// TestScanUILayoutLines 钉住组行模板的多行写法（groups.lines，规范 §5）：
+// lines 与 row 二选一，行内元素跨行进同一作用域（key 唯一、showIf 跨行可见），
+// 扫描输出原样下发；row 单行照旧（向后兼容）。
+func TestScanUILayoutLines(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "lines.go", `package nodedemo
+
+// Demo 演示。
+// @ui {
+//   "name": "Demo",
+//   "description": "演示。",
+//   "params": [
+//     {"name":"rows","type":"string","hasDefault":false,"defaultText":"","role":"config","help":"行序列"}
+//   ],
+//   "layout": [
+//     {"key":"rows","repeat":"branches"},
+//     [{"key":"out","component":"output","label":"结果","type":"JSON"}]
+//   ],
+//   "groups": {
+//     "branches": {
+//       "lines": [
+//         [
+//           {"key":"name","component":"text","label":"分支名"}
+//         ],
+//         [
+//           {"key":"op","component":"dropdown","label":"操作符","options":["=","!="],"default":"="},
+//           {"key":"value","component":"text","label":"比较值","showIf":{"key":"op","in":["=","!="]}}
+//         ]
+//       ],
+//       "addLabel": "加一行"
+//     }
+//   }
+// }
+func Demo(rows string) {}
+`)
+	res, err := Scan(dir, "")
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if res.NodeCount != 1 {
+		t.Fatalf("want 1 node, got %d", res.NodeCount)
+	}
+	group, ok := res.Nodes[0].Groups["branches"].(map[string]any)
+	if !ok {
+		t.Fatalf("groups.branches = %+v", res.Nodes[0].Groups["branches"])
+	}
+	if _, hasRow := group["row"]; hasRow {
+		t.Fatalf("lines 写法不应带 row 键: %+v", group)
+	}
+	lines, ok := group["lines"].([]any)
+	if !ok || len(lines) != 2 {
+		t.Fatalf("groups.branches.lines = %+v", group["lines"])
+	}
+	line1, ok := lines[1].([]any)
+	if !ok || len(line1) != 2 {
+		t.Fatalf("lines[1] = %+v", lines[1])
+	}
+	value, ok := line1[1].(map[string]any)
+	if !ok {
+		t.Fatalf("lines[1][1] = %+v", line1[1])
+	}
+	// showIf 引用同一作用域里另一行的元素 key（跨行可见）。
+	show, ok := value["showIf"].(map[string]any)
+	if !ok || show["key"] != "op" {
+		t.Fatalf("lines 里的 showIf = %+v", value["showIf"])
+	}
+}
+
+// TestScanUILayoutLinesInvalid 钉住 lines 的硬规则：与 row 二选一（都缺/都写
+// 报错）、行必须非空元素数组、跨行的 key 重复照样报错。
+func TestScanUILayoutLinesInvalid(t *testing.T) {
+	base := `"params":[{"name":"a","hasDefault":true,"defaultText":"1","role":"config"}],"layout":[{"key":"a","repeat":"g"}]`
+	cases := []struct {
+		name string
+		ui   string
+		want string
+	}{
+		{
+			"row 与 lines 同时写",
+			`{` + base + `,"groups":{"g":{"row":[{"key":"x","component":"text","label":"x"}],"lines":[[{"key":"x","component":"text","label":"x"}]],"addLabel":"加"}}}`,
+			"恰好给一个行模板",
+		},
+		{
+			"row 与 lines 都没写",
+			`{` + base + `,"groups":{"g":{"addLabel":"加"}}}`,
+			"恰好给一个行模板",
+		},
+		{
+			"lines 空数组",
+			`{` + base + `,"groups":{"g":{"lines":[],"addLabel":"加"}}}`,
+			"必须是非空行数组",
+		},
+		{
+			"lines 里空行",
+			`{` + base + `,"groups":{"g":{"lines":[[{"key":"x","component":"text","label":"x"}],[]],"addLabel":"加"}}}`,
+			"lines[1] 必须是非空元素数组",
+		},
+		{
+			"lines 里行不是数组",
+			`{` + base + `,"groups":{"g":{"lines":[{"key":"x","component":"text","label":"x"}],"addLabel":"加"}}}`,
+			"lines[0] 必须是非空元素数组",
+		},
+		{
+			"跨行 key 重复",
+			`{` + base + `,"groups":{"g":{"lines":[[{"key":"x","component":"text","label":"x"}],[{"key":"x","component":"text","label":"y"}]],"addLabel":"加"}}}`,
+			"重复",
+		},
+		{
+			"跨行 showIf 引用不存在",
+			`{` + base + `,"groups":{"g":{"lines":[[{"key":"x","component":"text","label":"x","showIf":{"key":"ghost","equals":"1"}}]],"addLabel":"加"}}}`,
+			"引用的 key",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, dir, "bad.go", "package nodedemo\n\n// Demo 演示。\n// @ui "+tc.ui+"\nfunc Demo(a string) {}\n")
+			res, err := Scan(dir, "")
+			if err == nil {
+				t.Fatalf("坏 @ui 必须报错，得到节点 %+v", res)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("错误信息应包含 %q: %v", tc.want, err)
+			}
+		})
+	}
+}
+
 // TestScanAllNodesValid 扫全部节点：任何 @ui 校验错误都让测试失败——
 // scripts/check.sh 的裁判步骤直接跑它（扫描器就是唯一裁判）。
 func TestScanAllNodesValid(t *testing.T) {

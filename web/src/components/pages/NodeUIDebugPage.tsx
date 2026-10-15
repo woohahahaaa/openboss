@@ -28,7 +28,8 @@ import {
 
 /** 默认示例（按 shared/node-ui-spec.md 的总表）：输入口 / 多列并排 / showIf
  *  （equals + in）/ 组件目录全览 / 行内排列（align 一左一右、width 撑满 + 固定宽）/
- *  groups 的组头 +、行内 +、组尾按钮、行 ✕、行内 showIf、行内外接口。 */
+ *  groups 的组头 +、行内 +、组尾按钮、行 ✕、行内 showIf、行内外接口——组行模板走
+ *  多行写法 lines（分支名+操作符 / 比较值+上限 / 外接值三行）。 */
 const DEFAULT_UI_JSON = `{
   "layout": [
     [{"key":"title","component":"h1","text":"条件判断"}],
@@ -56,12 +57,18 @@ const DEFAULT_UI_JSON = `{
   ],
   "groups": {
     "branches": {
-      "row": [
-        {"key":"name","component":"text","label":"分支名","placeholder":"quietReached"},
-        {"key":"op","component":"dropdown","label":"操作符","options":["=","!=","between","empty"],"default":"="},
-        {"key":"value","component":"text","label":"比较值","showIf":{"key":"op","in":["=","!=","between"]}},
-        {"key":"upper","component":"number","label":"上限","showIf":{"key":"op","equals":"between"}},
-        {"key":"ext","component":"port","label":"外接值","dir":"in"}
+      "lines": [
+        [
+          {"key":"name","component":"text","label":"分支名","placeholder":"quietReached"},
+          {"key":"op","component":"dropdown","label":"操作符","options":["=","!=","between","empty"],"default":"="}
+        ],
+        [
+          {"key":"value","component":"text","label":"比较值","showIf":{"key":"op","in":["=","!=","between"]}},
+          {"key":"upper","component":"number","label":"上限","showIf":{"key":"op","equals":"between"}}
+        ],
+        [
+          {"key":"ext","component":"port","label":"外接值","dir":"in"}
+        ]
       ],
       "addLabel": "＋ 添加分支",
       "addStart": true,
@@ -273,6 +280,9 @@ export function NodeUIDebugPage() {
                 <br />
                 元素可选排列字段（所有组件通用）：align（left|center|right，行内对齐；right 起整段右推）、
                 width（auto|fill|数字 px，行内宽度）；不写 = 现状（等分/贴边，与现在完全一致）。
+                <br />
+                组行模板：row（单行）或 lines（多行，每行一个非空元素数组，行与行上下堆叠）；格子统一
+                min-width、值超宽省略号截断、悬停显示全值。
             </footer>
         </div>
     );

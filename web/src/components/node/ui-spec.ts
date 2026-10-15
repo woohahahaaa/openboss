@@ -5,7 +5,9 @@
 //
 //   layout    卡片正文的行数组：一行 = 元素对象数组（并排），或 repeat 行
 //             {"key": 序列化目标参数, "repeat": 组名, "showIf"?: …}。
-//   groups    可增删行的组声明：{row, addLabel, addStart, removable}。
+//   groups    可增删行的组声明：{row | lines, addLabel, addStart, removable}；
+//             行模板单行写 row（旧写法）、多行写 lines（每行一个非空元素数组，
+//             规范 §5）——解析后统一成 lines，row 是 lines 的单行简写。
 //   元素      {key, component, props…, showIf, align?, width?}；component 见
 //             UI_COMPONENTS 白名单（h1 h2 divider divider-weak text textarea
 //             number switch dropdown json file port output）。不认识的 component
@@ -143,11 +145,13 @@ export interface UILayoutElement {
     default?: string | number | boolean;
 }
 
-/** 一个组声明（@ui groups 的一条）：row 是行模板，addLabel 是组尾按钮文案。 */
+/** 一个组声明（@ui groups 的一条）：行模板（row 单行 / lines 多行）+ addLabel。 */
 export interface UILayoutGroup {
     /** 组名（repeat 行引用它）。 */
     name: string;
-    /** 行模板：一行 = 数组的一个元素（字段清单）。 */
+    /** 行模板按行展开（`row` = 单行简写 → 一行；`lines` = 多行原样）。 */
+    lines: UILayoutElement[][];
+    /** 行模板摊平后的格子清单（`row` 时代的读取口径：跨行按模板顺序）。 */
     row: UILayoutElement[];
     /** 组尾 push 按钮文案（扫描器必填；渲染器缺省 = 不画按钮）。 */
     addLabel?: string;
@@ -244,14 +248,24 @@ function parseGroups(raw: unknown): Record<string, UILayoutGroup> {
     for (const [name, value] of Object.entries(raw as Record<string, unknown>)) {
         if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
         const o = value as Record<string, unknown>;
-        const rowRaw = Array.isArray(o.row) ? o.row : [];
-        const row = rowRaw
-            .map((r) => normalizeElement(r))
-            .filter((r): r is UILayoutElement => !!r);
-        if (row.length === 0) continue; // 没有行模板的组没法渲染，视为未声明
+        // 行模板两种写法（规范 §5）：row（单行，旧写法）/ lines（多行，新写法）；
+        // 都解析成「行的数组」，row 是 lines 的单行简写。
+        const rawLines = Array.isArray(o.lines)
+            ? o.lines
+            : Array.isArray(o.row)
+              ? [o.row]
+              : [];
+        const lines = rawLines
+            .filter((l): l is unknown[] => Array.isArray(l))
+            .map((l) =>
+                l.map((r) => normalizeElement(r)).filter((r): r is UILayoutElement => !!r),
+            )
+            .filter((l) => l.length > 0);
+        if (lines.length === 0) continue; // 没有行模板的组没法渲染，视为未声明
         out[name] = {
             name,
-            row,
+            lines,
+            row: lines.flat(),
             addLabel: str(o.addLabel) || undefined,
             addStart: o.addStart === true,
             removable: o.removable === true,
@@ -529,16 +543,36 @@ export function branchIndexes(group: UILayoutGroup, row: UIGroupRow | undefined)
     return Array.from({ length: max + 1 }, (_, i) => i);
 }
 
-/** branchItemCells 行的第 index 条编号条目的单元格：模板 key（含 showIf 引用）
- *  的编号段整体换成 index——一行多条时格子与显示条件都跟着编号走。 */
+/** branchItemCells 行的第 index 条编号条目的单元格（跨行按模板顺序摊平）：模板 key
+ *  （含 showIf 引用）的编号段整体换成 index——一行多条时格子与显示条件都跟着编号走。 */
 export function branchItemCells(group: UILayoutGroup, index: number): UILayoutElement[] {
-    return group.row
-        .filter((c) => !!parseIndexedCell(c.key))
-        .map((c) => {
-            const cell: UILayoutElement = { ...c, key: indexedCellKey(c.key, index) };
-            if (cell.showIf) cell.showIf = { ...cell.showIf, key: indexedCellKey(cell.showIf.key, index) };
-            return cell;
-        });
+    return branchItemLines(group, index).flat();
+}
+
+/** branchItemLines 行的第 index 条编号条目**按行模板分行**：每个模板行里属于该
+ *  条目的格子一组（编号段换成 index，showIf 引用同换），空行丢掉——多行行模板
+ *  （规范 §5 的 lines）下，条目按模板行上下排开（如 Condition 的「字段+操作符」/
+ *  「比较值整行宽」）。 */
+export function branchItemLines(group: UILayoutGroup, index: number): UILayoutElement[][] {
+    return group.lines
+        .map((line) =>
+            line
+                .filter((c) => !!parseIndexedCell(c.key))
+                .map((c) => {
+                    const cell: UILayoutElement = { ...c, key: indexedCellKey(c.key, index) };
+                    if (cell.showIf) cell.showIf = { ...cell.showIf, key: indexedCellKey(cell.showIf.key, index) };
+                    return cell;
+                }),
+        )
+        .filter((line) => line.length > 0);
+}
+
+/** groupHeaderLines 组行模板里不参与「行内编号条目」的格子（分支组的分支名/组合
+ *  等），按模板行分组——组头照模板的行数渲染（单行模板 = 一行，旧观感不变）。 */
+export function groupHeaderLines(group: UILayoutGroup): UILayoutElement[][] {
+    return group.lines
+        .map((line) => line.filter((c) => !parseIndexedCell(c.key)))
+        .filter((line) => line.length > 0);
 }
 
 /** repeatTargetsOf repeat 目标参数键（= 组行数据的存储键）→ 组声明。 */

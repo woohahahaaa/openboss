@@ -104,7 +104,7 @@ export function ConfigControl({
         const digitsOnly = widget === 'digits';
         return (
             <Input
-                className="h-6 text-[11px] nodrag"
+                className="h-6 text-ellipsis text-[11px] nodrag"
                 type={digitsOnly ? 'text' : 'number'}
                 inputMode={digitsOnly ? 'numeric' : undefined}
                 placeholder={param.defaultText}
@@ -115,7 +115,7 @@ export function ConfigControl({
     }
     return (
         <Input
-            className="h-6 text-[11px] nodrag"
+            className="h-6 text-ellipsis text-[11px] nodrag"
             type="text"
             placeholder={param.defaultText || '填入值'}
             value={v}

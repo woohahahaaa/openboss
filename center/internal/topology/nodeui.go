@@ -1,5 +1,5 @@
 // nodeui.go：@ui 新 UI 模型的组件目录与校验（layout / groups / showIf /
-// align / width）。
+// align / width；组的行模板支持单行 row 与多行 lines）。
 //
 // 节点界面是数据：函数的 @ui 块声明卡片长什么样，扫描器只抽取文本并做严格
 // 校验（永不执行函数），渲染器按数据渲染、没有任何兜底。本文件是组件白名单
@@ -229,7 +229,8 @@ func validateUILayout(ui uiDoc) error {
 	return nil
 }
 
-// validateUIGroup 校验一个组的声明与 row 模板。
+// validateUIGroup 校验一个组的声明与行模板：row（单行）与 lines（多行）二选一，
+// 行模板里的元素进同一个作用域（key 唯一、showIf 跨行可见）。
 func validateUIGroup(name string, raw any, params map[string]Param) error {
 	where := "groups." + name
 	g, ok := raw.(map[string]any)
@@ -238,18 +239,14 @@ func validateUIGroup(name string, raw any, params map[string]Param) error {
 	}
 	for _, field := range sortedKeys(g) {
 		switch field {
-		case "row", "addLabel", "addStart", "removable":
+		case "row", "lines", "addLabel", "addStart", "removable":
 		default:
-			return fmt.Errorf("%s 不接受字段 %q（只许 row/addLabel/addStart/removable）", where, field)
+			return fmt.Errorf("%s 不接受字段 %q（只许 row/lines/addLabel/addStart/removable）", where, field)
 		}
 	}
-	rowRaw, ok := g["row"]
-	if !ok {
-		return fmt.Errorf("%s 缺少 row 模板", where)
-	}
-	row, ok := rowRaw.([]any)
-	if !ok || len(row) == 0 {
-		return fmt.Errorf("%s 的 row 模板必须是非空元素数组", where)
+	lines, multiline, err := uiGroupLines(where, g)
+	if err != nil {
+		return err
 	}
 	label, _ := g["addLabel"].(string)
 	if strings.TrimSpace(label) == "" {
@@ -262,13 +259,54 @@ func validateUIGroup(name string, raw any, params map[string]Param) error {
 			}
 		}
 	}
-	scope := &uiScope{where: where + ".row", top: false, params: params, keys: map[string]string{}}
-	for j, el := range row {
-		if err := scope.addElement(fmt.Sprintf("%s.row[%d]", where, j), el); err != nil {
-			return err
+	scopeWhere := where + ".row"
+	if multiline {
+		scopeWhere = where + ".lines"
+	}
+	scope := &uiScope{where: scopeWhere, top: false, params: params, keys: map[string]string{}}
+	for i, line := range lines {
+		for j, el := range line {
+			cellWhere := fmt.Sprintf("%s.row[%d]", where, j)
+			if multiline {
+				cellWhere = fmt.Sprintf("%s.lines[%d][%d]", where, i, j)
+			}
+			if err := scope.addElement(cellWhere, el); err != nil {
+				return err
+			}
 		}
 	}
 	return scope.checkShowIf()
+}
+
+// uiGroupLines 取一个组的行模板并归一成「行的数组」：row（单行，旧写法）与
+// lines（多行，新写法）二选一——都缺或都写都报错；每行必须是非空元素数组。
+// 第二个返回值标记模板是否走的 lines 多行写法（报错定位用）。
+func uiGroupLines(where string, g map[string]any) ([][]any, bool, error) {
+	rowRaw, hasRow := g["row"]
+	linesRaw, hasLines := g["lines"]
+	if hasRow == hasLines {
+		return nil, false, fmt.Errorf("%s 必须恰好给一个行模板：row（单行）或 lines（多行）", where)
+	}
+	if hasRow {
+		row, ok := rowRaw.([]any)
+		if !ok || len(row) == 0 {
+			return nil, false, fmt.Errorf("%s 的 row 模板必须是非空元素数组", where)
+		}
+		return [][]any{row}, false, nil
+	}
+	raw, ok := linesRaw.([]any)
+	if !ok || len(raw) == 0 {
+		return nil, true, fmt.Errorf("%s 的 lines 模板必须是非空行数组（每行一个非空元素数组）", where)
+	}
+	lines := make([][]any, 0, len(raw))
+	for i, lineRaw := range raw {
+		line, ok := lineRaw.([]any)
+		if !ok || len(line) == 0 {
+			return nil, true, fmt.Errorf("%s 的 lines[%d] 必须是非空元素数组", where, i)
+		}
+		lines = append(lines, line)
+	}
+	return lines, true, nil
 }
 
 // addElement 校验并登记一个元素（key / component / props / showIf / 绑定）。

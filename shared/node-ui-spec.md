@@ -19,7 +19,7 @@
                     └───────────────────────────────────────────────┘
   @ui {…} ──扫描器──►│ layout + groups + showIf（视图层，纯数据）      │──► 渲染器按数据渲染（无兜底）
    (注释文本)         │   元素 = {key, component, props…, showIf}      │
-                    │   组   = {row, addLabel, addStart, removable}  │
+                    │   组   = {row | lines, addLabel, addStart, …}  │
                     └───────────────────────────────────────────────┘
   旧字段 widgets / parts：**已删除**——扫描器不再接受这两个键（声明它们会因
   未知键让整个扫描失败、节点不上架），前端也没有对应分支；没有 layout 的
@@ -63,7 +63,7 @@
 | `props…` | 见 §4 | 组件声明 | **只许目录声明的 prop，多写一个报错**；必填 prop 缺失/类型不符也报错 |
 
 `showIf` 恰好一个运算符，且只许引用**同一作用域**（顶层 layout，或所在组的
-row 模板）里的另一个元素 `key`：
+行模板 `row`/`lines`——跨行也可引用）里的另一个元素 `key`：
 
 ```json
 {"key": "createIfMissing", "equals": "true"}
@@ -114,6 +114,21 @@ row 模板）里的另一个元素 `key`：
 ]
 ```
 
+### 3.2 格子通用行为（所有组件、所有行模板同一套）
+
+渲染器对**每一个格子**（顶层行与组行模板都算）有一致的行为，不需要、也不许在
+`@ui` 里逐节点声明：
+
+| 行为 | 说明 |
+|---|---|
+| 统一最小宽度 | 每个格子有同一份 `min-width`（48px）：行内挤压时格子不会缩成一条，控件始终可点可读；固定 `width` 的格子照旧不伸缩 |
+| 超宽省略号 | 单行文本一律省略号截断（label / 端口名 / 出口名；值控件在框内截断——Chrome 下 `text-overflow: ellipsis` 同样生效） |
+| 悬停全值 | 值控件的完整值挂在控件容器的 `title` 上：值再长，悬停即可读到全值；label 的 `title` 仍是参数说明（`help`，缺声明回落 key） |
+| 格内锚点（可选） | 渲染器可以在格子内部渲染一个「格内锚点」，位置对所有行模板统一：**值控件在标签行行首（与 label 同排）、没有标签行的组件在格内右上角**。行内编号条目的编号角标（① ② …）与外接输入口就走它——口与角标属于该格，不再挤在条目行最左 |
+
+要点：这三条都是**渲染器行为**，不是 `@ui` 字段——写不写 layout 都一样生效；
+静态文案（`h1`/`h2`）是内容不是标签，仍按原样换行、不截断。
+
 ## 4. 组件目录（总表）
 
 所有元素都还有公共字段 `key` / `component` / `showIf` / `align` / `width`
@@ -162,10 +177,33 @@ type/accept/dir；数字 = rows/min/max/default(number)；布尔 = default(switc
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `row` | 元素数组 | 是 | 行模板（非空）。**每个行实例 = 数组的一个元素** |
+| `row` | 元素数组 | 与 `lines` 二选一 | 行模板（非空）。**单行写法** = `lines: [row]`，旧声明照旧 |
+| `lines` | 元素数组的数组 | 与 `row` 二选一 | **多行行模板**：每行一个非空元素数组；行内元素并排、行与行上下堆叠（间距风格），一行一个语义块（如「字段+操作符」/「比较值整行宽」） |
 | `addLabel` | string | 是 | 新增行按钮文案 |
 | `addStart` | bool | 否 | 默认 false；true 时组首另有新增按钮（unshift） |
 | `removable` | bool | 否 | 默认 false；true 时行可删（✕） |
+
+行模板的两种写法二选一（都缺、都写都报错）；**作用域是整份行模板**：`key` 在
+组里恰好出现一次（跨行也算），`showIf` 可引用同一组里**任意一行**的元素。渲染
+时：行 key（`rules[0]`）在第一行，行内 ＋/✕ 在最后一个有内容的行尾；分支组
+（行内带编号段的格子）的每个条目按模板行排开——编号角标与外接输入口在该条目
+「比较值」格的格内锚点（见 §3.2）。
+
+```json
+"lines": [
+  [
+    {"key": "name", "component": "text", "label": "分支名"},
+    {"key": "match", "component": "dropdown", "label": "组合", "options": ["all", "any"], "default": "all"}
+  ],
+  [
+    {"key": "conds.0.field", "component": "text", "label": "字段"},
+    {"key": "conds.0.op", "component": "dropdown", "label": "操作符", "options": ["=", "!="], "default": "="}
+  ],
+  [
+    {"key": "conds.0.value", "component": "text", "label": "比较值"}
+  ]
+]
+```
 
 layout 里的 **repeat 行**把组接到参数上：
 
@@ -241,7 +279,8 @@ func Demo(data map[string]any, mode string, limit int, rows string) map[string]a
 ### ① 条件节点的 `groups.branches`（桥接到现有 `rules`）
 
 目标：把旧 `condition-rules` 区块换成组，**Go 节点零改动**——画布在调用前把
-行序列化成节点现在认的 `rules` JSON 字符串：
+行序列化成节点现在认的 `rules` JSON 字符串。行模板走多行写法（§5）：分支名+组合
+一行、字段+操作符一行、比较值整行宽一行——300px 卡宽下字段与比较值都完整可读：
 
 ```json
 "layout": [
@@ -251,12 +290,18 @@ func Demo(data map[string]any, mode string, limit int, rows string) map[string]a
 ],
 "groups": {
   "branches": {
-    "row": [
-      {"key":"name","component":"text","label":"分支名","placeholder":"quietReached"},
-      {"key":"match","component":"dropdown","label":"组合","options":["all","any"],"default":"all"},
-      {"key":"field","component":"text","label":"字段","placeholder":"LastActivityAgo"},
-      {"key":"op","component":"dropdown","label":"操作符","options":["=","!=",">",">=","<","<=","contains","notContains","empty","notEmpty"],"default":"="},
-      {"key":"value","component":"text","label":"比较值","placeholder":"留空 = 取外接口"}
+    "lines": [
+      [
+        {"key":"name","component":"text","label":"分支名","placeholder":"quietReached","width":136},
+        {"key":"match","component":"dropdown","label":"组合","options":["all","any"],"default":"all"}
+      ],
+      [
+        {"key":"conds.0.field","component":"text","label":"字段","placeholder":"LastActivityAgo"},
+        {"key":"conds.0.op","component":"dropdown","label":"操作符","options":["=","!=",">",">=","<","<=","contains","notContains","empty","notEmpty"],"default":"="}
+      ],
+      [
+        {"key":"conds.0.value","component":"text","label":"比较值","placeholder":"留空 = 取外接口"}
+      ]
     ],
     "addLabel": "加一条规则",
     "removable": true
@@ -266,8 +311,9 @@ func Demo(data map[string]any, mode string, limit int, rows string) map[string]a
 
 桥接：行序列（每行 = 一条规则 `{name, match, conds:[{field,op,value}]}`）由画布
 序列化成 `rules` 参数值（JSON 文本），`Condition(data, rules)` 一行不改。行的
-`value` 留空时画布在该行显示外接输入口（既有行为）；分支出口由画布按行渲染
-（`out:<name>`）+ 固定 `other`——所以没有 `outs` 的节点，出口 key 自由。
+`value` 留空时画布在该条目的「比较值」格显示外接输入口（既有行为，位置见 §3.2：
+口与编号角标在该格的格内锚点上）；分支出口由画布按行渲染（`out:<name>`）+
+固定 `other`——所以没有 `outs` 的节点，出口 key 自由。
 
 ### ② Session Sheet 的 `showIf`：`createValues` 只在开关打开时出现
 
@@ -301,8 +347,9 @@ func Demo(data map[string]any, mode string, limit int, rows string) map[string]a
    key 不是输入参数、出口 key 不在 `outs`（声明了 `outs` 时）——都报错。
 4. **layout 不许重复/空行**：同一作用域 key 恰好出现一次；每组恰好被引用一次；
    行数组不许为空；**layout 完整**——每个参数恰好出现一次，声明出口每个出现一次。
-5. **groups 声明了就必须被引用**；组字段只许 `row`/`addLabel`/`addStart`/`removable`；
-   `addLabel` 必填，`row` 非空。
+5. **groups 声明了就必须被引用**；组字段只许 `row`/`lines`/`addLabel`/`addStart`/
+   `removable`；`addLabel` 必填，行模板必须**恰好**用 `row`（单行）或 `lines`
+   （多行）声明一个，每行非空。
 6. **showIf 只许 key + 恰好一个 `equals`/`in`**，且只许引用同一作用域里的 key。
 7. **渲染器无兜底**：layout 没声明的参数/出口就是不渲染；不存在「按类型猜
    控件」「按节点名特判」「旧 widgets/parts 字段回落」的第二条路径。唯一的

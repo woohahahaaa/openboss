@@ -36,7 +36,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -56,9 +56,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -76,7 +76,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -103,56 +103,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -302,7 +309,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -322,9 +329,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -342,7 +349,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -369,56 +376,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -480,7 +494,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -500,9 +514,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -520,7 +534,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -547,56 +561,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -658,7 +679,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -678,9 +699,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -698,7 +719,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -725,56 +746,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -839,7 +867,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -859,9 +887,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -879,7 +907,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -906,56 +934,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -1017,7 +1052,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -1037,9 +1072,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -1057,7 +1092,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -1084,56 +1119,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -1195,7 +1237,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -1215,9 +1257,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -1235,7 +1277,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -1262,56 +1304,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -1373,7 +1422,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -1393,9 +1442,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -1413,7 +1462,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -1440,56 +1489,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -1551,7 +1607,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -1571,9 +1627,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -1591,7 +1647,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -1618,56 +1674,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -1746,7 +1809,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -1766,9 +1829,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -1786,7 +1849,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -1813,56 +1876,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -1939,7 +2009,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -1959,9 +2029,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -1979,7 +2049,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -2006,56 +2076,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -2117,7 +2194,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -2137,9 +2214,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -2157,7 +2234,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -2184,56 +2261,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -2295,7 +2379,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -2315,9 +2399,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -2335,7 +2419,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -2362,56 +2446,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -2530,7 +2621,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -2550,9 +2641,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -2570,7 +2661,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -2597,56 +2688,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -2708,7 +2806,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -2728,9 +2826,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -2748,7 +2846,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -2775,56 +2873,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -2886,7 +2991,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -2906,9 +3011,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -2926,7 +3031,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -2953,56 +3058,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -3067,7 +3179,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -3087,9 +3199,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -3107,7 +3219,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -3134,56 +3246,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -3245,7 +3364,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -3265,9 +3384,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -3285,7 +3404,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -3312,56 +3431,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -3423,7 +3549,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -3443,9 +3569,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -3463,7 +3589,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -3490,56 +3616,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -9190,7 +9323,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -9210,9 +9343,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -9230,7 +9363,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -9257,56 +9390,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -10384,7 +10524,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -10404,9 +10544,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -10424,7 +10564,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -10451,56 +10591,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -10850,7 +10997,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -10870,9 +11017,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -10890,7 +11037,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -10917,56 +11064,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -11028,7 +11182,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -11048,9 +11202,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -11068,7 +11222,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -11095,56 +11249,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -11438,7 +11599,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -11458,9 +11619,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -11478,7 +11639,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -11505,56 +11666,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -11616,7 +11784,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -11636,9 +11804,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -11656,7 +11824,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -11683,56 +11851,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -12280,7 +12455,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -12300,9 +12475,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -12320,7 +12495,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -12347,56 +12522,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -12576,7 +12758,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -12596,9 +12778,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -12616,7 +12798,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -12643,56 +12825,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",
@@ -12976,7 +13165,7 @@
               "hasDefault": false,
               "defaultText": "",
               "role": "config",
-              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上值留空的条件行左边会出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
+              "help": "JSON 数组 [{\"name\":\"quietReached\",\"match\":\"all\",\"conds\":[{\"field\":\"LastActivityAgo\",\"op\":\">=\",\"value\":\"\"}]}]；规则按序匹配、首条命中即止；match = all 全部满足 / any 任意满足；条件值可多候选（分号分隔），留空 = 取该行外接输入口的值（卡片上该条件的「比较值」格出现输入口）；操作符支持 >= <= > < = != contains notContains empty notEmpty"
             }
           ],
           "layout": [
@@ -12996,9 +13185,9 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "globalTitle",
-                "text": "全局设置"
+                "text": "匹配口径"
               }
             ],
             [
@@ -13016,7 +13205,7 @@
             ],
             [
               {
-                "component": "h1",
+                "component": "h2",
                 "key": "rulesTitle",
                 "text": "分支规则"
               }
@@ -13043,56 +13232,63 @@
           "groups": {
             "branches": {
               "addLabel": "加一条规则",
-              "removable": true,
-              "row": [
-                {
-                  "component": "text",
-                  "key": "name",
-                  "label": "分支名",
-                  "placeholder": "quietReached"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "all",
-                  "key": "match",
-                  "label": "组合",
-                  "options": [
-                    "all",
-                    "any"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.field",
-                  "label": "字段",
-                  "placeholder": "LastActivityAgo"
-                },
-                {
-                  "component": "dropdown",
-                  "default": "=",
-                  "key": "conds.0.op",
-                  "label": "操作符",
-                  "options": [
-                    "=",
-                    "!=",
-                    ">",
-                    ">=",
-                    "<",
-                    "<=",
-                    "contains",
-                    "notContains",
-                    "between",
-                    "empty",
-                    "notEmpty"
-                  ]
-                },
-                {
-                  "component": "text",
-                  "key": "conds.0.value",
-                  "label": "比较值",
-                  "placeholder": "留空 = 取外接口"
-                }
-              ]
+              "lines": [
+                [
+                  {
+                    "component": "text",
+                    "key": "name",
+                    "label": "分支名",
+                    "placeholder": "quietReached",
+                    "width": 136
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "all",
+                    "key": "match",
+                    "label": "组合",
+                    "options": [
+                      "all",
+                      "any"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.field",
+                    "label": "字段",
+                    "placeholder": "LastActivityAgo"
+                  },
+                  {
+                    "component": "dropdown",
+                    "default": "=",
+                    "key": "conds.0.op",
+                    "label": "操作符",
+                    "options": [
+                      "=",
+                      "!=",
+                      ">",
+                      ">=",
+                      "<",
+                      "<=",
+                      "contains",
+                      "notContains",
+                      "between",
+                      "empty",
+                      "notEmpty"
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "component": "text",
+                    "key": "conds.0.value",
+                    "label": "比较值",
+                    "placeholder": "留空 = 取外接口"
+                  }
+                ]
+              ],
+              "removable": true
             }
           },
           "returnType": "JSON",

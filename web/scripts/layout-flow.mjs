@@ -144,6 +144,22 @@ const countConds = (values) => {
     return idx.size;
 };
 
+/** groupTemplateLines 组行模板按行展开（规范 §5）：lines 多行写法原样，row 单行
+ *  写法 = 一行。 */
+const groupTemplateLines = (gdef) =>
+    Array.isArray(gdef.lines) && gdef.lines.length > 0 ? gdef.lines : [gdef.row || []];
+
+/** isIndexedKey 单元格 key 是否带编号段（`conds.0.field` = 分支组的行内条目格子）。 */
+const isIndexedKey = (key) =>
+    typeof key === 'string' && key.split('.').some((s) => /^\d+$/.test(s));
+
+/** lineHeightOf 模板一行的估算高度 = 该行格子的最高者。 */
+const lineHeightOf = (cells) => {
+    let h = 0;
+    for (const el of cells) h = Math.max(h, cellRowHeight(el));
+    return h;
+};
+
 const deriveRowsFromValues = (node, key) => {
     const raw = ((node.data && node.data.values) || {})[key];
     if (typeof raw !== 'string') return null;
@@ -166,17 +182,34 @@ const deriveRowsFromValues = (node, key) => {
 };
 
 const repeatRowHeight = (spec, row, node) => {
-    // 分支组（Condition 试点，见 ui-layout.tsx）：一行一条分支 + 行内多条条件。
+    // 组行区（见 ui-layout.tsx）：组头（模板里不参与编号条目的格子）+ 行 +
+    // 每条编号条目（分支组：一行 = 一条分支、行内条目按模板的编号格子行堆叠）+
+    // addLabel。行模板两种写法（规范 §5）：row（单行）或 lines（多行）——都按
+    // 「行的数组」算高度。
     const gkey = row.key || row.repeat;
     const gdef = ((spec.groups || {})[row.repeat]) || {};
     const stored = node.data && node.data.groupRows && node.data.groupRows[gkey];
     const rows = (stored && stored.rows) || deriveRowsFromValues(node, gkey) || [];
     const addLabel = gdef.addLabel ? 24 : 0;
+    const lines = groupTemplateLines(gdef);
+    const headerH =
+        lines
+            .map((l) => l.filter((c) => !isIndexedKey(c.key)))
+            .filter((l) => l.length > 0)
+            .reduce((sum, l) => sum + Math.max(43, lineHeightOf(l)), 0) || 43;
+    const itemH =
+        lines
+            .map((l) => l.filter((c) => isIndexedKey(c.key)))
+            .filter((l) => l.length > 0)
+            .reduce((sum, l) => sum + Math.max(44, lineHeightOf(l)), 0) || 44;
     if (rows.length === 0) return 43 + 22 + addLabel; // 「暂无行」
     let conds = 0;
     for (const r of rows) conds += Math.max(1, countConds(r.values));
-    // 行头 43 + 每条条件 44（含行内条目行），addLabel 按钮。
-    return 43 + 43 * rows.length + 44 * conds + addLabel;
+    // 分支组（行内带编号段格子）：每条分支另有出口行（弱分割线 + 分支名 + 行按钮，
+    // 含 mt-1）——行头 43 + 每条分支的行头 + 每条条目（按模板行堆叠）+ 出口行 + addLabel。
+    const branch = lines.some((l) => l.some((c) => isIndexedKey(c.key)));
+    const outlet = branch ? 24 * rows.length : 0;
+    return 43 + headerH * rows.length + itemH * conds + outlet + addLabel;
 };
 
 const functionHeight = (node, spec) => {
