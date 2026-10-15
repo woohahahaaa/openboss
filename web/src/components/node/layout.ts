@@ -36,8 +36,12 @@ export function isCompatibleLayoutV(v: unknown): boolean {
  *  deadline-trigger   静默截止到点触发提醒
  *  trigger-scopes     触发器容器（Trigger: Timer / Trigger: Eye Event）：
  *                     工作流的根；旧画布没有触发器容器 = 不会执行 → 必须重建。
+ *  remind-failed-terminal
+ *                     发送失败达上限的 remind_failed 是终态：移出查询请求常量、
+ *                     不再被 poll ok 复活（恢复靠 EYE 上报）。旧画布每 30 秒
+ *                     把它写回 working → 重提醒 → 再失败，僵尸循环。
  */
-export const FLOW_FEATURES = ['deleted-branch', 'freeze-countdown', 'deadline-trigger', 'trigger-scopes'] as const;
+export const FLOW_FEATURES = ['deleted-branch', 'freeze-countdown', 'deadline-trigger', 'trigger-scopes', 'remind-failed-terminal'] as const;
 
 /** hasRequiredCanvasFeatures 存档是否声明了当前画布的全部必需功能分支。 */
 export function hasRequiredCanvasFeatures(v: unknown): boolean {

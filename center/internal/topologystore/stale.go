@@ -39,6 +39,10 @@ var requiredCanvasFeatures = []string{
 	"freeze-countdown",
 	"deadline-trigger",
 	"trigger-scopes",
+	// remind-failed-terminal: 发送失败达上限写入的 remind_failed 是终态——不在
+	// 查询请求常量（不再轮询、不再被 poll ok 复活，恢复靠 EYE 上报）。旧画布
+	// 每 30 秒把它写回 working、静默链随即重提醒再失败，形成僵尸循环。
+	"remind-failed-terminal",
 }
 
 // missingCanvasFeatures returns the required features absent from a canvas

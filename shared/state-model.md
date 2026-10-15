@@ -45,6 +45,25 @@ fresh EYE report (the revive chain), which writes it back to `working`, or a
 manual sheet edit. The state is also in the `终态状态清单`, so the
 terminal-grace eviction reclaims a row whose owner never comes back.
 
+### `remind_failed` — the send-failure terminal state
+
+Three consecutive reminder-send failures make the quiet chain write
+`{"State":"remind_failed","EndAt":"now","Freezing":"5","StateColor":"#f07900"}`
+and the failure count has already reached its cap. `remind_failed` is terminal
+for the poll chain too: it is absent from the `查询请求常量` poll filter and
+from the poll-ok write-back list (`判断故障状态`), so the 30-second cycle
+neither queries it nor resurrects it to `working`. Recovery rides on a fresh
+EYE report (the revive chain), which writes it back to `working` and resets
+`RemindFailedCount` — the same recovery contract as `system_error`.
+
+Why: a poll `ok` only proves the session still exists (any connected eye on the
+host can answer a `session.get` from the host's own store); it does not prove a
+reminder can be delivered. A session whose owner eye is gone is answered by a
+fallback eye, so the old canvas resurrected it every 30 seconds, the quiet
+chain reminded it again, the send failed again and the failure counter grew
+without bound (a zombie loop). The failure cap is the evidence that sending
+cannot reach the session, so it must not be undone by an existence check.
+
 ## Anti-revive freezing
 
 `Freezing` is the canvas-owned anti-revive countdown, carried on the same

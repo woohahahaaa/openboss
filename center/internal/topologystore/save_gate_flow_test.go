@@ -54,7 +54,7 @@ func TestSaveRejectsCanvasMissingFeatures(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("缺功能标记的保存应被拒绝（422），got %d (%s)", rec.Code, rec.Body.String())
 	}
-	want := "画布缺少必需模块：deleted-branch、freeze-countdown、deadline-trigger、trigger-scopes（请刷新页面以载入新版画布）"
+	want := "画布缺少必需模块：" + strings.Join(requiredCanvasFeatures, "、") + "（请刷新页面以载入新版画布）"
 	if got := strings.TrimSpace(rec.Body.String()); got != want {
 		t.Fatalf("422 body = %q, want %q", got, want)
 	}
@@ -89,7 +89,15 @@ func TestSaveRejectNamesOnlyMissingFeatures(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("缺功能标记的保存应被拒绝（422），got %d (%s)", rec.Code, rec.Body.String())
 	}
-	want := "画布缺少必需模块：deleted-branch、deadline-trigger、trigger-scopes（请刷新页面以载入新版画布）"
+	// 只缺哪几个就点名哪几个（按 requiredCanvasFeatures 的声明顺序，除已声明的
+	// freeze-countdown 外全缺）。
+	missing := make([]string, 0, len(requiredCanvasFeatures))
+	for _, f := range requiredCanvasFeatures {
+		if f != "freeze-countdown" {
+			missing = append(missing, f)
+		}
+	}
+	want := "画布缺少必需模块：" + strings.Join(missing, "、") + "（请刷新页面以载入新版画布）"
 	if got := strings.TrimSpace(rec.Body.String()); got != want {
 		t.Fatalf("422 body = %q, want %q", got, want)
 	}

@@ -4,7 +4,8 @@
     "deleted-branch",
     "freeze-countdown",
     "deadline-trigger",
-    "trigger-scopes"
+    "trigger-scopes",
+    "remind-failed-terminal"
   ],
   "nodes": [
     {
@@ -1212,7 +1213,7 @@
           "reportsDebug": false
         },
         "values": {
-          "rules": "[{\"name\":\"faultState\",\"match\":\"any\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"system_error;sick;remind_failed;deleted;archived;parent_archived\"}]}]"
+          "rules": "[{\"name\":\"faultState\",\"match\":\"any\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"system_error;sick;deleted;archived;parent_archived\"}]}]"
         },
         "routeHandles": [
           "faultState"
@@ -1230,7 +1231,7 @@
                   "match": "any",
                   "conds.0.field": "State",
                   "conds.0.op": "=",
-                  "conds.0.value": "system_error;sick;remind_failed;deleted;archived;parent_archived"
+                  "conds.0.value": "system_error;sick;deleted;archived;parent_archived"
                 }
               }
             ]
@@ -7692,7 +7693,7 @@
           "reportsDebug": false
         },
         "values": {
-          "value": "working;subsession_working;stopped;sick;remind_failed;deleted;archived;parent_archived"
+          "value": "working;subsession_working;stopped;sick;deleted;archived;parent_archived"
         },
         "nickname": "查询请求常量",
         "parent": "trigger-timer-30"
