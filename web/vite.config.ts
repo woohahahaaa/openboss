@@ -4,7 +4,8 @@ import os from 'node:os';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { FLOW_FEATURES, LAYOUT_VERSION } from './src/components/node/layout';
 
 // Read ~/.openboss/port (if it exists) to know which loopback port the running
 // `boss serve` instance is listening on. We then proxy every /api/* request
@@ -41,11 +42,39 @@ function readCacheVersion(): string {
   }
 }
 
+// 手动缓存版本盐：SW / 缓存策略本身变化时 +1——保证所有已装客户端下次打开
+// 一定放弃旧缓存（与 dist 哈希命名双保险；只靠 dist 哈希时，干净构建机上
+// 可能连续多版都是 'unknown'，旧缓存名会撞上）。
+const SW_CACHE_SALT = 'v2';
+
+// build-info.json：web 构建产物的功能声明（layoutV + features + builtAt），
+// 写进 dist 随嵌入副本一起进 center 二进制。center 启动时拿它与服务端的
+// requiredCanvasFeatures 比对，内嵌了更旧的前端就大声告警——2026-10 的实际
+// 事故：center 重编了、web 没重编，服务器发出去的旧前端每次保存都被 422
+// 拒绝，刷新/注销 SW 都救不了（旧前端就是服务器自己发的）。Go 侧见
+// center/internal/app/webui_prod.go 与 webui_buildinfo_test.go。
+function buildInfoPlugin(): Plugin {
+  return {
+    name: 'openboss-build-info',
+    closeBundle() {
+      const out = path.join(__dirname, 'dist', 'build-info.json');
+      fs.writeFileSync(
+        out,
+        JSON.stringify(
+          { layoutV: LAYOUT_VERSION, features: [...FLOW_FEATURES], builtAt: new Date().toISOString() },
+          null,
+          2,
+        ) + '\n',
+      );
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const targetPort = Number(env.OPENBOSS_PORT) || readOpenBossPort();
   const WEB_PORT = Number(env.WEB_PORT) || 18006;
-  const CACHE_VERSION = readCacheVersion();
+  const CACHE_VERSION = `${SW_CACHE_SALT}-${readCacheVersion()}`;
 
   const proxy = {
     '/api': {
@@ -59,6 +88,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       tailwindcss(),
+      buildInfoPlugin(),
       VitePWA({
         registerType: 'autoUpdate',
         injectRegister: 'auto',

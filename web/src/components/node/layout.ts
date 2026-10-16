@@ -43,9 +43,38 @@ export function isCompatibleLayoutV(v: unknown): boolean {
  */
 export const FLOW_FEATURES = ['deleted-branch', 'freeze-countdown', 'deadline-trigger', 'trigger-scopes', 'remind-failed-terminal'] as const;
 
+/** missingCanvasFeatures 存档缺少的必需功能分支（与中心端
+ *  topologystore.missingCanvasFeatures 同一套判断）。非数组 = 全缺。 */
+export function missingCanvasFeatures(v: unknown): string[] {
+    const set = new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+    return FLOW_FEATURES.filter((f) => !set.has(f));
+}
+
 /** hasRequiredCanvasFeatures 存档是否声明了当前画布的全部必需功能分支。 */
 export function hasRequiredCanvasFeatures(v: unknown): boolean {
-    if (!Array.isArray(v)) return false;
-    const set = new Set(v.filter((x): x is string => typeof x === 'string'));
-    return FLOW_FEATURES.every((f) => set.has(f));
+    return missingCanvasFeatures(v).length === 0;
+}
+
+/** 载入画布的检查结论：null = 可直接恢复；否则给出必须重建的原因。
+ *  - malformed：不是 JSON 对象 / nodes·edges 不是数组（引擎也跑不动）；
+ *  - features：缺必需功能分支（老构建存的画布，见 FLOW_FEATURES）；
+ *  - layout：布局版本落在兼容窗口之外（结构可能已不兼容）；
+ *  - empty：节点为空（重铺服务端默认图，属正常初始化）。 */
+export type CanvasRebuildVerdict =
+    | { reason: 'malformed' }
+    | { reason: 'features'; missing: string[] }
+    | { reason: 'layout' }
+    | { reason: 'empty' };
+
+/** canvasRebuildReason 判断一份已解析的画布文档能否直接恢复（判据与
+ *  flow-canvas 的载入路径同一套；抽成纯函数便于单测与复用）。 */
+export function canvasRebuildReason(data: unknown): CanvasRebuildVerdict | null {
+    if (!data || typeof data !== 'object') return { reason: 'malformed' };
+    const d = data as Record<string, unknown>;
+    if (!Array.isArray(d.nodes) || !Array.isArray(d.edges)) return { reason: 'malformed' };
+    const missing = missingCanvasFeatures(d.features);
+    if (missing.length > 0) return { reason: 'features', missing };
+    if (!isCompatibleLayoutV(d.layoutV)) return { reason: 'layout' };
+    if (d.nodes.length === 0) return { reason: 'empty' };
+    return null;
 }

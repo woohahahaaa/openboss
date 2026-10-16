@@ -8,3 +8,6 @@ package app
 import "net/http"
 
 func makeStaticHandler() http.Handler { return nil }
+
+// webuiBuildInfoWarning: a pwa_dev build embeds no web UI — nothing to check.
+func webuiBuildInfoWarning([]string) string { return "" }

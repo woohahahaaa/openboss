@@ -467,6 +467,13 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 	// count.
 	logStaleCanvasRebuilds(topoStore.StaleCanvasNotes(), topoStore.StaleCanvasRebuildErr(), logf)
 
+	// 内嵌前端与必需功能标记的一致性：二进制里嵌了更旧的前端时，服务器自己
+	// 发出去的每个客户端保存都会被 422 拒绝——刷新页面/注销 SW 都救不了
+	//（旧前端就是服务器发的）。启动时大声告警，别让部署偏斜静默卡住用户。
+	if warn := webuiBuildInfoWarning(topologystore.RequiredCanvasFeatures()); warn != "" {
+		logf("webui: %s", warn)
+	}
+
 	// 4d. Global monitoring switch. When off, Center stops the poll cycle and
 	// quiet reminders (the poller and reminder queue are gated on
 	// mon.Enabled) while connections, event ingestion, the sheet and manual

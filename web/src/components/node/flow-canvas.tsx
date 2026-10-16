@@ -27,7 +27,7 @@ import { TriggerNode } from '@/components/node/trigger-node';
 import { GroupInputNode, GroupOutputNode, type PortNodeData } from '@/components/node/groupBoundary';
 import { AddNodeMenu } from '@/components/node/add-node-menu';
 import { condExternalHandles, condRuleNames } from '@/components/node/route-editor';
-import { FLOW_FEATURES, hasRequiredCanvasFeatures, isCompatibleLayoutV, LAYOUT_VERSION } from '@/components/node/layout';
+import { FLOW_FEATURES, canvasRebuildReason, hasRequiredCanvasFeatures, LAYOUT_VERSION, type CanvasRebuildVerdict } from '@/components/node/layout';
 import { edgeTypeMismatch } from '@/components/node/port-types';
 import { detectCycleEdgeIds } from '@/components/node/cycle-check';
 import { paramValues, valueText, withNickname, type ParamValue } from '@/components/node/link-check';
@@ -161,6 +161,22 @@ const presetSheetValues = (fn: ScannedNode, values: Record<string, string>): Rec
     fn.name === 'Session Sheet' && !(values['matchFields'] ?? '').trim()
         ? { ...values, matchFields: DEFAULT_SHEET_FILTER }
         : values;
+
+// 保存门横幅「刷新并重建」的会话标记：置位后重载，新页面载入时强制按出厂
+// 画布重建（重建前备份存档画布）。sessionStorage 按标签页隔离，重载即读即清。
+const FORCE_REBUILD_KEY = 'openboss:force-rebuild-flow';
+
+/** consumeForceRebuildFlag 读取并清除「刷新并重建」标记（只生效一次）。 */
+function consumeForceRebuildFlag(): boolean {
+    try {
+        const v = window.sessionStorage.getItem(FORCE_REBUILD_KEY);
+        if (v !== null) window.sessionStorage.removeItem(FORCE_REBUILD_KEY);
+        return v === '1';
+    } catch {
+        // 隐私模式等拿不到 sessionStorage：没有标记，走普通载入。
+        return false;
+    }
+}
 
 export interface FlowApi {
     clearAll: () => void;
@@ -438,6 +454,19 @@ const edgeSeq = useRef(0);
             kind: 'error',
         });
     };
+    // 保存门 422（画布缺少必需模块）= 本页是旧版画布：挂起后续自动保存（不再
+    // 每次编辑都重试+报错刷屏），由画布顶部横幅给出可操作的出路
+    //（刷新页面 / 刷新并重建）。挂起只在本页生效，重载后自然解除。
+    const [saveBlocked, setSaveBlocked] = useState<string | null>(null);
+    const saveBlockedRef = useRef(false);
+    const blockStaleSave = (detail: string) => {
+        saveBlockedRef.current = true;
+        setSaveBlocked(detail);
+        pushNotification({
+            text: `画布保存被拒绝：${detail}。此页是旧版画布，修改不会保存——请用画布顶部横幅的「刷新页面」或「刷新并重建」。`,
+            kind: 'error',
+        });
+    };
     // 保存前用最新扫描定义刷新每个节点的元数据（description/params/outs）：
     // 节点实例不再携带历史快照，落盘的永远是最新源码注释 —— 避免不同实例
     // 描述版本不一致（部分旧部分新）的缓存问题。
@@ -456,6 +485,9 @@ const edgeSeq = useRef(0);
             };
         });
     const persistFlow = (ns: Node[], es: Edge[]) => {
+        // 旧版画布已被服务端 422 拒绝：保存门不会放行本页发出的任何存档，
+        // 重试只是刷屏——挂起，等横幅上的出路（刷新 / 刷新并重建）。
+        if (saveBlockedRef.current) return;
         if (persistTimer.current) window.clearTimeout(persistTimer.current);
         persistTimer.current = window.setTimeout(() => {
             const fresh = freshenNodes(ns);
@@ -473,6 +505,10 @@ const edgeSeq = useRef(0);
                     // a whole edit session gets lost.
                     if (res.ok) return;
                     const detail = (await res.text().catch(() => '')).trim();
+                    if (res.status === 422 && detail.includes('画布缺少必需模块')) {
+                        blockStaleSave(detail);
+                        return;
+                    }
                     notifyPersistError(detail);
                 })
                 .catch(() => {
@@ -529,11 +565,36 @@ const edgeSeq = useRef(0);
             return [];
         }
     };
+    // putVersionsOk 版本列表落盘；返回是否成功（重建前的备份路径要据此决定
+    // 是否继续——备份失败就不动现有画布）。
+    const putVersionsOk = async (list: FlowVersion[]): Promise<boolean> => {
+        try {
+            const res = await fetch(VERSIONS_URL, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(list.slice(0, MAX_VERSIONS)) });
+            return res.ok;
+        } catch {
+            return false;
+        }
+    };
     const putVersions = (list: FlowVersion[]): Promise<FlowVersion[]> => {
         const capped = list.slice(0, MAX_VERSIONS);
-        return fetch(VERSIONS_URL, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(capped) })
-            .catch(() => {})
-            .then(() => capped);
+        return putVersionsOk(capped).then(() => capped);
+    };
+    // backupCanvasVersion 重建前的存档备份：把一份画布快照存成命名版本，返回
+    // 落盘后的版本标签（空画布或落盘失败返回 null）。版本接口没有功能门——
+    // 旧页、旧存档都能先保住再重建；用户可在版本管理里找回。
+    const backupCanvasVersion = async (
+        label: string,
+        snapshot: { nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> },
+    ): Promise<string | null> => {
+        if (snapshot.nodes.length === 0) return null;
+        const v: FlowVersion = {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            label,
+            createdAt: Date.now(),
+            snapshot,
+        };
+        const ok = await putVersionsOk([v, ...(await fetchVersions())]);
+        return ok ? label : null;
     };
     const versionApi: FlowApi['saveVersion'] = async (label: string) => {
         const v: FlowVersion = {
@@ -2604,6 +2665,12 @@ const edgeSeq = useRef(0);
     // 扫描结果变化（首次/重扫）→ 先取后端画布：有则恢复，无则取服务器默认图
     // 并回写后端；服务器默认也取不到就留空并提示（绝不铺前端内置图）。
     // 后端是唯一存储：加载即 GET，修改即 PUT，前端零缓存零兜底。
+    //
+    // 载入自愈（拒绝把用户卡在保存门上）：存档缺必需功能标记 / 布局版本过旧 /
+    // 数据损坏 → 先把旧画布备份为命名版本，再按服务端默认图重建并提示——
+    // 不等保存时报 422。横幅「刷新并重建」经 sessionStorage 标记进入同一路径
+    //（强制重建，备份照做）。备份失败则中止重建：不先保住数据就替换是更坏的
+    // 选择（服务端启动时的 stale.go 备份是最后一道保险）。
     useEffect(() => {
         let cancelled = false;
         if (scanned.length === 0) return undefined;
@@ -2613,18 +2680,51 @@ const edgeSeq = useRef(0);
                 .catch(() => '');
             if (cancelled) return;
             setFocusStack([]);
+            const forced = consumeForceRebuildFlag();
+            let data: unknown = null;
+            let verdict: CanvasRebuildVerdict | null = null;
             if (text) {
                 try {
-                    const data = JSON.parse(text);
-                    // 版本落在这两版之内 = 直接恢复（无操作迁移，见 isCompatibleLayoutV）；
-                    // 功能标记不齐 = 老构建存的画布（缺生命周期分支）→ 走下面的
-                    // 「默认图重建」，别把老画布恢复回来。
-                    if (Array.isArray(data.nodes) && Array.isArray(data.edges) && isCompatibleLayoutV(data.layoutV) && hasRequiredCanvasFeatures(data.features) && data.nodes.length > 0) {
-                        applyRestored(normalizeFlow(data));
-                        return;
-                    }
+                    data = JSON.parse(text);
                 } catch {
-                    /* 后端数据损坏 → 重建默认图 */
+                    data = null;
+                }
+                // 版本落在兼容窗口内 + 功能标记齐 + 有节点 = 直接恢复；否则
+                // 重建（见 canvasRebuildReason，与中心端 stale.go 同一套判据）。
+                verdict = canvasRebuildReason(data);
+                if (verdict === null && !forced) {
+                    applyRestored(normalizeFlow(data as { nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> }));
+                    return;
+                }
+            }
+            // 重建前备份：旧画布能解析出节点就存成命名版本。缺标记 / 版本过旧 /
+            // 用户强制重建三种情形都要先备份；解析不出（损坏）/空画布没得备份。
+            const salvage = data as { nodes?: unknown; edges?: unknown } | null;
+            const canBackup =
+                !!salvage &&
+                Array.isArray(salvage.nodes) &&
+                Array.isArray(salvage.edges) &&
+                (salvage.nodes as unknown[]).length > 0;
+            const backupWanted = verdict === null ? forced : verdict.reason === 'features' || verdict.reason === 'layout';
+            let backupLabel: string | null = null;
+            if (canBackup && backupWanted) {
+                const label =
+                    verdict?.reason === 'features'
+                        ? `旧画布备份（缺少必需模块：${verdict.missing.join('、')}）`
+                        : verdict?.reason === 'layout'
+                          ? '旧画布备份（布局版本过旧）'
+                          : '重建前备份（刷新并重建）';
+                backupLabel = await backupCanvasVersion(label, {
+                    nodes: salvage.nodes as Array<Record<string, unknown>>,
+                    edges: salvage.edges as Array<Record<string, unknown>>,
+                });
+                if (cancelled) return;
+                if (!backupLabel) {
+                    pushNotification({
+                        text: '画布自愈中止：旧画布备份失败（现有画布未动）。请确认 Center 正常后刷新页面重试。',
+                        kind: 'error',
+                    });
+                    return;
                 }
             }
             // 画布需要重建：取服务器默认（「设为默认拓扑」存下的那份，没有则
@@ -2644,12 +2744,54 @@ const edgeSeq = useRef(0);
             applyRestored(restored);
             // 默认拓扑生效后回写为当前画布：下次直接走正常恢复路径。
             persistFlow(restored.nodes, restored.edges);
+            if (verdict?.reason === 'features') {
+                pushNotification({
+                    text: `画布缺少必需模块：${verdict.missing.join('、')}——旧画布已备份为版本「${backupLabel}」，并按出厂画布重建。`,
+                    kind: 'error',
+                });
+            } else if (verdict?.reason === 'layout') {
+                pushNotification({
+                    text: `画布布局版本过旧——旧画布已备份为版本「${backupLabel}」，并按出厂画布重建。`,
+                    kind: 'error',
+                });
+            } else if (verdict?.reason === 'malformed') {
+                pushNotification({
+                    text: '画布数据损坏无法解析——已按出厂画布重建（旧数据无法备份）。',
+                    kind: 'error',
+                });
+            } else if (forced) {
+                pushNotification({
+                    text: backupLabel
+                        ? `已按出厂画布重建（重建前的画布已备份为版本「${backupLabel}」）。`
+                        : '已按出厂画布重建。',
+                    kind: 'success',
+                });
+            }
         })();
         return () => {
             cancelled = true;
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [scanned]);
+
+    // 保存门横幅的出路（saveBlocked 时显示）。「刷新页面」= 直接重载，新页面
+    // 载入后走正常恢复/自愈；「刷新并重建」= 先把当前画布尽力备份为版本（版本
+    // 接口没有功能门，旧页也能存），再带强制重建标记重载——新页面按出厂画布
+    // 重建，重建前还会备份存档画布。
+    const reloadPage = () => {
+        const url = new URL(window.location.href);
+        url.searchParams.set('openboss_refresh', String(Date.now()));
+        window.location.replace(url.toString());
+    };
+    const refreshAndRebuild = async () => {
+        await backupCanvasVersion('旧版画布（保存被拒后手动备份）', snapshotNow());
+        try {
+            window.sessionStorage.setItem(FORCE_REBUILD_KEY, '1');
+        } catch {
+            /* 隐私模式等：没有标记，重载后走普通恢复 */
+        }
+        reloadPage();
+    };
 
     useEffect(() => {
         const api: FlowApi = { clearAll, fitAll: () => void fitView({ padding: 0.1, duration: 300, maxZoom: 1.1 }), autoLayout, versions, saveVersion: versionApi, restoreVersion, deleteVersion };
@@ -3092,6 +3234,29 @@ const edgeSeq = useRef(0);
                 )}
             </ReactFlow>
             </SearchSpotlightContext.Provider>
+            {/* 保存门横幅（422 缺必需模块）：给出可操作的出路，自动保存已挂起。
+                onPointerDown 拦下，避免点按钮被画布当成「点空白」清选中。 */}
+            {saveBlocked && (
+                <div
+                    role="alert"
+                    className="absolute left-1/2 top-2 z-40 w-[min(640px,92%)] -translate-x-1/2 rounded-lg border border-destructive/40 bg-card/95 px-3 py-2 text-xs text-destructive shadow-lg backdrop-blur"
+                    onPointerDown={(e) => e.stopPropagation()}
+                >
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <span className="leading-snug">
+                            画布保存被拒绝：{saveBlocked}。此页是旧版画布，修改不会保存——刷新载入新版画布，或按出厂画布重建（当前画布会先备份为版本）。
+                        </span>
+                        <span className="flex shrink-0 gap-2">
+                            <Button size="sm" variant="outline" onClick={reloadPage}>
+                                刷新页面
+                            </Button>
+                            <Button size="sm" variant="default" onClick={() => void refreshAndRebuild()}>
+                                刷新并重建
+                            </Button>
+                        </span>
+                    </div>
+                </div>
+            )}
             {idToast && (
                 <div className="pointer-events-none absolute left-1/2 top-4 z-30 max-w-[90%] -translate-x-1/2 break-all rounded-md border border-border bg-card px-3 py-1.5 font-mono text-xs leading-snug shadow-md">
                     {idToast}

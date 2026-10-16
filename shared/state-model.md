@@ -207,7 +207,7 @@ name fallback only for pre-trigger saves).
 ## Feature markers and stale-canvas rebuild
 
 A saved canvas declares the lifecycle branches it carries in a top-level
-`features` array. Four markers are required, with identical literals on both
+`features` array. Five markers are required, with identical literals on both
 sides (`center/internal/topologystore/stale.go` ↔
 `web/src/components/node/layout.ts`):
 
@@ -216,7 +216,11 @@ sides (`center/internal/topologystore/stale.go` ↔
   read `0`); the per-second decrement itself runs in the sheet service;
 - `deadline-trigger` — the quiet-deadline reminder gate;
 - `trigger-scopes` — workflows rooted in trigger containers; a canvas without
-  them would run nothing.
+  them would run nothing;
+- `remind-failed-terminal` — a `remind_failed` that hit the send-failure cap is
+  terminal (not polled, not revived by poll ok; recovery goes through the EYE
+  report), so an old canvas can no longer write it back to `working` every
+  30 s and re-remind into a zombie loop.
 
 Save gate: an incoming canvas missing any marker is rejected (422,
 「画布缺少必需模块：…（请刷新页面以载入新版画布）」). Load gate: a stored
@@ -226,6 +230,28 @@ from the embedded factory default; the user's 「设为默认拓扑」 snapshot 
 cleared so the factory default takes over. A failed backup aborts the rebuild
 rather than destroying data, and a successful rebuild is persisted immediately,
 so it does not churn on later loads.
+
+The browser carries the same two gates, and neither may leave the user stuck:
+
+- loading a stored canvas that fails the checks (missing marker / incompatible
+  `layoutV` / unparseable) backs it up as a named version first (best effort;
+  a failed backup aborts the rebuild) and then rebuilds from the server's
+  default canvas with a notice; the banner's 「刷新并重建」 re-enters the same
+  path with a sessionStorage flag and rebuilds even when the checks would pass;
+- a save rejected with 422 stops the auto-save loop (no retry spam) and raises
+  a canvas banner with two exits: 「刷新页面」 (reload into the current bundle)
+  and 「刷新并重建」 (back up the in-page canvas as a version, reload, rebuild
+  from the factory default).
+
+Deploy skew is a separate trap: a center binary that embeds a web bundle older
+than its own required markers serves a client whose every save is rejected —
+refreshing and unregistering the service worker cannot help, because the stale
+bundle is what the server itself ships. The web build therefore stamps
+`dist/build-info.json` (`layoutV` + `features`); the center logs a loud warning
+at startup when the embedded stamp lacks a required marker, and
+`webui_buildinfo_test.go` fails the build if the embed is stale. The build
+pipeline (`scripts/project.sh`) rebuilds the web bundle whenever `web/src` is
+newer than `web/dist` before embedding it.
 
 A `features` list is used instead of another layout-version bump because today's
 stale and good saves can share `layoutV`; a later canvas capability appends a

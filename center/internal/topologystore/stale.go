@@ -45,6 +45,13 @@ var requiredCanvasFeatures = []string{
 	"remind-failed-terminal",
 }
 
+// RequiredCanvasFeatures returns a copy of the canvas feature markers the node
+// engine depends on. Exported so the embedded web UI's build stamp can be
+// checked against it at startup (app.webuiBuildInfoWarning) and in tests.
+func RequiredCanvasFeatures() []string {
+	return append([]string(nil), requiredCanvasFeatures...)
+}
+
 // missingCanvasFeatures returns the required features absent from a canvas
 // document. A blank flow has nothing to check (nil). A document that cannot be
 // parsed lacks every feature by definition — the engine could not run it

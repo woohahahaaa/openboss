@@ -24,10 +24,25 @@ EXTRA_PORTS="$VITE_PORT"
 # 二、alive
 # ===========================================================================
 
+# web_dist_stale — 前端产物是否落后于源码：dist 缺失，或 src/public/构建配置
+# 比 dist/index.html 新 → 需要重编。二进制内嵌的前端若比服务端必需功能标记旧，
+# 服务器发出去的旧前端每次保存都会被 422 拒绝，刷新/注销 SW 都救不了
+#（2026-10 实际事故：center 重编了、web 没重编，用户被卡死）。
+web_dist_stale() {
+  [ -f "$WEB_DIR/dist/index.html" ] || return 0
+  [ -n "$(find "$WEB_DIR/src" "$WEB_DIR/public" "$WEB_DIR/index.html" "$WEB_DIR/vite.config.ts" "$WEB_DIR/package.json" -newer "$WEB_DIR/dist/index.html" -print -quit 2>/dev/null)" ]
+}
+
 # build_boss — Go 编译到共享安装位置（与 install.sh/自升级同一路径），并把
 # EYE/ 按发行包同一套裁剪规则同步到二进制旁边（<exeDir>/EYE）。
 build_boss() {
-  if [ ! -d "$EMBED_DIR" ] && [ -d "$WEB_DIR/dist" ]; then
+  # 内嵌副本必须跟得上前端源码：落后就先重编前端，再同步嵌入副本。绝不把
+  # 一份旧 web/dist 嵌进二进制（旧前端 = 每次保存被保存门 422 拒绝）。
+  if [ -d "$WEB_DIR" ] && web_dist_stale; then
+    msg "web/dist is older than web/src — rebuilding web before embedding…"
+    (cd "$WEB_DIR" && npm run build)
+  fi
+  if [ -d "$WEB_DIR/dist" ]; then
     rm -rf "$EMBED_DIR"
     cp -R "$WEB_DIR/dist" "$EMBED_DIR"
   fi
