@@ -181,6 +181,8 @@ func inboundType(env protocol.EventEnvelope) string {
 		return debuglog.TypeUserCommand
 	case protocol.EventAgentTextOutput:
 		return debuglog.TypeAgentTextOutput
+	case protocol.EventAgentSystemInfo:
+		return debuglog.TypeAgentSystemInfo
 	case protocol.EventAgentToolCall:
 		return debuglog.TypeAgentToolCall
 	case protocol.EventSessionAbort:
@@ -242,6 +244,19 @@ func inboundDetail(env protocol.EventEnvelope) string {
 		}
 	case protocol.EventAgentTextOutput:
 		return "Agent 输出文字"
+	case protocol.EventAgentSystemInfo:
+		var p protocol.AgentSystemInfoDetail
+		if d.Parse(&p) == nil {
+			switch {
+			case p.Reason != "" && p.Message != "":
+				return fmt.Sprintf("Agent 系统信息：%s：%s", p.Reason, p.Message)
+			case p.Message != "":
+				return fmt.Sprintf("Agent 系统信息：%s", p.Message)
+			case p.Reason != "":
+				return fmt.Sprintf("Agent 系统信息：%s", p.Reason)
+			}
+		}
+		return "Agent 系统信息"
 	case protocol.EventAgentToolCall:
 		var p protocol.ActiveToolDetail
 		if d.Parse(&p) == nil {

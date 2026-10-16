@@ -59,6 +59,21 @@ func inboundActivityAction(env protocol.EventEnvelope) (action, detail string) {
 		return activitylog.ActionUserInputCommand, "用户输入命令"
 	case protocol.EventAgentTextOutput:
 		return activitylog.ActionAgentOutputText, "Agent 输出文字"
+	case protocol.EventAgentSystemInfo:
+		// System notice (failed turn / provider error): log-only, recorded as
+		// Session 系统信息. It never counts as activity.
+		var p protocol.AgentSystemInfoDetail
+		if d.Parse(&p) == nil {
+			switch {
+			case p.Reason != "" && p.Message != "":
+				return activitylog.ActionSystemInformation, fmt.Sprintf("Agent 系统信息：%s：%s", p.Reason, p.Message)
+			case p.Message != "":
+				return activitylog.ActionSystemInformation, fmt.Sprintf("Agent 系统信息：%s", p.Message)
+			case p.Reason != "":
+				return activitylog.ActionSystemInformation, fmt.Sprintf("Agent 系统信息：%s", p.Reason)
+			}
+		}
+		return activitylog.ActionSystemInformation, "Agent 系统信息"
 	case protocol.EventAgentToolCall:
 		var p protocol.ActiveToolDetail
 		if d.Parse(&p) == nil && p.ToolName != "" {

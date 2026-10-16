@@ -107,6 +107,12 @@ The revive chain splits by event type on the canvas:
   a stopped session once the freeze window has passed;
 - `user_text_input` always revives.
 
+`agent_system_info` (the host's system notice for a failed turn / provider
+error) matches no rule in the distribution condition: the canvas writes
+nothing — no clock refresh, no reminder-count reset, no revive. Center records
+it as `Session 系统信息` in the activity log only, so a failing session keeps
+accruing quiet time (and reminders) until it exhausts them.
+
 Both quiet-deadline conditions (`判断静默达标`, `判断静默截止`) read
 `Freezing = 0`, so a freezing session cannot be reminded or failed by the
 deadline; the next non-frozen sweep tick picks it up.

@@ -24,6 +24,8 @@ func eyeEventDebugType(eventType string) (string, bool) {
 		return debuglog.TypeAgentTextOutput, true
 	case "agent_tool_call":
 		return debuglog.TypeAgentToolCall, true
+	case "agent_system_info":
+		return debuglog.TypeAgentSystemInfo, true
 	case "session_idle":
 		return debuglog.TypeSessionIdle, true
 	case "session_abort":
@@ -56,6 +58,8 @@ func eyeEventDebugDetail(eventType, toolName string) string {
 			return "调用工具 " + toolName
 		}
 		return "Agent 调用工具"
+	case "agent_system_info":
+		return "Agent 系统信息"
 	case "session_idle":
 		return "会话进入空闲，等待用户输入"
 	case "session_abort":

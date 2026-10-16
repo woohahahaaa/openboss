@@ -108,7 +108,7 @@ import (
 )
 
 // Version is the WOGO Center version, reported by `wogo version` and the menu.
-const Version = "1.5.28"
+const Version = "1.6.28"
 
 // eyeHookEnvelope is the decoded lifecycle-hook POST: the unified
 // EYE → Center envelope (20260904-0920-communication-update-unified-message-format
@@ -2466,6 +2466,21 @@ func observeActive(p protocol.ActivePayload, agent string, sh *sheet.Sheet, sess
 		detail = "大模型调用了工具"
 		if p.ToolName != "" {
 			detail += " " + p.ToolName
+		}
+	} else if p.System {
+		// System notice (failed turn / provider error): log-only. It must never
+		// touch the quiet clock or the reminder count — the canvas receives
+		// agent_system_info as its own event type and records it without any
+		// activity write.
+		action = activitylog.ActionSystemInformation
+		detail = "Agent 系统信息"
+		switch {
+		case p.Reason != "" && p.Message != "":
+			detail += "：" + p.Reason + "：" + p.Message
+		case p.Message != "":
+			detail += "：" + p.Message
+		case p.Reason != "":
+			detail += "：" + p.Reason
 		}
 	}
 	recordSessionActivity(sessLog, sh, reminderLimit, p.SessionID, action, detail)

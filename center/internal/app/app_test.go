@@ -512,6 +512,7 @@ func TestObserveActiveRecordsActivityLog(t *testing.T) {
 		{protocol.ActivePayload{SessionID: "S1", User: true}, activitylog.ActionUserInputText, "用户输入"},
 		{protocol.ActivePayload{SessionID: "S1", Tool: true, ToolName: "grep"}, activitylog.ActionAgentToolCall, "grep"},
 		{protocol.ActivePayload{SessionID: "S1"}, activitylog.ActionAgentOutputText, "Agent 输出文字"},
+		{protocol.ActivePayload{SessionID: "S1", System: true, Reason: "provider.internal", Message: "no provider"}, activitylog.ActionSystemInformation, "Agent 系统信息：provider.internal：no provider"},
 	}
 	for _, tc := range cases {
 		sh, _, _ := newTestSheet(t)

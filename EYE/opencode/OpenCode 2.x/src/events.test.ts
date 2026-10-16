@@ -376,22 +376,46 @@ test("V2 session.execution.interrupted (non-user) is treated as idle", async () 
   expect(ofEvent(sent, EVENT.SessionIdle).length).toBe(1);
 });
 
-test("V2 session.error (non-abort) is plain agent activity", async () => {
+test("V2 session.error (non-abort) is a system notice, not activity", async () => {
   const { sent, fire } = harness();
   await fire(v2Event("session.error", { sessionID: "S1", error: { name: "ProviderAuthError", message: "bad key" } }));
   expect(ofEvent(sent, EVENT.SessionAbort).length).toBe(0);
-  const actives = ofEvent(sent, EVENT.AgentTextOutput);
-  expect(actives.length).toBe(1);
-  expect(actives[0]?.sessionID).toBe("S1");
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(0);
+  const notices = ofEvent(sent, EVENT.AgentSystemInfo);
+  expect(notices.length).toBe(1);
+  expect(notices[0]?.sessionID).toBe("S1");
+  expect(notices[0]?.event.detail.reason).toBe("ProviderAuthError");
+  expect(notices[0]?.event.detail.message).toBe("bad key");
 });
 
-test("V2 session.execution.failed is plain agent activity", async () => {
+test("V2 session.execution.failed is a system notice, not activity", async () => {
   const { sent, fire } = harness();
-  await fire(v2Event("session.execution.failed", { sessionID: "S1", error: { name: "ProviderAuthError" } }));
+  await fire(v2Event("session.execution.failed", { sessionID: "S1", error: { type: "provider.internal", message: "no provider" } }));
   expect(ofEvent(sent, EVENT.SessionAbort).length).toBe(0);
-  const actives = ofEvent(sent, EVENT.AgentTextOutput);
-  expect(actives.length).toBe(1);
-  expect(actives[0]?.sessionID).toBe("S1");
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(0);
+  const notices = ofEvent(sent, EVENT.AgentSystemInfo);
+  expect(notices.length).toBe(1);
+  expect(notices[0]?.sessionID).toBe("S1");
+  expect(notices[0]?.event.detail.reason).toBe("provider.internal");
+  expect(notices[0]?.event.detail.message).toBe("no provider");
+});
+
+test("assistant message.updated carrying an error is a system notice (deduped per message)", async () => {
+  const { sent, fire } = harness();
+  const failing = (): Record<string, unknown> => ({
+    type: "message.updated",
+    properties: {
+      info: { id: "m-err", sessionID: "S1", role: "assistant", error: { name: "ProviderInternalError", message: "boom" } },
+    },
+  });
+  await fire(failing());
+  await fire(failing());
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(0);
+  const notices = ofEvent(sent, EVENT.AgentSystemInfo);
+  expect(notices.length).toBe(1);
+  expect(notices[0]?.sessionID).toBe("S1");
+  expect(notices[0]?.event.detail.reason).toBe("ProviderInternalError");
+  expect(notices[0]?.event.detail.message).toBe("boom");
 });
 
 test("V2 tool.called learns the tool name from a preceding tool.input.started", async () => {

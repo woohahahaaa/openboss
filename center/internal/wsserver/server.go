@@ -2106,7 +2106,7 @@ func pairedEyeSnapshot(c *conn, transition string) activitylog.PairedEyeSnapshot
 
 func observedSessionID(event observedEvent) string {
 	switch event.kind {
-	case protocol.EventUserTextInput, protocol.EventUserCommand, protocol.EventAgentTextOutput, protocol.EventAgentToolCall:
+	case protocol.EventUserTextInput, protocol.EventUserCommand, protocol.EventAgentTextOutput, protocol.EventAgentToolCall, protocol.EventAgentSystemInfo:
 		return event.active.SessionID
 	case protocol.EventSessionAbort:
 		return event.abort.SessionID
@@ -2474,7 +2474,7 @@ func (s *Server) isConnected(c *conn) bool {
 
 func (s *Server) applyObservedEvent(event observedEvent) {
 	switch event.kind {
-	case protocol.EventUserTextInput, protocol.EventUserCommand, protocol.EventAgentTextOutput, protocol.EventAgentToolCall:
+	case protocol.EventUserTextInput, protocol.EventUserCommand, protocol.EventAgentTextOutput, protocol.EventAgentToolCall, protocol.EventAgentSystemInfo:
 		if s.cfg.OnActive != nil {
 			s.cfg.OnActive(event.active, event.conn.agent, hostOf(event.conn))
 		}
@@ -2662,6 +2662,25 @@ func (s *Server) dispatch(c *conn, env protocol.EventEnvelope) {
 		if detail.Parse(&p) == nil {
 			active := protocol.ActivePayload{SessionID: env.SessionID, SessionName: env.SessionName, Model: p.Model, Directory: p.Directory, ParentSessionID: protocol.DirectParent(p.ParentSessionID, p.ParentID, nil), UpdatedAt: p.UpdatedAt, ProjectName: env.ProjectName}
 			if s.observe(active.SessionID, c, observedEvent{kind: protocol.EventAgentTextOutput, active: active}) {
+				s.setDir(active.SessionID, p.Directory)
+				if s.cfg.OnActive != nil {
+					s.cfg.OnActive(active, c.agent, hostOf(c))
+				}
+			}
+		}
+	case protocol.EventAgentSystemInfo:
+		if ok, reason := s.evaluateSelectedConn(c); !ok {
+			s.recordGateDenial(c, env, reason)
+			return
+		}
+		var p protocol.AgentSystemInfoDetail
+		if detail.Parse(&p) == nil {
+			// Log-only system notice (failed turn / provider error): it rides
+			// the observed-event pipeline so the session log shows it, but the
+			// payload carries System=true — the canvas must not treat it as
+			// activity (no quiet-clock refresh, no reminder-count reset).
+			active := protocol.ActivePayload{SessionID: env.SessionID, SessionName: env.SessionName, Directory: p.Directory, System: true, Reason: p.Reason, Message: p.Message, ProjectName: env.ProjectName}
+			if s.observe(active.SessionID, c, observedEvent{kind: protocol.EventAgentSystemInfo, active: active}) {
 				s.setDir(active.SessionID, p.Directory)
 				if s.cfg.OnActive != nil {
 					s.cfg.OnActive(active, c.agent, hostOf(c))

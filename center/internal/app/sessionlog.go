@@ -106,6 +106,8 @@ func sessionLogAction(e debuglog.DebugEvent) (origin, action string, ok bool) {
 			return "Session", "Agent 输出文字", true
 		case debuglog.TypeAgentToolCall:
 			return "Session", "Agent 调用工具", true
+		case debuglog.TypeAgentSystemInfo:
+			return "Session", "Agent 系统信息", true
 		case debuglog.TypeSessionAbort:
 			return "Session", "Session 被中断", true
 		case debuglog.TypeSessionIdle:

@@ -300,6 +300,11 @@ func activeEventType(p protocol.ActivePayload) string {
 		return "user_text_input"
 	case p.Tool:
 		return "agent_tool_call"
+	case p.System:
+		// Log-only system notice (failed turn / provider error): the canvas
+		// receives it under its own event type and must not refresh the quiet
+		// clock or reset the reminder episode.
+		return "agent_system_info"
 	default:
 		return "agent_text_output"
 	}

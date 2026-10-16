@@ -146,7 +146,7 @@ type DebugEvent struct {
 // event type string (register, user_text_input, agent_tool_call, …). The
 // debug console filter consumes this closed set.
 const (
-	// Inbound protocol frames — the unified EYE → Center event types (17).
+	// Inbound protocol frames — the unified EYE → Center event types (18).
 	TypeFrameRegister   = "register"
 	TypeFrameHeartbeat  = "heartbeat"
 	TypeFrameUnregister = "unregister"
@@ -154,6 +154,10 @@ const (
 	TypeUserCommand     = "user_command"
 	TypeAgentTextOutput = "agent_text_output"
 	TypeAgentToolCall   = "agent_tool_call"
+	// TypeAgentSystemInfo is the agent host's log-only system notice (a failed
+	// turn / provider error). Not activity: it never feeds the quiet clock or
+	// the reminder episode.
+	TypeAgentSystemInfo = "agent_system_info"
 	TypeSessionIdle     = "session_idle"
 	TypeSessionAbort    = "session_abort"
 	TypeSessionDeleted  = "session_deleted"

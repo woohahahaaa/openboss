@@ -18,6 +18,7 @@ import {
   EVENT,
   type AbortEventPayload,
   type ActivePayload,
+  type AgentSystemInfoPayload,
   type CommandPayload,
   type DeletedEventPayload,
   type IdleEventPayload,
@@ -279,7 +280,11 @@ export type EventAction =
   | { kind: "abort"; payload: AbortEventPayload }
   | { kind: "idle"; payload: IdleEventPayload }
   | { kind: "deleted"; payload: DeletedEventPayload }
-  | { kind: "command"; payload: CommandPayload };
+  | { kind: "command"; payload: CommandPayload }
+  // System notice (failed turn / provider error): reported as
+  // agent_system_info — log-only on Center's side. Never counts as activity
+  // (no quiet-clock refresh, no reminder-count reset) and never revives.
+  | { kind: "system"; payload: AgentSystemInfoPayload };
 
 /** True when the event is a genuine user message (revives a stopped session). */
 function isUserMessage(event: RawEvent): boolean {
@@ -522,8 +527,9 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       // 吞掉后续工具行（Agent 调用其他工具）或用户活动行（用户输入）。
       // stream（流式活动帧）不走这层去重：它由下面的时间节流限速，且不能
       // 占用 (sessionID, messageID) —— 否则同一消息的 completed 文本帧会被
-      // 自己的流式帧吃掉。
-      if (action.kind === "active" || action.kind === "command") {
+      // 自己的流式帧吃掉。system（报错系统信息）也按消息去重：一条失败消息
+      // 的多次 message.updated 快照只报一条 agent_system_info。
+      if (action.kind === "active" || action.kind === "command" || action.kind === "system") {
         const mid = messageIDFromEvent(rawEvent);
         if (mid !== undefined) {
           const key = payload.sessionID + ":" + mid;
@@ -677,8 +683,15 @@ function eventActionFor(
       if (role !== "user" && role !== "assistant") return undefined;
       if (role === "assistant") {
         const err = asRecord(info.error);
-        if (err !== undefined && stringOrUndefined(err.name) === "MessageAbortedError") {
-           return { kind: "abort", payload: { sessionID } };
+        if (err !== undefined) {
+          if (stringOrUndefined(err.name) === "MessageAbortedError") {
+            return { kind: "abort", payload: { sessionID } };
+          }
+          // A failed turn (the assistant record carries an error) is a system
+          // notice, not output: agent_system_info is log-only on Center's side
+          // and must not refresh the quiet clock or reset the reminder episode
+          // — a stuck session keeps counting reminders until it exhausts them.
+          return { kind: "system", payload: { sessionID, ...errorFacts(err) } };
         }
         // Assistant replies are plain activity (agent_text_output): they prove
         // the session is alive and keep the quiet clock honest, without the
@@ -782,9 +795,10 @@ function eventActionFor(
     case "session.error": {
       // A user-initiated abort surfaces as session.error with
       // error.name === "MessageAbortedError" (e.g. OpenCode's abort button /
-      // Esc). Any other error (provider auth, output length, API…) is
-      // ordinary agent activity: report it so Center sees the session, but
-      // the session is still running (no abort).
+      // Esc). Any other error (provider auth, output length, API…) is a
+      // system notice — agent_system_info, log-only: Center sees the session
+      // but the notice neither refreshes the quiet clock nor resets the
+      // reminder episode (a failing session is stuck, not working).
       const props = asRecord(event.properties);
       if (props === undefined) return undefined;
       const sessionID = stringOrUndefined(props.sessionID) ?? v2SessionID(event);
@@ -794,7 +808,7 @@ function eventActionFor(
       if (errName === "MessageAbortedError") {
         return { kind: "abort", payload: { sessionID } };
       }
-      return { kind: "active", payload: { sessionID } };
+      return { kind: "system", payload: { sessionID, ...errorFacts(err) } };
     }
     case "tui.command.execute": {
       // Official hook for a user slash command. /boss has its own semantics
@@ -927,9 +941,10 @@ function eventActionFor(
         : { kind: "idle", payload: { sessionID } };
     }
     case "session.execution.failed": {
+      // 回合以失败收场（V2）：和 session.error 同语义——系统信息，不是活动。
       const sessionID = v2SessionID(event);
       if (sessionID === undefined) return undefined;
-      return { kind: "active", payload: { sessionID } };
+      return { kind: "system", payload: { sessionID, ...errorFacts(asRecord(v2Data(event)?.error)) } };
     }
     case "session.tool.input.started": {
       // V2（opencode ≥ 2.0）里**唯一**带工具名的事件：data.name。called /
@@ -1155,6 +1170,20 @@ function toEnvelope(
         },
       };
     }
+    case "system": {
+      const p = action.payload;
+      return {
+        ...common,
+        event: {
+          type: EVENT.AgentSystemInfo,
+          detail: {
+            ...(p.reason !== undefined ? { reason: p.reason } : {}),
+            ...(p.message !== undefined ? { message: p.message } : {}),
+            ...(payload.directory !== undefined ? { directory: payload.directory } : {}),
+          },
+        },
+      };
+    }
     case "sessionInfo":
       return {
         ...common,
@@ -1223,6 +1252,20 @@ function asRecord(v: unknown): Record<string, unknown> | undefined {
 
 function stringOrUndefined(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+
+/** Short reason/message pair of a host error object, for an agent_system_info
+ *  frame. Only strings are forwarded (never raw payloads); Center truncates
+ *  again before logging. */
+function errorFacts(err: unknown): { reason?: string; message?: string } {
+  const rec = asRecord(err);
+  if (rec === undefined) return {};
+  const reason = stringOrUndefined(rec.name) ?? stringOrUndefined(rec.type);
+  const message = stringOrUndefined(rec.message);
+  return {
+    ...(reason !== undefined ? { reason } : {}),
+    ...(message !== undefined ? { message } : {}),
+  };
 }
 
 function containsStandaloneStopMarker(text: string): boolean {

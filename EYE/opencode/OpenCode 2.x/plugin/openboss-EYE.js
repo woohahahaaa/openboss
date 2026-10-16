@@ -136,6 +136,7 @@ var EVENT = {
   UserCommand: "user_command",
   AgentTextOutput: "agent_text_output",
   AgentToolCall: "agent_tool_call",
+  AgentSystemInfo: "agent_system_info",
   SessionIdle: "session_idle",
   SessionAbort: "session_abort",
   SessionDeleted: "session_deleted",
@@ -449,7 +450,7 @@ function makeEventHook(deps) {
           return;
         }
       }
-      if (action.kind === "active" || action.kind === "command") {
+      if (action.kind === "active" || action.kind === "command" || action.kind === "system") {
         const mid = messageIDFromEvent(rawEvent);
         if (mid !== undefined) {
           const key = payload.sessionID + ":" + mid;
@@ -549,8 +550,11 @@ function eventActionFor(event, toolNameByCall) {
         return;
       if (role === "assistant") {
         const err = asRecord(info.error);
-        if (err !== undefined && stringOrUndefined(err.name) === "MessageAbortedError") {
-          return { kind: "abort", payload: { sessionID } };
+        if (err !== undefined) {
+          if (stringOrUndefined(err.name) === "MessageAbortedError") {
+            return { kind: "abort", payload: { sessionID } };
+          }
+          return { kind: "system", payload: { sessionID, ...errorFacts(err) } };
         }
         return { kind: "active", payload: { sessionID } };
       }
@@ -631,7 +635,7 @@ function eventActionFor(event, toolNameByCall) {
       if (errName === "MessageAbortedError") {
         return { kind: "abort", payload: { sessionID } };
       }
-      return { kind: "active", payload: { sessionID } };
+      return { kind: "system", payload: { sessionID, ...errorFacts(err) } };
     }
     case "tui.command.execute": {
       const info = asRecord(event.properties?.info) ?? asRecord(event.properties);
@@ -749,7 +753,7 @@ function eventActionFor(event, toolNameByCall) {
       const sessionID = v2SessionID(event);
       if (sessionID === undefined)
         return;
-      return { kind: "active", payload: { sessionID } };
+      return { kind: "system", payload: { sessionID, ...errorFacts(asRecord(v2Data(event)?.error)) } };
     }
     case "session.tool.input.started": {
       const data = v2Data(event);
@@ -930,6 +934,20 @@ function toEnvelope(action, payload, sessionName) {
         }
       };
     }
+    case "system": {
+      const p = action.payload;
+      return {
+        ...common,
+        event: {
+          type: EVENT.AgentSystemInfo,
+          detail: {
+            ...p.reason !== undefined ? { reason: p.reason } : {},
+            ...p.message !== undefined ? { message: p.message } : {},
+            ...payload.directory !== undefined ? { directory: payload.directory } : {}
+          }
+        }
+      };
+    }
     case "sessionInfo":
       return {
         ...common,
@@ -995,6 +1013,17 @@ function asRecord(v) {
 }
 function stringOrUndefined(v) {
   return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+function errorFacts(err) {
+  const rec = asRecord(err);
+  if (rec === undefined)
+    return {};
+  const reason = stringOrUndefined(rec.name) ?? stringOrUndefined(rec.type);
+  const message = stringOrUndefined(rec.message);
+  return {
+    ...reason !== undefined ? { reason } : {},
+    ...message !== undefined ? { message } : {}
+  };
 }
 function containsStandaloneStopMarker(text) {
   for (const line of text.split(/\r?\n/)) {
@@ -3006,7 +3035,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.37";
+var EYE_VERSION = "0.2.38";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

@@ -105,7 +105,7 @@ func DeriveEyeID(identity EyeIdentity) EyeID {
 	return EyeID(fmt.Sprintf("%s_%d_%d", identity.HostID, identity.AgentPID, identity.EyeStartedAtMs))
 }
 
-// EYE → Center unified event types (16; see the unified-message-format doc §3).
+// EYE → Center unified event types (17; see the unified-message-format doc §3).
 const (
 	// Connection layer (sessionID empty, no status).
 	EventRegister   = "register"
@@ -117,6 +117,11 @@ const (
 	EventUserCommand     = "user_command"
 	EventAgentTextOutput = "agent_text_output"
 	EventAgentToolCall   = "agent_tool_call"
+	// EventAgentSystemInfo is the agent host's system-level notice inside a
+	// session — a failed turn or a provider/API error. It is NOT activity:
+	// Center logs it (Session 系统信息) and must never refresh the quiet clock
+	// or reset the reminder episode.
+	EventAgentSystemInfo = "agent_system_info"
 	EventSessionIdle     = "session_idle"
 	EventSessionAbort    = "session_abort"
 	EventSessionDeleted  = "session_deleted"
@@ -216,11 +221,12 @@ func (env EventEnvelope) Valid() bool {
 	return true
 }
 
-// AcceptedEventType reports whether t is one of the 16 unified event types.
+// AcceptedEventType reports whether t is one of the 17 unified event types.
 func AcceptedEventType(t string) bool {
 	switch t {
 	case EventRegister, EventHeartbeat, EventUnregister,
 		EventUserTextInput, EventUserCommand, EventAgentTextOutput, EventAgentToolCall,
+		EventAgentSystemInfo,
 		EventSessionIdle, EventSessionAbort, EventSessionDeleted,
 		EventBossQuiet, EventBossStop,
 		EventBossProgress, EventAck, EventDebug, EventError:
@@ -368,6 +374,16 @@ type ActiveTextDetail struct {
 	// DirectParent instead of reading either field directly.
 	ParentID  string `json:"parentID,omitempty"`
 	UpdatedAt int64  `json:"updatedAt,omitempty"`
+}
+
+// AgentSystemInfoDetail is the `agent_system_info` event detail: the host's
+// system-level notice for a failed turn / provider error. Log-only — the
+// reason/message are for the session log line; the event is never treated as
+// activity.
+type AgentSystemInfoDetail struct {
+	Reason    string `json:"reason,omitempty"`
+	Message   string `json:"message,omitempty"`
+	Directory string `json:"directory,omitempty"`
 }
 
 // ActiveToolDetail is the `agent_tool_call` event detail.
@@ -644,6 +660,16 @@ type ActivePayload struct {
 	// sheet stores it as Node.ProjectName so the Session Sheet can group by
 	// project without waiting for a successful session poll.
 	ProjectName string `json:"projectName,omitempty"`
+	// System is true when the event is a system notice (agent_system_info: a
+	// failed turn / provider error). Log-only: it must never refresh the quiet
+	// clock or reset the reminder episode — a failing session is stuck, not
+	// working.
+	System bool `json:"system,omitempty"`
+	// Reason is the short error label carried with a system notice.
+	Reason string `json:"reason,omitempty"`
+	// Message is the host's error text carried with a system notice (Center
+	// truncates it before logging).
+	Message string `json:"message,omitempty"`
 }
 
 // AbortEventPayload is reported when a session run is forcibly interrupted.
