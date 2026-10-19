@@ -454,8 +454,21 @@ export interface V2CtxLike {
         name: string;
         description: string;
         input: Record<string, unknown>;
+        options?: { codemode?: boolean };
         execute(rawArgs: unknown, toolCtx: unknown): Promise<{ content: string }>;
       }): void;
+    }) => void): void | Promise<void>;
+  };
+  /** Agent-registration surface (host-dependent): `transform` hands the plugin
+   *  an editor whose `update` rewrites one agent definition. Used to append the
+   *  boss allow rule so permission-filtered subagents (explore) keep the tool. */
+  agent?: {
+    transform(edit: (api: {
+      list(): ReadonlyArray<{ id: string }>;
+      update(
+        id: string,
+        update: (agent: { permissions: Array<{ action: string; resource: string; effect: string }> }) => void,
+      ): void;
     }) => void): void | Promise<void>;
   };
   /** Public event stream (host-dependent): `subscribe` yields raw events until

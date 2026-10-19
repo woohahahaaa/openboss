@@ -14396,7 +14396,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"LastValidAt\":\"now\",\"ReminderedCount\":\"0\",\"SessionName\":\"{sessionName}\",\"Model\":\"{model}\",\"ParentSessionID\":\"{reportedParentSessionID}\",\"RemindFailedCount\":\"0\"}"
+          "value": "{\"LastValidAt\":\"now\",\"SessionName\":\"{sessionName}\",\"Model\":\"{model}\",\"ParentSessionID\":\"{reportedParentSessionID}\",\"RemindFailedCount\":\"0\"}"
         },
         "nickname": "刷新写入值",
         "parent": "group-default-0"

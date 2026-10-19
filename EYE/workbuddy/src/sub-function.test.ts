@@ -6,7 +6,7 @@
 // correlation registration.
 
 import { beforeEach, describe, expect, test } from "bun:test";
-import { setWorkBuddyHostContext } from "./workbuddy-context.ts";
+import { getWorkBuddyHostContext, setWorkBuddyHostContext } from "./workbuddy-context.ts";
 import { makeReminderCorrelationTracker } from "./events.ts";
 import { MockAdapter } from "./test-helpers.ts";
 import { getSessionInfo, capability as sessionCap, discoverLatestActiveSession } from "./sub-function/get-session-info.ts";
@@ -164,6 +164,22 @@ describe("send.message", () => {
     const result = await sendMessage(ctx, { sessionID: "S1", type: "reminder", content: "wake up" });
     expect(result.status).toBe("error");
     // The echo correlation must be cleared on injection failure (no echo will come).
+  });
+
+  test("skips a reminder while an earlier one has not been echoed back", async () => {
+    const { reminderTracker } = getWorkBuddyHostContext();
+    reminderTracker.register("S1", "wake up", "S1");
+    expect(reminderTracker.hasOutstanding("S1")).toBe(true);
+
+    const skipped = await sendMessage(ctx, { sessionID: "S1", type: "reminder", content: "again" });
+    expect(skipped).toEqual({ status: "ok", value: { accepted: true } });
+    expect(adapter.promptCalls).toHaveLength(0);
+
+    // The echo consumes the task; the next reminder injects normally.
+    reminderTracker.shouldSuppress({ type: "message.user", run_id: "S1", role: "user", text: "wake up" });
+    const injected = await sendMessage(ctx, { sessionID: "S1", type: "reminder", content: "again" });
+    expect(injected.status).toBe("ok");
+    expect(adapter.promptCalls).toHaveLength(1);
   });
 });
 

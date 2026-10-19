@@ -103,6 +103,7 @@ var EVENT = {
   UserCommand: "user_command",
   AgentTextOutput: "agent_text_output",
   AgentToolCall: "agent_tool_call",
+  AgentSystemInfo: "agent_system_info",
   SessionIdle: "session_idle",
   SessionAbort: "session_abort",
   SessionDeleted: "session_deleted",
@@ -899,7 +900,7 @@ function hookEventTypeOf(eventName) {
     case "SubagentStop":
       return EVENT.AgentTextOutput;
     case "StopFailure":
-      return EVENT.Error;
+      return EVENT.AgentSystemInfo;
     case "SessionEnd":
       return EVENT.SessionDeleted;
     default:
@@ -2339,7 +2340,7 @@ function defaultTimers() {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.5";
+var EYE_VERSION = "0.2.7";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

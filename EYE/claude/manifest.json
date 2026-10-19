@@ -1,6 +1,6 @@
 {
   "agent": "claude",
-  "version": "0.2.5",
+  "version": "0.2.7",
   "pluginDir": "plugin",
   "operations": [
     {

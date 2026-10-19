@@ -111,6 +111,16 @@ describe("dsh session event translator", () => {
     expect(h.suppressor.isSuppressed("s1")).toBe(true);
   });
 
+  test("failed turn maps to agent_system_info, not an abort", () => {
+    const h = harness();
+    const session = fakeSession("s1", { cwd: "/work" });
+    h.translator.handleSessionEvent(session, ev("turn/end", { turn: 1, reason: { kind: "error", error: "provider down" } }));
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0].event.type).toBe("agent_system_info");
+    expect(h.sent[0].event.detail).toEqual({ message: "provider down", directory: "/work" });
+    expect(h.suppressor.isSuppressed("s1")).toBe(true);
+  });
+
   test("completed turn is not an abort (idle arrives via agent/status)", () => {
     const h = harness();
     const session = fakeSession("s1");
@@ -181,5 +191,22 @@ describe("reminder echo tracker", () => {
     expect(tracker.shouldSuppress("s", "hello")).toBe(true);
     expect(tracker.shouldSuppress("s", "hello")).toBe(false);
     expect(tracker.shouldSuppress("other", "hello")).toBe(false);
+  });
+
+  test("the fingerprint is swallowed without any registration (multi-instance safe)", () => {
+    const tracker = makeReminderEchoTracker();
+    const reminder = "<openboss>\n\nbody\n\n</openboss>";
+    expect(tracker.shouldSuppress("s", reminder)).toBe(true);
+    expect(tracker.shouldSuppress("s", "hello")).toBe(false);
+  });
+
+  test("hasOutstanding tracks a registered reminder until its echo", () => {
+    const tracker = makeReminderEchoTracker();
+    expect(tracker.hasOutstanding("s")).toBe(false);
+    tracker.register("s", "wake up");
+    expect(tracker.hasOutstanding("s")).toBe(true);
+    expect(tracker.hasOutstanding("other")).toBe(false);
+    expect(tracker.shouldSuppress("s", "wake up")).toBe(true);
+    expect(tracker.hasOutstanding("s")).toBe(false);
   });
 });

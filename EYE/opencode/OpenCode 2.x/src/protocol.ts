@@ -468,6 +468,23 @@ export const EVENT = {
 
 export type EventTypeUnion = typeof EVENT[keyof typeof EVENT];
 
+/**
+ * The head/tail fingerprint every OpenBoss reminder carries. Center stamps
+ * both at its single send choke point (normalising legacy templates that only
+ * had a head marker), and an EYE recognises its own injected reminder echo by
+ * the two markers alone — no per-process registration state, so every plugin
+ * instance of a multi-workspace host swallows the same echo.
+ */
+export const REMINDER_HEAD_MARKER = "<openboss>";
+export const REMINDER_TAIL_MARKER = "</openboss>";
+
+/** True when text is an OpenBoss reminder: trimmed head + tail fingerprint. */
+export function isReminderFingerprint(text: string | undefined): boolean {
+  if (text === undefined) return false;
+  const trimmed = text.trim().toLowerCase();
+  return trimmed.startsWith(REMINDER_HEAD_MARKER) && trimmed.endsWith(REMINDER_TAIL_MARKER);
+}
+
 /** taskType of an ack: the Center command being acknowledged (spec §四, the
  *  EYE-side counterpart to the old EYE→Center ack frame types). */
 export const ACK_TASK_TYPES = [

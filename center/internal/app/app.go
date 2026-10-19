@@ -108,7 +108,7 @@ import (
 )
 
 // Version is the WOGO Center version, reported by `wogo version` and the menu.
-const Version = "1.6.28"
+const Version = "1.8.28"
 
 // eyeHookEnvelope is the decoded lifecycle-hook POST: the unified
 // EYE → Center envelope (20260904-0920-communication-update-unified-message-format
@@ -1145,8 +1145,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		// plain terminal-ish events keep the quiet clock ticking (hook type
 		// mapping per unified-message-format §5: UserPromptSubmit →
 		// user_text_input, Pre/PostToolUse → agent_tool_call, SessionStart/
-		// Stop/SubagentStop → agent_text_output, StopFailure → error,
-		// SessionEnd → session_deleted).
+		// Stop/SubagentStop → agent_text_output, StopFailure →
+		// agent_system_info (log-only), SessionEnd → session_deleted).
 		switch env.Event.Type {
 		case protocol.EventUserTextInput:
 			captureHookFrame()
@@ -1167,6 +1167,14 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			// entry-1 chains, which read the true current state.
 			observeActive(protocol.ActivePayload{SessionID: env.SessionID, ParentSessionID: hookParent(detail)}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
 			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "agent_text_output", "agent": agent, "host": hookHost, "model": model, "sessionName": name, "parentSessionID": hookParent(detail), "reportedParentSessionID": hookParent(detail)})
+		case protocol.EventAgentSystemInfo:
+			// 宿主报错（claude / chatgpt / workbuddy 的 StopFailure 等）：
+			// 系统信息，只记日志——不刷静默时钟、不复位提醒轮次，也不复活。
+			captureHookFrame()
+			reason := detail.Str("reason")
+			message := detail.Str("error")
+			observeActive(protocol.ActivePayload{SessionID: env.SessionID, System: true, Reason: reason, Message: message, Directory: cwd, Model: model, ParentSessionID: hookParent(detail)}, agent, sh, sessLog, dl, hookHost, config.DefaultReminderLimit)
+			runCanvas(map[string]any{"sessionID": env.SessionID, "eventType": "agent_system_info", "agent": agent, "host": hookHost, "model": model, "sessionName": name, "reason": reason, "message": message, "parentSessionID": hookParent(detail), "reportedParentSessionID": hookParent(detail)})
 		case protocol.EventError:
 			// 入口一目前没有 error 出口：这里只记帧，会话状态由轮询（查询失败→error）决定。
 			captureHookFrame()
@@ -2374,6 +2382,10 @@ func hookDebugType(eventType string) (string, bool) {
 		return debuglog.TypeUserCommand, true
 	case protocol.EventAgentTextOutput:
 		return debuglog.TypeAgentTextOutput, true
+	case protocol.EventAgentSystemInfo:
+		// Hook-side system notices (StopFailure): log-only, mirroring the WS
+		// agent_system_info path.
+		return debuglog.TypeAgentSystemInfo, true
 	case protocol.EventAgentToolCall:
 		return debuglog.TypeAgentToolCall, true
 	case protocol.EventSessionIdle:
@@ -2397,6 +2409,18 @@ func hookDebugDetail(eventType string, detail protocol.Detail, toolName string) 
 		return "用户输入文字"
 	case protocol.EventAgentTextOutput:
 		return "Agent 输出文字"
+	case protocol.EventAgentSystemInfo:
+		reason := detail.Str("reason")
+		message := detail.Str("error")
+		switch {
+		case reason != "" && message != "":
+			return fmt.Sprintf("Agent 系统信息：%s：%s", reason, message)
+		case message != "":
+			return fmt.Sprintf("Agent 系统信息：%s", message)
+		case reason != "":
+			return fmt.Sprintf("Agent 系统信息：%s", reason)
+		}
+		return "Agent 系统信息"
 	case protocol.EventAgentToolCall:
 		if toolName != "" {
 			return "调用工具 " + toolName
@@ -3116,6 +3140,7 @@ func (s *wsSender) SendRemindForce(ctx context.Context, sessionID, text string, 
 }
 
 func (s *wsSender) sendRemind(ctx context.Context, sessionID, text string, suppressUntil int64, force bool) error {
+	text = stampReminderFingerprint(text)
 	taskID := uuid.NewString()
 	extend := map[string]any{}
 	if suppressUntil > 0 {
@@ -3135,6 +3160,53 @@ func (s *wsSender) sendRemind(ctx context.Context, sessionID, text string, suppr
 		s.logf("send remind %s: %v", sessionID, err)
 	}
 	return err
+}
+
+// OpenBoss reminder fingerprint markers. Every reminder Center injects is
+// bracketed with a head and a tail marker so any EYE instance can recognise its
+// own echo without per-process registration state (a multi-workspace host loads
+// several plugin instances and every one of them sees the same echo).
+// sendRemind is the single send choke point (canvas Send Reminder, legacy
+// queue, manual triggers) and the stamp normalises legacy templates — a bare
+// "[openboss]" head, a missing tail — so custom templates can never silently
+// lose the markers.
+const (
+	reminderHeadMarker = "<openboss>"
+	reminderTailMarker = "</openboss>"
+)
+
+// legacyReminderHeadMarker is the previous head-only marker; templates carrying
+// it are normalised into the angle form instead of stacking a second marker.
+const legacyReminderHeadMarker = "[openboss]"
+
+// stampReminderFingerprint trims the rendered reminder and guarantees both
+// markers exactly once.
+func stampReminderFingerprint(text string) string {
+	body := strings.TrimSpace(text)
+	if trimmed, ok := trimFoldPrefix(body, reminderHeadMarker); ok {
+		body = strings.TrimSpace(trimmed)
+	}
+	if trimmed, ok := trimFoldPrefix(body, legacyReminderHeadMarker); ok {
+		body = strings.TrimSpace(trimmed)
+	}
+	if trimmed, ok := trimFoldSuffix(body, reminderTailMarker); ok {
+		body = strings.TrimSpace(trimmed)
+	}
+	return reminderHeadMarker + "\n\n" + body + "\n\n" + reminderTailMarker
+}
+
+func trimFoldPrefix(s, prefix string) (string, bool) {
+	if len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
+		return s[len(prefix):], true
+	}
+	return s, false
+}
+
+func trimFoldSuffix(s, suffix string) (string, bool) {
+	if len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix) {
+		return s[:len(s)-len(suffix)], true
+	}
+	return s, false
 }
 
 // detectPlan resolves the openboss-EYE plugin install plan for the running binary.

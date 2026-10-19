@@ -24,10 +24,10 @@ describe("classifyRunEvent", () => {
     },
   );
 
-  test("a run.error is forwarded as plain agent activity", () => {
+  test("a run.error is a system notice, not activity", () => {
     const action = classifyRunEvent({ type: "run.error", run_id: "run-1", error: "provider auth failed" });
-    expect(action).toEqual({ kind: "active", payload: { sessionID: "run-1" } });
-    expect(action === undefined ? undefined : envelopeFor(action, "/work")?.event.type).toBe(EVENT.AgentTextOutput);
+    expect(action).toEqual({ kind: "system", payload: { sessionID: "run-1", message: "provider auth failed" } });
+    expect(action === undefined ? undefined : envelopeFor(action, "/work")?.event.type).toBe(EVENT.AgentSystemInfo);
   });
 
   test("a session.status waiting for authorization reports activity", () => {
@@ -183,6 +183,23 @@ describe("reminder correlation", () => {
     expect(tracker.shouldSuppress({ type: "message.user", run_id: "run-1", role: "user", text: "continue please" })).toBe(false);
   });
 
+  test("the fingerprint is swallowed without any registration (multi-instance safe)", () => {
+    const tracker = makeReminderCorrelationTracker(() => 0);
+    const reminder = "<openboss>\n\nbody\n\n</openboss>";
+    expect(tracker.shouldSuppress({ type: "message.user", run_id: "run-9", role: "user", text: reminder })).toBe(true);
+    expect(tracker.shouldSuppress({ type: "message.user", run_id: "run-9", role: "user", text: "hello" })).toBe(false);
+  });
+
+  test("hasOutstanding tracks a registered reminder until its echo", () => {
+    const tracker = makeReminderCorrelationTracker(() => 0);
+    expect(tracker.hasOutstanding("run-1")).toBe(false);
+    tracker.register("run-1", "wake up", "run-1");
+    expect(tracker.hasOutstanding("run-1")).toBe(true);
+    expect(tracker.hasOutstanding("run-2")).toBe(false);
+    expect(tracker.shouldSuppress({ type: "message.user", run_id: "run-1", role: "user", text: "wake up" })).toBe(true);
+    expect(tracker.hasOutstanding("run-1")).toBe(false);
+  });
+
   test("a completed run frees the task", () => {
     const tracker = makeReminderCorrelationTracker(() => 0);
     tracker.register("run-1", "wake up", "run-1");
@@ -259,11 +276,11 @@ describe("handleStreamLine", () => {
     expect(h.emitted).toEqual([]);
   });
 
-  test("a run.error is forwarded as agent activity without suppressing the session", async () => {
+  test("a run.error is a system notice without suppressing the session", async () => {
     const h = harness();
     await handleStreamLine(JSON.stringify({ type: "run.error", run_id: "run-1", error: "api down" }), h.ctx);
     expect(h.emitted).toEqual([
-      { sessionID: "run-1", event: { type: EVENT.AgentTextOutput, detail: { directory: "/work" } } },
+      { sessionID: "run-1", event: { type: EVENT.AgentSystemInfo, detail: { message: "api down", directory: "/work" } } },
     ]);
     expect(h.ctx.suppressor.isSuppressed("run-1")).toBe(false);
   });

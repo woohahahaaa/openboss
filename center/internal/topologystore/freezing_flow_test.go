@@ -100,9 +100,9 @@ func TestBuiltinFlowFreezingGate(t *testing.T) {
 }
 
 // TestBuiltinFlowTextOutputRefreshesWithoutReviving：agent_text_output 对
-// 已停会话只刷新字段（LastValidAt / ReminderedCount / SessionName / Model），
-// State 与 StateColor 原样保留——「boss_stop 之后 agent 输出文字又把会话写回
-// working」的回归钉在这里（agent_text_output 不再进复活链）。
+// 已停会话只刷新字段（LastValidAt / SessionName / Model），State 与 StateColor
+// 原样保留，提醒计数保持不动（文字输出不是真实进展）——「boss_stop 之后 agent
+// 输出文字又把会话写回 working」的回归钉在这里（agent_text_output 不再进复活链）。
 func TestBuiltinFlowTextOutputRefreshesWithoutReviving(t *testing.T) {
 	sh := newFreezeSheet(t)
 	sh.EnsureNodeForHost("opencode", "h1", "S", nil)
@@ -132,8 +132,8 @@ func TestBuiltinFlowTextOutputRefreshesWithoutReviving(t *testing.T) {
 	if n.LastValidAt <= old {
 		t.Fatalf("文字输出应刷新活动时间: LastValidAt=%d, want > %d", n.LastValidAt, old)
 	}
-	if n.ReminderedCount != 0 {
-		t.Fatalf("文字输出应复位提醒计数: ReminderedCount=%d, want 0", n.ReminderedCount)
+	if n.ReminderedCount != 3 {
+		t.Fatalf("文字输出不许复位提醒计数: ReminderedCount=%d, want 3", n.ReminderedCount)
 	}
 	if n.SessionName != "新标题" || n.Model != "m1" {
 		t.Fatalf("文字输出应刷新会话信息: SessionName=%q Model=%q", n.SessionName, n.Model)

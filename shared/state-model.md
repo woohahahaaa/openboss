@@ -94,11 +94,14 @@ While `Freezing > 0`:
 The revive chain splits by event type on the canvas:
 
 - `agent_text_output` never revives. It runs `刷新活动（不复活）`, a
-  `Session Sheet` write that refreshes `LastValidAt` / `ReminderedCount` /
-  `SessionName` / `Model` / `ParentSessionID` / `RemindFailedCount` and never
-  writes `State`/`StateColor`, so a stopped session stays stopped when the
+  `Session Sheet` write that refreshes `LastValidAt` / `SessionName` / `Model` /
+  `ParentSessionID` / `RemindFailedCount` and never writes `State`/`StateColor`,
+  so a stopped session stays stopped when the
   agent's trailing text arrives (the boss_stop turn always ends with text
-  output, often after the 5-second window). When the sheet has never seen the
+  output, often after the 5-second window). It deliberately does **not** touch
+  `ReminderedCount`: only real user input and tool calls restart the reminder
+  episode, so a quiet-but-chatty session still exhausts its reminders. When the
+  sheet has never seen the
   session, the same write creates the row and stamps the new-session default
   `working` — a first stamp, not a write-back to an existing record;
 - `agent_tool_call` revives through the freeze gate above: dropped while

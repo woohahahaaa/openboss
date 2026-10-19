@@ -32,15 +32,27 @@ export const capability: CapabilityDescriptor = {
 const REMINDER_TYPE = "reminder";
 
 export async function sendMessage(
-  _ctx: CapabilityContext,
+  ctx: CapabilityContext,
   input: SendMessageInput,
 ): Promise<ActionResult<SendMessageValue>> {
-  const { ctx, reminderEcho } = getDshHostContext();
+  const { ctx: dshCtx, reminderEcho } = getDshHostContext();
   const isReminder = input.type === REMINDER_TYPE;
   try {
-    const agent = ctx.agents.get(input.sessionID);
+    const agent = dshCtx.agents.get(input.sessionID);
     if (agent === undefined) {
       return capabilityError(`no live dsh session ${input.sessionID}`);
+    }
+    if (isReminder && reminderEcho.hasOutstanding(input.sessionID)) {
+      // A reminder injected earlier has not been echoed back yet: the session
+      // is busy and the follow-up sits in its queue. Skipping this one keeps
+      // the queue from delivering a backlog in a burst when the turn ends.
+      ctx.debug?.({
+        event: "reminder.skipped",
+        kind: capability.name,
+        sessionID: input.sessionID,
+        detail: "previous reminder not delivered yet",
+      });
+      return { status: "ok", value: { accepted: true } };
     }
     if (isReminder) reminderEcho.register(input.sessionID, input.content);
     try {

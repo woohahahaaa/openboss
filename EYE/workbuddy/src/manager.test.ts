@@ -16,7 +16,7 @@ import {
   type EyeIdentity,
 } from "./manager.ts";
 import { EVENT, FRAME, type Envelope } from "./protocol.ts";
-import { setWorkBuddyHostContext } from "./workbuddy-context.ts";
+import { getWorkBuddyHostContext, setWorkBuddyHostContext } from "./workbuddy-context.ts";
 import { makeReminderCorrelationTracker } from "./events.ts";
 import { FakeSocket, MockAdapter, fakeTimers, type FakeTimers } from "./test-helpers.ts";
 
@@ -352,6 +352,14 @@ describe("EyeManager reminder policy", () => {
       ),
     );
     await tick();
+    // The first reminder lands and is echoed back: the pending-delivery gate
+    // is clear again.
+    getWorkBuddyHostContext().reminderTracker.shouldSuppress({
+      type: "message.user",
+      run_id: "S1",
+      role: "user",
+      text: "first",
+    });
     h.socket.receive(
       envelope(
         FRAME.SendMessage,
@@ -362,6 +370,32 @@ describe("EyeManager reminder policy", () => {
     await tick();
     expect(ofEvent(h, EVENT.Ack)).toHaveLength(2);
     expect(h.adapter.promptCalls).toHaveLength(2);
+  });
+
+  test("a reminder while the previous one is still undelivered is skipped", async () => {
+    const h = makeHarness();
+    h.manager.start();
+    h.socket.open();
+    h.socket.receive(
+      envelope(
+        FRAME.SendMessage,
+        { sessionID: "S1", taskID: "t1", type: "reminder", content: "first" },
+        "e1",
+      ),
+    );
+    await tick();
+    h.socket.receive(
+      envelope(
+        FRAME.SendMessage,
+        { sessionID: "S1", taskID: "t2", type: "reminder", content: "again" },
+        "e2",
+      ),
+    );
+    await tick();
+    // Both frames are acked; only the first was injected — the second would
+    // have queued up behind the undelivered one and landed in a burst.
+    expect(ofEvent(h, EVENT.Ack)).toHaveLength(2);
+    expect(h.adapter.promptCalls).toHaveLength(1);
   });
 });
 

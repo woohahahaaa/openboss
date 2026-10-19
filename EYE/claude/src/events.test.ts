@@ -131,7 +131,7 @@ describe("hookEventTypeOf", () => {
     ["SessionStart", EVENT.AgentTextOutput],
     ["Stop", EVENT.AgentTextOutput],
     ["SubagentStop", EVENT.AgentTextOutput],
-    ["StopFailure", EVENT.Error],
+    ["StopFailure", EVENT.AgentSystemInfo],
     ["SessionEnd", EVENT.SessionDeleted],
     ["SomeNewEvent", EVENT.AgentTextOutput],
   ];

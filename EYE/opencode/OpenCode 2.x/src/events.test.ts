@@ -400,6 +400,29 @@ test("V2 session.execution.failed is a system notice, not activity", async () =>
   expect(notices[0]?.event.detail.message).toBe("no provider");
 });
 
+test("a failing message still reports its notice after the same message emitted text activity", async () => {
+  const { sent, fire } = harness();
+  // The same message first lands a completed text part (active family) …
+  await fire({
+    type: "message.part.updated",
+    properties: {
+      part: { sessionID: "S1", messageID: "m-mix", role: "assistant", type: "text", text: "partial answer", synthetic: false, state: { status: "completed" } },
+    },
+  });
+  // … then the record carries the failure: the system family must not be
+  // swallowed by the text frame's (sessionID, messageID) key.
+  await fire({
+    type: "message.updated",
+    properties: {
+      info: { id: "m-mix", sessionID: "S1", role: "assistant", error: { name: "ProviderInternalError", message: "died midway" } },
+    },
+  });
+  expect(ofEvent(sent, EVENT.AgentTextOutput).length).toBe(1);
+  const notices = ofEvent(sent, EVENT.AgentSystemInfo);
+  expect(notices.length).toBe(1);
+  expect(notices[0]?.event.detail.reason).toBe("ProviderInternalError");
+});
+
 test("assistant message.updated carrying an error is a system notice (deduped per message)", async () => {
   const { sent, fire } = harness();
   const failing = (): Record<string, unknown> => ({
@@ -519,7 +542,15 @@ test("V2 permission.asked is plain agent activity", async () => {
 // a genuine user input.
 function echoHarness() {
   const sent: UnifiedEnvelopeInput[] = [];
-  const tracker = makeReminderTracker();
+  // Isolated tracker state: the shared process state would leak pending
+  // delivery marks between tests.
+  const tracker = makeReminderTracker(undefined, {
+    slotBySession: new Map(),
+    classifiedByMessage: new Map(),
+    heldByMessage: new Map(),
+    pendingReminderBySession: new Map(),
+    lastPrune: 0,
+  });
   const hook = makeEventHook({
     send: (env) => { sent.push(env); return true; },
     suppressor: makeStopSuppressor(),
@@ -554,6 +585,79 @@ test("V2 reminder echo (exact text) is swallowed, genuine input is not", async (
   await fire(inbox(text));
   await fire(inbox(text));
   expect(ofEvent(sent, EVENT.UserTextInput).length).toBe(2);
+});
+
+test("V2 reminder fingerprint is swallowed with no registration (multi-instance safe)", async () => {
+  const { sent, fire, inbox } = echoHarness();
+  // Center stamps <openboss> … </openboss>; every instance can tell the echo
+  // apart on its own — no shared verification slot involved.
+  await fire(inbox("<openboss>\n\nreminder body\n\n</openboss>"));
+  expect(ofEvent(sent, EVENT.UserTextInput).length).toBe(0);
+  // A genuine message without the markers is still reported.
+  await fire(inbox("帮我改代码"));
+  expect(ofEvent(sent, EVENT.UserTextInput).length).toBe(1);
+});
+
+test("V1 reminder fingerprint: its text part classifies the message as echo", async () => {
+  const { sent, fire } = echoHarness();
+  // Text part first (fingerprint), then the user message record: the held
+  // message resolves to the echo classification and is swallowed.
+  await fire({
+    type: "message.part.updated",
+    properties: {
+      part: { sessionID: "S1", messageID: "m-echo", type: "text", text: "<openboss>\n\nreminder body\n\n</openboss>" },
+    },
+  });
+  await fire({
+    type: "message.updated",
+    properties: { info: { id: "m-echo", sessionID: "S1", role: "user" } },
+  });
+  expect(ofEvent(sent, EVENT.UserTextInput).length).toBe(0);
+});
+
+test("an injected reminder stays pending until opencode delivers it", async () => {
+  const { tracker, fire, inbox } = echoHarness();
+  expect(tracker.hasOutstandingReminder("S1")).toBe(false);
+  await fire(inbox("<openboss>\n\nbody\n\n</openboss>"));
+  expect(tracker.hasOutstandingReminder("S1")).toBe(true);
+  // A genuine user message never marks the session pending.
+  await fire(inbox("帮我改代码"));
+  expect(tracker.hasOutstandingReminder("S1")).toBe(true);
+  // Delivery (or cancellation) of the injected item clears the mark.
+  await fire({ type: "session.inbox.delivered", properties: { data: { sessionID: "S1", inboxID: "msg_1" } } });
+  expect(tracker.hasOutstandingReminder("S1")).toBe(false);
+});
+
+test("a cancelled injected reminder clears the pending mark too", async () => {
+  const { tracker, fire, inbox } = echoHarness();
+  await fire(inbox("<openboss>\n\nbody\n\n</openboss>"));
+  expect(tracker.hasOutstandingReminder("S1")).toBe(true);
+  await fire({ type: "session.inbox.cancelled", properties: { data: { sessionID: "S1", inboxID: "msg_1" } } });
+  expect(tracker.hasOutstandingReminder("S1")).toBe(false);
+});
+
+test("an undelivered reminder expires after the pending TTL", () => {
+  let now = 1_000_000;
+  const tracker = makeReminderTracker(() => now, {
+    slotBySession: new Map(),
+    classifiedByMessage: new Map(),
+    heldByMessage: new Map(),
+    pendingReminderBySession: new Map(),
+    lastPrune: 0,
+  });
+  tracker.matches({
+    type: "session.inbox.enqueued",
+    properties: {
+      data: {
+        sessionID: "S1",
+        inboxID: "i1",
+        item: { type: "user", payload: { text: "<openboss>\n\nbody\n\n</openboss>" } },
+      },
+    },
+  });
+  expect(tracker.hasOutstandingReminder("S1")).toBe(true);
+  now += 11 * 60_000;
+  expect(tracker.hasOutstandingReminder("S1")).toBe(false);
 });
 
 test("active frames carry parentSessionID and record-update time", async () => {

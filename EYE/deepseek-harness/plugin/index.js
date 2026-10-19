@@ -192,6 +192,7 @@ var EVENT = {
   UserCommand: "user_command",
   AgentTextOutput: "agent_text_output",
   AgentToolCall: "agent_tool_call",
+  AgentSystemInfo: "agent_system_info",
   SessionIdle: "session_idle",
   SessionAbort: "session_abort",
   SessionDeleted: "session_deleted",
@@ -202,6 +203,14 @@ var EVENT = {
   Debug: "debug",
   Error: "error"
 };
+var REMINDER_HEAD_MARKER = "<openboss>";
+var REMINDER_TAIL_MARKER = "</openboss>";
+function isReminderFingerprint(text) {
+  if (text === undefined)
+    return false;
+  const trimmed = text.trim().toLowerCase();
+  return trimmed.startsWith(REMINDER_HEAD_MARKER) && trimmed.endsWith(REMINDER_TAIL_MARKER);
+}
 
 // src/sub-function/errors.ts
 function capabilityUnsupported(reason) {
@@ -473,13 +482,22 @@ var capability5 = {
   file: "send-message.ts"
 };
 var REMINDER_TYPE = "reminder";
-async function sendMessage(_ctx, input) {
-  const { ctx, reminderEcho } = getDshHostContext();
+async function sendMessage(ctx, input) {
+  const { ctx: dshCtx, reminderEcho } = getDshHostContext();
   const isReminder = input.type === REMINDER_TYPE;
   try {
-    const agent = ctx.agents.get(input.sessionID);
+    const agent = dshCtx.agents.get(input.sessionID);
     if (agent === undefined) {
       return capabilityError(`no live dsh session ${input.sessionID}`);
+    }
+    if (isReminder && reminderEcho.hasOutstanding(input.sessionID)) {
+      ctx.debug?.({
+        event: "reminder.skipped",
+        kind: capability5.name,
+        sessionID: input.sessionID,
+        detail: "previous reminder not delivered yet"
+      });
+      return { status: "ok", value: { accepted: true } };
     }
     if (isReminder)
       reminderEcho.register(input.sessionID, input.content);
@@ -1537,13 +1555,15 @@ function makeReminderEchoTracker() {
   return {
     register(sessionID, text) {
       prune();
-      outstanding.set(key(sessionID, text), { expiresAt: Date.now() + CORRELATION_EXPIRY_MS, consumed: false });
+      outstanding.set(key(sessionID, text), { sessionID, expiresAt: Date.now() + CORRELATION_EXPIRY_MS, consumed: false });
     },
     clear(sessionID, text) {
       outstanding.delete(key(sessionID, text));
     },
     shouldSuppress(sessionID, text) {
       prune();
+      if (isReminderFingerprint(text))
+        return true;
       const k = key(sessionID, text);
       const correlation = outstanding.get(k);
       if (correlation === undefined || correlation.consumed)
@@ -1551,6 +1571,14 @@ function makeReminderEchoTracker() {
       correlation.consumed = true;
       outstanding.delete(k);
       return true;
+    },
+    hasOutstanding(sessionID) {
+      prune();
+      for (const correlation of outstanding.values()) {
+        if (correlation.sessionID === sessionID && !correlation.consumed)
+          return true;
+      }
+      return false;
     }
   };
 }
@@ -1734,9 +1762,25 @@ function makeSessionEventTranslator(deps) {
           case "turn/end": {
             const reason = event.data.reason;
             const kind = reason?.kind;
-            if (kind === "aborted" || kind === "error") {
+            if (kind === "aborted") {
               suppressor.suppress(sessionID);
               send(withName(session, { sessionID, event: { type: EVENT.SessionAbort, detail: terminal(session, event) } }));
+              return;
+            }
+            if (kind === "error") {
+              suppressor.suppress(sessionID);
+              const message = typeof reason?.error === "string" && reason.error.length > 0 ? reason.error : typeof reason?.message === "string" && reason.message.length > 0 ? reason.message : undefined;
+              const dir = directoryOf(session);
+              send(withName(session, {
+                sessionID,
+                event: {
+                  type: EVENT.AgentSystemInfo,
+                  detail: {
+                    ...message !== undefined ? { message } : {},
+                    ...dir !== undefined ? { directory: dir } : {}
+                  }
+                }
+              }));
             }
             return;
           }
@@ -2006,7 +2050,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.6";
+var EYE_VERSION = "0.2.9";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

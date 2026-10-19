@@ -16,8 +16,10 @@ import { randomUUID } from "node:crypto";
 
 import {
   EVENT,
+  isReminderFingerprint,
   type AbortEventPayload,
   type ActivePayload,
+  type AgentSystemInfoPayload,
   type CommandPayload,
   type IdleEventPayload,
   type UnifiedEnvelopeInput,
@@ -51,7 +53,11 @@ export type RunEventAction =
   | { kind: "stop"; payload: ActivePayload; sourceMessageID?: string }
   | { kind: "idle"; payload: IdleEventPayload }
   | { kind: "abort"; payload: AbortEventPayload }
-  | { kind: "command"; payload: CommandPayload };
+  | { kind: "command"; payload: CommandPayload }
+  // System notice (run.error: provider error / run failure): reported as
+  // agent_system_info — log-only on Center's side. Never counts as activity
+  // (no quiet-clock refresh, no reminder-count reset) and never revives.
+  | { kind: "system"; payload: AgentSystemInfoPayload };
 
 function str(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
@@ -103,16 +109,23 @@ export function classifyRunEvent(raw: unknown): RunEventAction | undefined {
     return { kind: "idle", payload: { sessionID: runID } };
   }
   // A user-initiated abort surfaces as run.aborted / run.cancelled. Any other
-  // run failure (provider auth, output length, API…) is ordinary agent
-  // activity: it reports the error but the session itself is not marked
-  // aborted by the user.
+  // run failure (provider auth, output length, API…) is a system notice —
+  // agent_system_info, log-only: Center sees it but the notice neither
+  // refreshes the quiet clock nor resets the reminder episode (a failing run
+  // is stuck, not working). The session is not marked aborted.
   if (type === "run.aborted" || type === "run.cancelled") {
     return { kind: "abort", payload: { sessionID: runID } };
   }
   if (type === "run.error") {
+    const reason = str(event.code) ?? str(event.error_type);
+    const message = str(event.error) ?? str(event.message);
     return {
-      kind: "active",
-      payload: { sessionID: runID, ...(model !== undefined ? { model } : {}) },
+      kind: "system",
+      payload: {
+        sessionID: runID,
+        ...(reason !== undefined ? { reason } : {}),
+        ...(message !== undefined ? { message } : {}),
+      },
     };
   }
 
@@ -246,6 +259,20 @@ export function envelopeFor(action: RunEventAction, directory: string): UnifiedE
   if (action.kind === "abort") {
     return { sessionID: action.payload.sessionID, event: { type: EVENT.SessionAbort, detail: dirDetail(directory) } };
   }
+  if (action.kind === "system") {
+    const p = action.payload;
+    return {
+      sessionID: p.sessionID,
+      event: {
+        type: EVENT.AgentSystemInfo,
+        detail: {
+          ...(p.reason !== undefined ? { reason: p.reason } : {}),
+          ...(p.message !== undefined ? { message: p.message } : {}),
+          ...dirDetail(directory),
+        },
+      },
+    };
+  }
   // active: user message → user_text_input, tool call → agent_tool_call,
   // otherwise plain agent output → agent_text_output.
   const p = action.payload;
@@ -302,6 +329,10 @@ export interface ReminderCorrelationTracker {
   clear(sessionID: string, runId: string): void;
   /** True when this stream event is the echo of an injected reminder. */
   shouldSuppress(event: RawRunEvent): boolean;
+  /** True when a reminder injected earlier has not been echoed back yet (the
+   *  run is busy and the message sits in its queue). New reminders are skipped
+   *  while true so a backlog cannot land in a burst. */
+  hasOutstanding(sessionID: string): boolean;
 }
 
 export function makeReminderCorrelationTracker(
@@ -335,18 +366,23 @@ export function makeReminderCorrelationTracker(
       const runId = stringValue(record.run_id) ?? stringValue(record.session_id);
       const sessionID = stringValue(record.session_id) ?? stringValue(record.run_id);
       if (runId === undefined || sessionID === undefined) return false;
+      const type = stringValue(record.type);
+      const role = stringValue(record.role);
+      const text = stringValue(record.text) ?? stringValue(record.content);
+      // Fingerprint（头+尾标记）：Center 给每条提醒盖章，每个实例都能独立认
+      // 回声，不需要 register 的核验槽（多实例宿主下也成立）。
+      if ((type === "message.user" || (type === "message" && role === "user")) && isReminderFingerprint(text)) {
+        return true;
+      }
       const correlation = outstanding.get(runId);
       if (correlation === undefined) return false;
       if (correlation.sessionID !== sessionID) return false;
-      const type = stringValue(record.type);
       // The injected message kicks off a new run; a completed event for it
       // means nothing more will come — free the task.
       if (type === "run.completed" || type === "run.finished" || type === "run.done") {
         outstanding.delete(runId);
         return true;
       }
-      const role = stringValue(record.role);
-      const text = stringValue(record.text) ?? stringValue(record.content);
       if ((type === "message.user" || (type === "message" && role === "user")) && text !== undefined) {
         if (correlation.messageConsumed) return false;
         if (text === correlation.text) {
@@ -354,6 +390,13 @@ export function makeReminderCorrelationTracker(
           outstanding.delete(runId);
           return true;
         }
+      }
+      return false;
+    },
+    hasOutstanding(sessionID) {
+      prune();
+      for (const correlation of outstanding.values()) {
+        if (correlation.sessionID === sessionID && !correlation.messageConsumed) return true;
       }
       return false;
     },

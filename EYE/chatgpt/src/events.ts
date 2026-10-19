@@ -12,7 +12,7 @@
 // testable translator; makeHookForwarder wires them to I/O.
 
 import { DEFAULT_SESSION_FILE, writeActiveSession } from "./chatgpt.js";
-import { EVENT, type AgentType, type EventTypeUnion, type UnifiedEnvelope } from "./protocol.js";
+import { EVENT, isReminderFingerprint, type AgentType, type EventTypeUnion, type UnifiedEnvelope } from "./protocol.js";
 
 /** One raw lifecycle-hook JSON object (Codex hook schema). */
 export interface CodexHookRecord {
@@ -144,7 +144,10 @@ export function hookEventTypeOf(eventName: string): EventTypeUnion {
     case "SubagentStop":
       return EVENT.AgentTextOutput;
     case "StopFailure":
-      return EVENT.Error;
+      // A failed turn is a system notice, not output: agent_system_info is
+      // log-only on Center's side — it never refreshes the quiet clock or
+      // resets the reminder episode.
+      return EVENT.AgentSystemInfo;
     case "SessionEnd":
       return EVENT.SessionDeleted;
     default:
@@ -230,6 +233,11 @@ export function makeHookForwarder(opts: HookForwarderOptions): HookForwarder {
       const hook = parseCodexHook(raw);
       if (hook.sessionID === "") return;
       writeActiveSession(sessionFile, hook.sessionID, hook.cwd);
+
+      // An injected OpenBoss reminder carries the head/tail fingerprint: never
+      // forward it as user input — that would tick the quiet clock and reset
+      // the reminder episode. Multi-instance safe: no registration slot.
+      if (hook.eventName === "UserPromptSubmit" && isReminderFingerprint(hook.prompt)) return;
 
       // Direct path for /boss N and boss_stop: the command runs through
       // Center's HTTP API, so it works without the agent calling an MCP tool

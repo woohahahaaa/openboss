@@ -105,6 +105,7 @@ var EVENT = {
   UserCommand: "user_command",
   AgentTextOutput: "agent_text_output",
   AgentToolCall: "agent_tool_call",
+  AgentSystemInfo: "agent_system_info",
   SessionIdle: "session_idle",
   SessionAbort: "session_abort",
   SessionDeleted: "session_deleted",
@@ -115,6 +116,14 @@ var EVENT = {
   Debug: "debug",
   Error: "error"
 };
+var REMINDER_HEAD_MARKER = "<openboss>";
+var REMINDER_TAIL_MARKER = "</openboss>";
+function isReminderFingerprint(text) {
+  if (text === undefined)
+    return false;
+  const trimmed = text.trim().toLowerCase();
+  return trimmed.startsWith(REMINDER_HEAD_MARKER) && trimmed.endsWith(REMINDER_TAIL_MARKER);
+}
 
 // src/events.ts
 var BOSS_STOP_MARKER = "boss_stop";
@@ -160,9 +169,15 @@ function classifyRunEvent(raw) {
     return { kind: "abort", payload: { sessionID: runID } };
   }
   if (type === "run.error") {
+    const reason = str(event.code) ?? str(event.error_type);
+    const message = str(event.error) ?? str(event.message);
     return {
-      kind: "active",
-      payload: { sessionID: runID, ...model !== undefined ? { model } : {} }
+      kind: "system",
+      payload: {
+        sessionID: runID,
+        ...reason !== undefined ? { reason } : {},
+        ...message !== undefined ? { message } : {}
+      }
     };
   }
   const role = str(event.role);
@@ -253,6 +268,20 @@ function envelopeFor(action, directory) {
   if (action.kind === "abort") {
     return { sessionID: action.payload.sessionID, event: { type: EVENT.SessionAbort, detail: dirDetail(directory) } };
   }
+  if (action.kind === "system") {
+    const p2 = action.payload;
+    return {
+      sessionID: p2.sessionID,
+      event: {
+        type: EVENT.AgentSystemInfo,
+        detail: {
+          ...p2.reason !== undefined ? { reason: p2.reason } : {},
+          ...p2.message !== undefined ? { message: p2.message } : {},
+          ...dirDetail(directory)
+        }
+      }
+    };
+  }
   const p = action.payload;
   if (p.user === true) {
     return { sessionID: p.sessionID, event: { type: EVENT.UserTextInput, detail: activeDetail(p, directory) } };
@@ -313,18 +342,21 @@ function makeReminderCorrelationTracker(now = Date.now) {
       const sessionID = stringValue(record.session_id) ?? stringValue(record.run_id);
       if (runId === undefined || sessionID === undefined)
         return false;
+      const type = stringValue(record.type);
+      const role = stringValue(record.role);
+      const text = stringValue(record.text) ?? stringValue(record.content);
+      if ((type === "message.user" || type === "message" && role === "user") && isReminderFingerprint(text)) {
+        return true;
+      }
       const correlation = outstanding.get(runId);
       if (correlation === undefined)
         return false;
       if (correlation.sessionID !== sessionID)
         return false;
-      const type = stringValue(record.type);
       if (type === "run.completed" || type === "run.finished" || type === "run.done") {
         outstanding.delete(runId);
         return true;
       }
-      const role = stringValue(record.role);
-      const text = stringValue(record.text) ?? stringValue(record.content);
       if ((type === "message.user" || type === "message" && role === "user") && text !== undefined) {
         if (correlation.messageConsumed)
           return false;
@@ -333,6 +365,14 @@ function makeReminderCorrelationTracker(now = Date.now) {
           outstanding.delete(runId);
           return true;
         }
+      }
+      return false;
+    },
+    hasOutstanding(sessionID) {
+      prune();
+      for (const correlation of outstanding.values()) {
+        if (correlation.sessionID === sessionID && !correlation.messageConsumed)
+          return true;
       }
       return false;
     }
@@ -1866,10 +1906,19 @@ var capability5 = {
   file: "send-message.ts"
 };
 var REMINDER_TYPE = "reminder";
-async function sendMessage(_ctx, input) {
+async function sendMessage(ctx, input) {
   const { adapter, reminderTracker, subscribeRun } = getWorkBuddyHostContext();
   try {
     const isReminder = input.type === REMINDER_TYPE;
+    if (isReminder && reminderTracker.hasOutstanding(input.sessionID)) {
+      ctx.debug?.({
+        event: "reminder.skipped",
+        kind: capability5.name,
+        sessionID: input.sessionID,
+        detail: "previous reminder not delivered yet"
+      });
+      return { status: "ok", value: { accepted: true } };
+    }
     const target = isReminder ? await adapter.resolveSessionTarget(input.sessionID) : undefined;
     if (isReminder) {
       await subscribeRun(input.sessionID);
@@ -3327,7 +3376,7 @@ function startMcpServer(opts) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.32";
+var EYE_VERSION = "0.2.35";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [
@@ -3818,7 +3867,7 @@ function hookEventTypeOf(name) {
     case "SubagentStop":
       return EVENT.AgentTextOutput;
     case "StopFailure":
-      return EVENT.Error;
+      return EVENT.AgentSystemInfo;
     case "SessionEnd":
       return EVENT.SessionDeleted;
     default:

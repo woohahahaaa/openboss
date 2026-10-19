@@ -715,3 +715,20 @@ func TestControlProcessRestart(t *testing.T) {
 		}
 	}
 }
+
+func TestStampReminderFingerprint(t *testing.T) {
+	cases := []struct{ in, want string }{
+		// Legacy head-only template: the square-bracket marker is normalised.
+		{"[openboss]\n\nbody text", "<openboss>\n\nbody text\n\n</openboss>"},
+		// Already stamped: idempotent, markers never stack.
+		{"<openboss>\n\nbody text\n\n</openboss>", "<openboss>\n\nbody text\n\n</openboss>"},
+		{"  <openboss>\n\nbody text\n\n</openboss>\n", "<openboss>\n\nbody text\n\n</openboss>"},
+		// A custom template without markers still gets both.
+		{"custom reminder text", "<openboss>\n\ncustom reminder text\n\n</openboss>"},
+	}
+	for _, tc := range cases {
+		if got := stampReminderFingerprint(tc.in); got != tc.want {
+			t.Fatalf("stamp(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

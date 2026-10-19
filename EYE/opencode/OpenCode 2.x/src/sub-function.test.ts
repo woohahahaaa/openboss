@@ -2,7 +2,7 @@
 // return ok on success, error on failure, and never fake success.
 
 import { beforeEach, describe, expect, test } from "bun:test";
-import { setOpenCodeHostContext } from "./opencode-context.ts";
+import { getOpenCodeHostContext, setOpenCodeHostContext } from "./opencode-context.ts";
 import { makeReminderTracker } from "./events.ts";
 import { MockAdapter } from "./test-helpers.ts";
 import { getSessionInfo, capability as sessionCap } from "./sub-function/get-session-info.ts";
@@ -25,6 +25,7 @@ const isolatedTracker = () =>
     slotBySession: new Map(),
     classifiedByMessage: new Map(),
     heldByMessage: new Map(),
+    pendingReminderBySession: new Map(),
     lastPrune: 0,
   });
 
@@ -158,6 +159,37 @@ describe("send.message", () => {
     adapter.failEverything = true;
     const result = await sendMessage(ctx, { sessionID: "S1", type: "reminder", content: "wake up" });
     expect(result.status).toBe("error");
+  });
+
+  test("skips a reminder while an earlier one is still waiting for delivery", async () => {
+    const { reminderTracker } = getOpenCodeHostContext();
+    // The injected echo arrives in the session inbox: the tracker records it
+    // as waiting for opencode's delivery event.
+    reminderTracker.matches({
+      type: "session.inbox.enqueued",
+      properties: {
+        data: {
+          sessionID: "S1",
+          inboxID: "msg_pending",
+          item: { type: "user", payload: { text: "<openboss>\n\nbody\n\n</openboss>" }, delivery: "steer" },
+        },
+      },
+    });
+    expect(reminderTracker.hasOutstandingReminder("S1")).toBe(true);
+
+    const skipped = await sendMessage(ctx, { sessionID: "S1", type: "reminder", content: "again" });
+    expect(skipped).toEqual({ status: "ok", value: { accepted: true } });
+    expect(adapter.promptCalls).toHaveLength(0);
+
+    // Delivery clears the pending mark; the next reminder injects normally.
+    reminderTracker.matches({
+      type: "session.inbox.delivered",
+      properties: { data: { sessionID: "S1", inboxID: "msg_pending" } },
+    });
+    expect(reminderTracker.hasOutstandingReminder("S1")).toBe(false);
+    const injected = await sendMessage(ctx, { sessionID: "S1", type: "reminder", content: "again" });
+    expect(injected.status).toBe("ok");
+    expect(adapter.promptCalls).toHaveLength(1);
   });
 });
 

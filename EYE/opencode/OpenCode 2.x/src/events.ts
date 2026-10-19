@@ -16,6 +16,7 @@ import { randomUUID } from "node:crypto";
 
 import {
   EVENT,
+  isReminderFingerprint,
   type AbortEventPayload,
   type ActivePayload,
   type AgentSystemInfoPayload,
@@ -90,6 +91,13 @@ export type SendEventFrame = <D>(env: UnifiedEnvelopeInput<D>) => boolean;
 //     arrives (which always happens), with a bounded fallback.
 type EchoKind = "echo" | "real";
 
+/** An injected reminder still waiting for opencode to deliver it to the
+ *  session (the turn is busy, the item sits in the inbox). */
+interface PendingReminder {
+  inboxID: string;
+  at: number;
+}
+
 /** Per-process state shared by every hook instance so sibling plugins in one
  *  process all swallow the same injected reminder. */
 type ReminderState = {
@@ -100,6 +108,10 @@ type ReminderState = {
   classifiedByMessage: Map<string, { kind: EchoKind; ts: number }>;
   /** messageID -> sessionID whose message.updated arrived before its text part. */
   heldByMessage: Map<string, { sessionID: string; expiresAt: number }>;
+  /** sessionID -> the plugin's own injected reminder that opencode has not
+   *  delivered yet. While one is outstanding a new reminder must not be
+   *  queued: the backlog would land in a burst when the turn ends. */
+  pendingReminderBySession: Map<string, PendingReminder>;
   lastPrune: number;
 };
 
@@ -110,6 +122,9 @@ export interface ReminderTracker {
   matches(event: RawEvent): boolean;
   resolvePending(sessionID: string, messageID: string, text: string | undefined): void;
   awaitPending(sessionID: string, messageID: string): Promise<boolean>;
+  /** True when a reminder injected earlier is still waiting for opencode to
+   *  deliver it (the session is busy). New reminders are skipped while true. */
+  hasOutstandingReminder(sessionID: string): boolean;
 }
 
 /** How long a held user message waits for its own text part before being
@@ -120,6 +135,10 @@ const HOLD_RESOLVE_MS = 2_000;
 const CLASSIFIED_TTL_MS = 60_000;
 /** Memory guard for stale verification slots (a reminding episode is minutes). */
 const SLOT_TTL_MS = 30 * 60_000;
+/** How long an injected reminder may wait for delivery before the plugin stops
+ *  treating it as outstanding (a turn that never ends, a cancelled inbox item).
+ *  Comfortably longer than the quiet window so the normal cadence cannot trip it. */
+const PENDING_REMINDER_TTL_MS = 10 * 60_000;
 /** Prune the transient maps at most this often. */
 const PRUNE_THROTTLE_MS = 1_000;
 /** Memory guard for the V2 tool-name memo (one entry per in-flight tool call). */
@@ -141,6 +160,7 @@ const newState = (): ReminderState => ({
   slotBySession: new Map(),
   classifiedByMessage: new Map(),
   heldByMessage: new Map(),
+  pendingReminderBySession: new Map(),
   lastPrune: 0,
 });
 const sharedState = reminderGlobal.__wogoReminderState ?? (reminderGlobal.__wogoReminderState = newState());
@@ -149,6 +169,16 @@ export function makeReminderTracker(
   now: () => number = Date.now,
   state: ReminderState = sharedState,
 ): ReminderTracker {
+  // The state object may predate this field (a shared object created by an
+  // older plugin version) or be supplied by a host/test harness: create it on
+  // demand instead of assuming the field exists.
+  const pendingReminders = (): Map<string, PendingReminder> => {
+    const existing = (state as { pendingReminderBySession?: Map<string, PendingReminder> }).pendingReminderBySession;
+    if (existing !== undefined) return existing;
+    const fresh = new Map<string, PendingReminder>();
+    state.pendingReminderBySession = fresh;
+    return fresh;
+  };
   const prune = (): void => {
     const cutoff = now();
     if (cutoff - state.lastPrune < PRUNE_THROTTLE_MS) return;
@@ -159,9 +189,20 @@ export function makeReminderTracker(
     for (const [mid, rec] of state.classifiedByMessage) {
       if (cutoff - rec.ts >= CLASSIFIED_TTL_MS) state.classifiedByMessage.delete(mid);
     }
+    for (const [sid, rec] of pendingReminders()) {
+      if (cutoff - rec.at >= PENDING_REMINDER_TTL_MS) pendingReminders().delete(sid);
+    }
   };
   const classify = (messageID: string, kind: EchoKind): void => {
     state.classifiedByMessage.set(messageID, { kind, ts: now() });
+  };
+  // Remember the plugin's own injected reminder until opencode reports it
+  // delivered (or cancelled): while one is outstanding the session is busy and
+  // a second injection would only queue up a backlog that lands in a burst.
+  const noteInjected = (sessionID: string, inboxID: string | undefined): void => {
+    state.slotBySession.delete(sessionID);
+    if (inboxID === undefined) return;
+    pendingReminders().set(sessionID, { inboxID, at: now() });
   };
   return {
     register(sessionID, text) {
@@ -186,6 +227,21 @@ export function makeReminderTracker(
     },
     matches(event) {
       prune();
+      // Inbox delivery bookkeeping: clear the "waiting for delivery" mark once
+      // opencode reports the plugin's own injected reminder delivered (or
+      // cancelled). These events carry no activity and never produce a frame.
+      if (event.type === "session.inbox.delivered" || event.type === "session.inbox.cancelled") {
+        const data = asRecord(event.properties?.data);
+        const inboxSessionID = stringOrUndefined(data?.sessionID);
+        const inboxID = stringOrUndefined(data?.inboxID);
+        if (inboxSessionID !== undefined && inboxID !== undefined) {
+          const pending = pendingReminders().get(inboxSessionID);
+          if (pending !== undefined && pending.inboxID === inboxID) {
+            pendingReminders().delete(inboxSessionID);
+          }
+        }
+        return false;
+      }
       // V2 (opencode ≥ 2.0)：提醒注入经 session.prompt 落成一条真实的
       // session.inbox.enqueued（item.type=user），宿主把完整正文放在同一个
       // 事件里（item.payload.text），没有后续的正文分片事件。因此对 V2 直接
@@ -195,11 +251,18 @@ export function makeReminderTracker(
         const item = asRecord(data?.item);
         const inboxSessionID = stringOrUndefined(data?.sessionID);
         if (inboxSessionID === undefined || stringOrUndefined(item?.type) !== "user") return false;
+        const text = stringOrUndefined(asRecord(item?.payload)?.text);
+        const inboxID = stringOrUndefined(data?.inboxID);
+        // 指纹判定（头+尾标记）：跨实例一致，不需要核验槽——多工作区宿主里
+        // 每个插件实例都能独立认出提醒回声并吞掉。先于正文精确比对。
+        if (isReminderFingerprint(text)) {
+          noteInjected(inboxSessionID, inboxID);
+          return true;
+        }
         const expected = state.slotBySession.get(inboxSessionID);
         if (expected === undefined) return false;
-        const text = stringOrUndefined(asRecord(item?.payload)?.text);
         if (text !== expected) return false;
-        state.slotBySession.delete(inboxSessionID);
+        noteInjected(inboxSessionID, inboxID);
         return true;
       }
       const info = asRecord(event.properties?.info);
@@ -221,6 +284,12 @@ export function makeReminderTracker(
 
       if (isTextPart) {
         const text = stringOrUndefined(part?.text);
+        // 指纹判定：V1 正文分片同样按头尾标记独立认回声（跨实例、免核验槽）。
+        if (isReminderFingerprint(text)) {
+          if (messageID !== undefined) classify(messageID, "echo");
+          state.slotBySession.delete(sessionID);
+          return true;
+        }
         const expected = text !== undefined ? state.slotBySession.get(sessionID) : undefined;
         if (expected !== undefined && text === expected) {
           // 精确命中：这就是提醒回声。记住其消息 ID，清除本任务。
@@ -260,6 +329,10 @@ export function makeReminderTracker(
       state.heldByMessage.delete(messageID);
       classify(messageID, "real");
       return false;
+    },
+    hasOutstandingReminder(sessionID) {
+      prune();
+      return pendingReminders().has(sessionID);
     },
   };
 }
@@ -374,6 +447,9 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
   // 先到的 assistant 文本会吞掉后到的工具行（Agent 调用其他工具）。按家族
   // 拆分：文本 / 工具 / 命令各自独立计数，互不互斥。
   const reportedToolIDs = new Map<string, boolean>();
+  // 系统信息（失败回合的 agent_system_info）独立成族：同一条消息可能先有
+  // 文本分片 active 帧、后有报错快照，两者不能互相吞（否则报错不再被记录）。
+  const reportedSystemIDs = new Map<string, boolean>();
   // Per-session timestamp of the last streaming activity frame sent
   // (STREAM_ACTIVITY_THROTTLE_MS window). Stream frames deliberately stay out
   // of the (sessionID, messageID) dedup maps: they are rate-limited by this
@@ -527,8 +603,9 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
       // 吞掉后续工具行（Agent 调用其他工具）或用户活动行（用户输入）。
       // stream（流式活动帧）不走这层去重：它由下面的时间节流限速，且不能
       // 占用 (sessionID, messageID) —— 否则同一消息的 completed 文本帧会被
-      // 自己的流式帧吃掉。system（报错系统信息）也按消息去重：一条失败消息
-      // 的多次 message.updated 快照只报一条 agent_system_info。
+      // 自己的流式帧吃掉。system（报错系统信息）也按消息去重，但用独立一族：
+      // 一条失败消息的多次 message.updated 快照只报一条 agent_system_info，
+      // 且不与同一消息的文本/工具帧互相吞。
       if (action.kind === "active" || action.kind === "command" || action.kind === "system") {
         const mid = messageIDFromEvent(rawEvent);
         if (mid !== undefined) {
@@ -536,9 +613,11 @@ export function makeEventHook(deps: EventHookDeps): (input: { event: unknown }) 
           const dedup =
             action.kind === "command"
               ? reportedCommandIDs
-              : (action.payload as { tool?: boolean }).tool === true
-                ? reportedToolIDs
-                : reportedMessageIDs;
+              : action.kind === "system"
+                ? reportedSystemIDs
+                : (action.payload as { tool?: boolean }).tool === true
+                  ? reportedToolIDs
+                  : reportedMessageIDs;
           if (dedup.has(key)) return;
           dedup.set(key, true);
           if (dedup.size > REPORTED_MESSAGE_CAP) {

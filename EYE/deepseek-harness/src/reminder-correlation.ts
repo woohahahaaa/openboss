@@ -9,11 +9,14 @@
 // injected message text verbatim on both sides, so the correlation is keyed
 // by (sessionID, text) instead of a runId.
 
+import { isReminderFingerprint } from "./protocol.js";
+
 const CORRELATION_EXPIRY_MS = 5 * 60 * 1000;
 /** Bounded memory guard for outstanding reminder slots. */
 const MAX_OUTSTANDING = 128;
 
 interface ReminderCorrelation {
+  readonly sessionID: string;
   readonly expiresAt: number;
   consumed: boolean;
 }
@@ -26,6 +29,10 @@ export interface ReminderEchoTracker {
   /** True when this user message is the injected reminder's own echo; the
    *  first matching delivery consumes the slot. */
   shouldSuppress(sessionID: string, text: string): boolean;
+  /** True when a reminder injected earlier has not been echoed back yet (the
+   *  session is busy and the message sits in its queue). New reminders are
+   *  skipped while true so a backlog cannot land in a burst. */
+  hasOutstanding(sessionID: string): boolean;
 }
 
 function key(sessionID: string, text: string): string {
@@ -51,19 +58,29 @@ export function makeReminderEchoTracker(): ReminderEchoTracker {
   return {
     register(sessionID, text) {
       prune();
-      outstanding.set(key(sessionID, text), { expiresAt: Date.now() + CORRELATION_EXPIRY_MS, consumed: false });
+      outstanding.set(key(sessionID, text), { sessionID, expiresAt: Date.now() + CORRELATION_EXPIRY_MS, consumed: false });
     },
     clear(sessionID, text) {
       outstanding.delete(key(sessionID, text));
     },
     shouldSuppress(sessionID, text) {
       prune();
+      // Fingerprint（头+尾标记）：Center 给每条提醒盖章，每个实例都能独立
+      // 认回声——不依赖 register 的核验槽（多实例宿主下也成立）。
+      if (isReminderFingerprint(text)) return true;
       const k = key(sessionID, text);
       const correlation = outstanding.get(k);
       if (correlation === undefined || correlation.consumed) return false;
       correlation.consumed = true;
       outstanding.delete(k);
       return true;
+    },
+    hasOutstanding(sessionID) {
+      prune();
+      for (const correlation of outstanding.values()) {
+        if (correlation.sessionID === sessionID && !correlation.consumed) return true;
+      }
+      return false;
     },
   };
 }

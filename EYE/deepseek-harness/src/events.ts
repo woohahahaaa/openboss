@@ -11,7 +11,9 @@
 //   assistant/message with text            → agent_text_output
 //   tool/call                              → agent_tool_call
 //   agent/status → idle                    → session_idle (+ stop suppression)
-//   turn/end reason aborted | error        → session_abort (+ suppression)
+//   turn/end reason aborted                → session_abort (+ suppression)
+//   turn/end reason error                  → agent_system_info (log-only
+//                                            system notice; never an abort)
 //   session/title                          → title cache only (sessionName)
 //   a standalone `boss_stop` user line     → boss_stop (tool-free fallback)
 //
@@ -165,11 +167,36 @@ export function makeSessionEventTranslator(deps: DshEventDeps): SessionEventTran
             return;
           }
           case "turn/end": {
-            const reason = (event.data as { reason?: { kind?: unknown } }).reason;
+            const reason = (event.data as { reason?: { kind?: unknown; message?: unknown; error?: unknown } }).reason;
             const kind = reason?.kind;
-            if (kind === "aborted" || kind === "error") {
+            if (kind === "aborted") {
               suppressor.suppress(sessionID);
               void send(withName(session, { sessionID, event: { type: EVENT.SessionAbort, detail: terminal(session, event) } }));
+              return;
+            }
+            if (kind === "error") {
+              // A failed turn is a system notice, not output: agent_system_info
+              // is log-only on Center's side and never refreshes the quiet
+              // clock or resets the reminder episode; the session is not
+              // aborted. The turn is over, so the agent's wrap-up stays
+              // suppressed.
+              suppressor.suppress(sessionID);
+              const message = typeof reason?.error === "string" && reason.error.length > 0
+                ? reason.error
+                : typeof reason?.message === "string" && reason.message.length > 0
+                  ? reason.message
+                  : undefined;
+              const dir = directoryOf(session);
+              void send(withName(session, {
+                sessionID,
+                event: {
+                  type: EVENT.AgentSystemInfo,
+                  detail: {
+                    ...(message !== undefined ? { message } : {}),
+                    ...(dir !== undefined ? { directory: dir } : {}),
+                  },
+                },
+              }));
             }
             return;
           }

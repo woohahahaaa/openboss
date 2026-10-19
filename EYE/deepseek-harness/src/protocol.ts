@@ -136,6 +136,22 @@ export interface ActivePayload {
   projectName?: string;
 }
 
+/**
+ * Mirror of protocol.go AgentSystemInfoPayload (event `agent_system_info`).
+ * The host surfaced a system-level notice in the session — a failed turn or a
+ * provider/runtime error. It is NOT activity: Center only logs it (Session
+ * 系统信息) and never touches the quiet clock or the reminder episode.
+ */
+export interface AgentSystemInfoPayload {
+  sessionID: string;
+  /** Short machine-ish error label (the host error's name/type), log-only. */
+  reason?: string;
+  /** Human-readable error message, when the host provides one. Center
+   *  truncates it before it reaches any log; it is never shown as activity. */
+  message?: string;
+  directory?: string;
+}
+
 /** Mirror of protocol.go AbortEventPayload. */
 export interface AbortEventPayload {
   sessionID: string;
@@ -424,7 +440,7 @@ export type AgentType = "opencode" | "chatgpt" | "workbuddy";
 /** event.status — only results (ack / error) carry one; pure facts don't. */
 export type EventStatus = "success" | "failure" | "timeout";
 
-/** The 16 unified event types (spec §三). */
+/** The 17 unified event types (spec §三). */
 export const EVENT = {
   // 连接层
   Register: "register",
@@ -435,6 +451,9 @@ export const EVENT = {
   UserCommand: "user_command",
   AgentTextOutput: "agent_text_output",
   AgentToolCall: "agent_tool_call",
+  // Agent 侧的系统报错/失败提示（回合失败、提供方错误等）：只记日志的
+  // 系统信息，不是活动——Center 不刷静默时钟、不复位提醒轮次。
+  AgentSystemInfo: "agent_system_info",
   SessionIdle: "session_idle",
   SessionAbort: "session_abort",
   SessionDeleted: "session_deleted",
@@ -448,6 +467,23 @@ export const EVENT = {
 } as const;
 
 export type EventTypeUnion = typeof EVENT[keyof typeof EVENT];
+
+/**
+ * The head/tail fingerprint every OpenBoss reminder carries. Center stamps
+ * both at its single send choke point (normalising legacy templates that only
+ * had a head marker), and an EYE recognises its own injected reminder echo by
+ * the two markers alone — no per-process registration state, so every plugin
+ * instance of a multi-workspace host swallows the same echo.
+ */
+export const REMINDER_HEAD_MARKER = "<openboss>";
+export const REMINDER_TAIL_MARKER = "</openboss>";
+
+/** True when text is an OpenBoss reminder: trimmed head + tail fingerprint. */
+export function isReminderFingerprint(text: string | undefined): boolean {
+  if (text === undefined) return false;
+  const trimmed = text.trim().toLowerCase();
+  return trimmed.startsWith(REMINDER_HEAD_MARKER) && trimmed.endsWith(REMINDER_TAIL_MARKER);
+}
 
 /** taskType of an ack: the Center command being acknowledged (spec §四, the
  *  EYE-side counterpart to the old EYE→Center ack frame types). */

@@ -167,7 +167,10 @@ export function hookEventTypeOf(eventName: string): EventTypeUnion {
     case "SubagentStop":
       return EVENT.AgentTextOutput;
     case "StopFailure":
-      return EVENT.Error;
+      // A failed turn is a system notice, not output: agent_system_info is
+      // log-only on Center's side — it never refreshes the quiet clock or
+      // resets the reminder episode.
+      return EVENT.AgentSystemInfo;
     case "SessionEnd":
       return EVENT.SessionDeleted;
     default:

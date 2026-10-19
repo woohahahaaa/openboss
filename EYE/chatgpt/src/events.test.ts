@@ -116,7 +116,7 @@ describe("hookEventTypeOf", () => {
     ["SessionStart", EVENT.AgentTextOutput],
     ["Stop", EVENT.AgentTextOutput],
     ["SubagentStop", EVENT.AgentTextOutput],
-    ["StopFailure", EVENT.Error],
+    ["StopFailure", EVENT.AgentSystemInfo],
     ["SessionEnd", EVENT.SessionDeleted],
     ["SomeNewEvent", EVENT.AgentTextOutput],
   ];
@@ -205,6 +205,28 @@ describe("makeHookForwarder", () => {
     expect(posts[0]!.url).toContain("/api/session/update");
     expect(posts[0]!.body).toEqual({ sessionID: "S1", quietSeconds: 1800 });
 
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("an injected reminder fingerprint is never forwarded as user input", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "eye-events-"));
+    const sessionFile = join(dir, "session.json");
+    const posts: string[] = [];
+    const forwarder = makeHookForwarder({
+      port: 18799,
+      agent: "chatgpt",
+      sessionFile,
+      fetchImpl: (async (url: string) => {
+        posts.push(url);
+        return {} as Response;
+      }) as unknown as typeof fetch,
+    });
+    await forwarder({
+      hook_event_name: "UserPromptSubmit",
+      session_id: "S1",
+      prompt: "<openboss>\n\nbody\n\n</openboss>",
+    });
+    expect(posts).toHaveLength(0);
     rmSync(dir, { recursive: true, force: true });
   });
 

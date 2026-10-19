@@ -283,16 +283,23 @@ kit_go_build() {
 }
 
 # kit_go_universal <包目录> <输出> [包路径=.] — darwin amd64+arm64 lipo 通用二进制。
+#
+# 这里刻意用 u* 前缀的变量名：POSIX sh 没有 local，被调用的 kit_go_build 会把
+# 自己的同名参数（out/pkgdir/pkg）写回调用者，之前就叫 out，于是 lipo 的输出
+# 被写成临时目录里的 arm64 文件、随后随 tmpd 一起删掉——macOS 产物静默少了
+# 后端二进制（v1.5.22 起连续多个版本）。收尾的 -s 检查是同一类失败的兜底：
+# lipo 退出码为 0 也不代表真写出了东西。
 kit_go_universal() {
-  pkgdir="$1"
-  out="$2"
-  pkg="${3:-.}"
-  tmpd=$(mktemp -d)
-  kit_go_build "$pkgdir" darwin amd64 "$tmpd/amd64" "$pkg"
-  kit_go_build "$pkgdir" darwin arm64 "$tmpd/arm64" "$pkg"
-  msg "lipo -create -> $out"
-  lipo -create "$tmpd/amd64" "$tmpd/arm64" -output "$out"
-  rm -rf "$tmpd"
+  upkgdir="$1"
+  uout="$2"
+  upkg="${3:-.}"
+  utmpd=$(mktemp -d)
+  kit_go_build "$upkgdir" darwin amd64 "$utmpd/amd64" "$upkg"
+  kit_go_build "$upkgdir" darwin arm64 "$utmpd/arm64" "$upkg"
+  msg "lipo -create -> $uout"
+  lipo -create "$utmpd/amd64" "$utmpd/arm64" -output "$uout"
+  rm -rf "$utmpd"
+  [ -s "$uout" ] || die "lipo 没产出通用二进制：$uout"
 }
 
 # ---------------------------------------------------------------------------

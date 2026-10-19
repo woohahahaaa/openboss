@@ -174,7 +174,7 @@ func TestProcessAtLimitMarksSickWithoutAbort(t *testing.T) {
 	// as sick with the count at the limit.
 	select {
 	case got := <-sender.reminds:
-		if !strings.Contains(got, "[openboss]") {
+		if !strings.Contains(got, "<openboss>") {
 			t.Fatalf("reminder payload = %q, want template text", got)
 		}
 	case <-time.After(2 * time.Second):

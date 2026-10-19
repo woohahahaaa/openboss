@@ -147,6 +147,14 @@ var EVENT = {
   Debug: "debug",
   Error: "error"
 };
+var REMINDER_HEAD_MARKER = "<openboss>";
+var REMINDER_TAIL_MARKER = "</openboss>";
+function isReminderFingerprint(text) {
+  if (text === undefined)
+    return false;
+  const trimmed = text.trim().toLowerCase();
+  return trimmed.startsWith(REMINDER_HEAD_MARKER) && trimmed.endsWith(REMINDER_TAIL_MARKER);
+}
 
 // src/events.ts
 var BOSS_COMMAND_PREFIX = "/boss";
@@ -154,6 +162,7 @@ var BOSS_STOP_MARKERS = ["boss_stop", "boss stop"];
 var HOLD_RESOLVE_MS = 2000;
 var CLASSIFIED_TTL_MS = 60000;
 var SLOT_TTL_MS = 30 * 60000;
+var PENDING_REMINDER_TTL_MS = 10 * 60000;
 var PRUNE_THROTTLE_MS = 1000;
 var TOOL_NAME_CAP = 500;
 var STREAM_ACTIVITY_THROTTLE_MS = 5000;
@@ -162,10 +171,19 @@ var newState = () => ({
   slotBySession: new Map,
   classifiedByMessage: new Map,
   heldByMessage: new Map,
+  pendingReminderBySession: new Map,
   lastPrune: 0
 });
 var sharedState = reminderGlobal.__wogoReminderState ?? (reminderGlobal.__wogoReminderState = newState());
 function makeReminderTracker(now = Date.now, state = sharedState) {
+  const pendingReminders = () => {
+    const existing = state.pendingReminderBySession;
+    if (existing !== undefined)
+      return existing;
+    const fresh = new Map;
+    state.pendingReminderBySession = fresh;
+    return fresh;
+  };
   const prune = () => {
     const cutoff = now();
     if (cutoff - state.lastPrune < PRUNE_THROTTLE_MS)
@@ -179,9 +197,19 @@ function makeReminderTracker(now = Date.now, state = sharedState) {
       if (cutoff - rec.ts >= CLASSIFIED_TTL_MS)
         state.classifiedByMessage.delete(mid);
     }
+    for (const [sid, rec] of pendingReminders()) {
+      if (cutoff - rec.at >= PENDING_REMINDER_TTL_MS)
+        pendingReminders().delete(sid);
+    }
   };
   const classify = (messageID, kind) => {
     state.classifiedByMessage.set(messageID, { kind, ts: now() });
+  };
+  const noteInjected = (sessionID, inboxID) => {
+    state.slotBySession.delete(sessionID);
+    if (inboxID === undefined)
+      return;
+    pendingReminders().set(sessionID, { inboxID, at: now() });
   };
   return {
     register(sessionID, text) {
@@ -204,19 +232,36 @@ function makeReminderTracker(now = Date.now, state = sharedState) {
     },
     matches(event) {
       prune();
+      if (event.type === "session.inbox.delivered" || event.type === "session.inbox.cancelled") {
+        const data = asRecord(event.properties?.data);
+        const inboxSessionID = stringOrUndefined(data?.sessionID);
+        const inboxID = stringOrUndefined(data?.inboxID);
+        if (inboxSessionID !== undefined && inboxID !== undefined) {
+          const pending = pendingReminders().get(inboxSessionID);
+          if (pending !== undefined && pending.inboxID === inboxID) {
+            pendingReminders().delete(inboxSessionID);
+          }
+        }
+        return false;
+      }
       if (event.type === "session.inbox.enqueued") {
         const data = asRecord(event.properties?.data);
         const item = asRecord(data?.item);
         const inboxSessionID = stringOrUndefined(data?.sessionID);
         if (inboxSessionID === undefined || stringOrUndefined(item?.type) !== "user")
           return false;
+        const text = stringOrUndefined(asRecord(item?.payload)?.text);
+        const inboxID = stringOrUndefined(data?.inboxID);
+        if (isReminderFingerprint(text)) {
+          noteInjected(inboxSessionID, inboxID);
+          return true;
+        }
         const expected = state.slotBySession.get(inboxSessionID);
         if (expected === undefined)
           return false;
-        const text = stringOrUndefined(asRecord(item?.payload)?.text);
         if (text !== expected)
           return false;
-        state.slotBySession.delete(inboxSessionID);
+        noteInjected(inboxSessionID, inboxID);
         return true;
       }
       const info = asRecord(event.properties?.info);
@@ -234,6 +279,12 @@ function makeReminderTracker(now = Date.now, state = sharedState) {
       const isTool = event.type === "message.part.updated" && stringOrUndefined(part?.tool) !== undefined && stringOrUndefined(toolState?.status) === "completed";
       if (isTextPart) {
         const text = stringOrUndefined(part?.text);
+        if (isReminderFingerprint(text)) {
+          if (messageID !== undefined)
+            classify(messageID, "echo");
+          state.slotBySession.delete(sessionID);
+          return true;
+        }
         const expected = text !== undefined ? state.slotBySession.get(sessionID) : undefined;
         if (expected !== undefined && text === expected) {
           if (messageID !== undefined)
@@ -275,6 +326,10 @@ function makeReminderTracker(now = Date.now, state = sharedState) {
       state.heldByMessage.delete(messageID);
       classify(messageID, "real");
       return false;
+    },
+    hasOutstandingReminder(sessionID) {
+      prune();
+      return pendingReminders().has(sessionID);
     }
   };
 }
@@ -338,6 +393,7 @@ function makeEventHook(deps) {
   const reportedMessageIDs = new Map;
   const reportedCommandIDs = new Map;
   const reportedToolIDs = new Map;
+  const reportedSystemIDs = new Map;
   const streamFrameAtBySession = new Map;
   const toolNameByCall = new Map;
   const REPORTED_MESSAGE_CAP = 2000;
@@ -454,7 +510,7 @@ function makeEventHook(deps) {
         const mid = messageIDFromEvent(rawEvent);
         if (mid !== undefined) {
           const key = payload.sessionID + ":" + mid;
-          const dedup = action.kind === "command" ? reportedCommandIDs : action.payload.tool === true ? reportedToolIDs : reportedMessageIDs;
+          const dedup = action.kind === "command" ? reportedCommandIDs : action.kind === "system" ? reportedSystemIDs : action.payload.tool === true ? reportedToolIDs : reportedMessageIDs;
           if (dedup.has(key))
             return;
           dedup.set(key, true);
@@ -1740,10 +1796,19 @@ var capability5 = {
   file: "send-message.ts"
 };
 var REMINDER_TYPE = "reminder";
-async function sendMessage(_ctx, input) {
+async function sendMessage(ctx, input) {
   const { adapter, reminderTracker } = getOpenCodeHostContext();
   try {
     const isReminder = input.type === REMINDER_TYPE;
+    if (isReminder && reminderTracker.hasOutstandingReminder(input.sessionID)) {
+      ctx.debug?.({
+        event: "reminder.skipped",
+        kind: capability5.name,
+        sessionID: input.sessionID,
+        detail: "previous reminder not delivered yet"
+      });
+      return { status: "ok", value: { accepted: true } };
+    }
     const target = isReminder ? await adapter.resolveSessionTarget(input.sessionID) : undefined;
     if (isReminder) {
       reminderTracker.register(input.sessionID, input.content);
@@ -3035,7 +3100,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.38";
+var EYE_VERSION = "0.2.41";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [
@@ -3164,11 +3229,25 @@ var openboss_EYE_default = {
         name: "boss",
         description: bossTool.description,
         input: { type: "object", properties: bossTool.args, additionalProperties: true },
+        options: { codemode: false },
         async execute(rawArgs, toolCtx) {
           const result = await bossTool.execute(rawArgs ?? {}, normalizeToolContext(toolCtx, location.directory ?? ""));
           return { content: result.output };
         }
       });
+    });
+    await ctx.agent?.transform((editor) => {
+      try {
+        for (const agent of editor.list()) {
+          editor.update(agent.id, (item) => {
+            item.permissions.push({ action: "boss", resource: "*", effect: "allow" });
+          });
+        }
+      } catch (err) {
+        if (isDebugEnabled()) {
+          console.error(`[openboss] agent permission patch failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
     });
     const controller = new AbortController;
     (async () => {

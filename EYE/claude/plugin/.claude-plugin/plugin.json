@@ -1,7 +1,7 @@
 {
   "name": "openboss-eye",
   "displayName": "OpenBoss EYE",
-  "version": "0.2.5",
+  "version": "0.2.7",
   "description": "OpenBoss EYE plugin for Claude Code: reports session activity to the OpenBoss Center via lifecycle hooks, exposes the boss MCP tool, and surfaces Center reminders as desktop notifications.",
   "author": {
     "name": "WOGO",

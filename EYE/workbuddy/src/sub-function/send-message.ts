@@ -25,12 +25,24 @@ export const capability: CapabilityDescriptor = {
 const REMINDER_TYPE = "reminder";
 
 export async function sendMessage(
-  _ctx: CapabilityContext,
+  ctx: CapabilityContext,
   input: SendMessageInput,
 ): Promise<ActionResult<SendMessageValue>> {
   const { adapter, reminderTracker, subscribeRun } = getWorkBuddyHostContext();
   try {
     const isReminder = input.type === REMINDER_TYPE;
+    if (isReminder && reminderTracker.hasOutstanding(input.sessionID)) {
+      // A reminder injected earlier has not been echoed back yet: the run is
+      // busy and the message sits in its queue. Skipping this one keeps the
+      // queue from delivering a backlog in a burst when the run frees up.
+      ctx.debug?.({
+        event: "reminder.skipped",
+        kind: capability.name,
+        sessionID: input.sessionID,
+        detail: "previous reminder not delivered yet",
+      });
+      return { status: "ok", value: { accepted: true } };
+    }
     // WorkBuddy reminders prefer the model of the session's most recent user
     // message (resolveSessionTarget reads the transcript); when the transcript
     // cannot tell, the injection falls back to the server default model.

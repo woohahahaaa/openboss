@@ -103,6 +103,7 @@ var EVENT = {
   UserCommand: "user_command",
   AgentTextOutput: "agent_text_output",
   AgentToolCall: "agent_tool_call",
+  AgentSystemInfo: "agent_system_info",
   SessionIdle: "session_idle",
   SessionAbort: "session_abort",
   SessionDeleted: "session_deleted",
@@ -113,6 +114,14 @@ var EVENT = {
   Debug: "debug",
   Error: "error"
 };
+var REMINDER_HEAD_MARKER = "<openboss>";
+var REMINDER_TAIL_MARKER = "</openboss>";
+function isReminderFingerprint(text) {
+  if (text === undefined)
+    return false;
+  const trimmed = text.trim().toLowerCase();
+  return trimmed.startsWith(REMINDER_HEAD_MARKER) && trimmed.endsWith(REMINDER_TAIL_MARKER);
+}
 
 // src/chatgpt.ts
 var execFileAsync = promisify(execFile);
@@ -758,7 +767,7 @@ function hookEventTypeOf(eventName) {
     case "SubagentStop":
       return EVENT.AgentTextOutput;
     case "StopFailure":
-      return EVENT.Error;
+      return EVENT.AgentSystemInfo;
     case "SessionEnd":
       return EVENT.SessionDeleted;
     default:
@@ -794,6 +803,8 @@ function makeHookForwarder(opts) {
       if (hook.sessionID === "")
         return;
       writeActiveSession(sessionFile, hook.sessionID, hook.cwd);
+      if (hook.eventName === "UserPromptSubmit" && isReminderFingerprint(hook.prompt))
+        return;
       const shortcut = parseBossShortcut(hook.prompt);
       if (shortcut !== undefined) {
         await applyShortcut(doFetch, opts.port, hook.sessionID, shortcut, authHeaders());
@@ -2178,7 +2189,7 @@ function defaultTimers() {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.23";
+var EYE_VERSION = "0.2.25";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

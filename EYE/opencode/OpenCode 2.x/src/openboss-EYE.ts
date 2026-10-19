@@ -186,11 +186,17 @@ export default {
   // Tool (V2): a tool transform replaces the V1 returned tool map. `args` is
   // already a plain JSON-schema property map, so it becomes `input` unchanged
   // (the host introspects JSON Schema, never a bundled zod instance).
+  //
+  // `codemode: false` registers `boss` as a first-class tool in every session
+  // instead of a Code Mode catalog entry behind `execute`: subagents reach it
+  // without writing code, and search-only agents (explore) that deny `execute`
+  // can still call it.
   await ctx.tool?.transform((editor) => {
     editor.add({
       name: "boss",
       description: bossTool.description,
       input: { type: "object", properties: bossTool.args, additionalProperties: true },
+      options: { codemode: false },
       async execute(rawArgs: unknown, toolCtx: unknown): Promise<{ content: string }> {
         const result = await bossTool.execute(
           (rawArgs ?? {}) as BossArgs,
@@ -199,6 +205,30 @@ export default {
         return { content: result.output };
       },
     });
+  });
+
+  // Agent permissions (V2): the host computes a session's tool list from the
+  // registry filtered by the running agent's permission rules — the last rule
+  // matching a tool's action (its name here) decides, and a `*`-wide deny
+  // removes the tool before the model ever sees it. Builtin `explore` denies
+  // everything outside its search whitelist, which hid `boss` from explore
+  // subagents. Plugin registrations replay after the builtin agent rules and
+  // before config-authored ones, so appending an allow keeps `boss` visible in
+  // every agent without editing any agent's own configuration.
+  await ctx.agent?.transform((editor) => {
+    try {
+      for (const agent of editor.list()) {
+        editor.update(agent.id, (item) => {
+          item.permissions.push({ action: "boss", resource: "*", effect: "allow" });
+        });
+      }
+    } catch (err) {
+      if (isDebugEnabled()) {
+        console.error(
+          `[openboss] agent permission patch failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
   });
 
   // Events (V2): the V1 `event` hook becomes an async subscription. A V2 event
