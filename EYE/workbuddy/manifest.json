@@ -1,6 +1,6 @@
 {
   "agent": "workbuddy",
-  "version": "0.2.35",
+  "version": "0.2.36",
   "pluginDir": "plugin",
   "homeCandidates": [
     "$HOME/.workbuddy"
@@ -67,8 +67,5 @@
     ],
     "versionRegex": "EYE_VERSION\\s*=\\s*\"([^\"]+)\"",
     "expectedName": "openboss-EYE"
-  },
-  "restart": {
-    "process": "workbuddy"
   }
 }

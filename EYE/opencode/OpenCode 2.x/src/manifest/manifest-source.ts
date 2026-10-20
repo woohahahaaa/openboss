@@ -71,5 +71,7 @@ export const agentManifestOverrides: ManifestSource = {
     versionRegex: EYE_VERSION_REGEX,
     expectedName: OPENCODE_PLUGIN_NAME,
   },
-  restart: { process: "opencode" },
+  // 不声明 restart：统一由安装成功弹窗要求用户自己彻底退出再打开.装完由
+  // Center 悄悄 SIGTERM 再拉起会把用户正在用的会话掐掉，而弹窗又让人再退一
+  // 次——两件事互相矛盾。要让自动重启回来，就在这里恢复 restart 声明。
 };

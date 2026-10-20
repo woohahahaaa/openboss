@@ -1,6 +1,6 @@
 {
   "agent": "opencode",
-  "version": "0.2.41",
+  "version": "0.2.42",
   "pluginDir": "plugin",
   "homeCandidates": [
     "$XDG_CONFIG_HOME/opencode",
@@ -37,8 +37,5 @@
     ],
     "versionRegex": "EYE_VERSION\\s*=\\s*\"([^\"]+)\"",
     "expectedName": "openboss-EYE.js"
-  },
-  "restart": {
-    "process": "opencode"
   }
 }

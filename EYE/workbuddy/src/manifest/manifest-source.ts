@@ -131,5 +131,7 @@ export const agentManifestOverrides: ManifestSource = {
     versionRegex: EYE_VERSION_REGEX,
     expectedName: WORKBUDDY_PLUGIN_ID,
   },
-  restart: { process: "workbuddy" },
+  // 不声明 restart：统一由安装成功弹窗要求用户自己彻底退出再打开。声明了也
+  // 没人能执行——Center 的 RestartDeclared 只认 opencode，写别的名字只会在
+  // 后端留一条没人看见的 "unsupported restart process" 警告。
 };

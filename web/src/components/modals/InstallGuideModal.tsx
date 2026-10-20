@@ -167,7 +167,7 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
         const res = await installPlugin(agent, 'auto');
         setAutoBusy(false);
         setAutoResult({ ok: res.ok, text: res.message });
-        if (res.ok && agent === 'chatgpt' && res.hookAuthorizationRequired) setChatgptFilesInstalled(true);
+        if (res.ok && agent === 'chatgpt') setChatgptFilesInstalled(true);
         push({
             text: res.ok ? `${agent} 插件自动安装成功` : `${agent} 插件自动安装失败：${res.message}`,
             kind: res.ok ? 'success' : 'error',

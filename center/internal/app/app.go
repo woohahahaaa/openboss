@@ -1822,6 +1822,10 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				logf("toolguide: snapshot write failed: %v", snapErr)
 			}
 		}
+		var (
+			hookCount   int
+			hookAuthErr error
+		)
 		if req.Agent == "chatgpt" {
 			client, clientErr := codexhooks.New()
 			if clientErr != nil {
@@ -1832,14 +1836,24 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 				writeInstallError(w, err.Error())
 				return
 			}
+			// 授权不再是单独一步：插件刚加载完就把它的 hooks 全部授信。失败
+			// 不拦安装（文件已经落盘），原因带回去，UI 在那一步里给手动重试。
+			inspection, authErr := client.AutoAuthorize(r.Context(), "")
+			hookCount, hookAuthErr = len(inspection.Hooks), authErr
 		}
 		// ChatGPT needs a second, separately consented hook-authorization phase
 		// before it can report sessions. Do not present it as fully taken over
 		// until that phase succeeds.
-		if req.Agent != "chatgpt" {
-			if err := agentReg.Add(req.Agent); err != nil {
-				logf("agentregistry: add after install %s: %v", req.Agent, err)
+		if req.Agent == "chatgpt" {
+			// 自动授权成功才代表它真的能上报会话；失败就先不加进注册表，等
+			// 用户在步骤里手动授权后由 /api/chatgpt/hooks/authorize 补上。
+			if hookAuthErr == nil {
+				if err := agentReg.Add("chatgpt"); err != nil {
+					logf("agentregistry: add after install chatgpt: %v", err)
+				}
 			}
+		} else if err := agentReg.Add(req.Agent); err != nil {
+			logf("agentregistry: add after install %s: %v", req.Agent, err)
 		}
 		warning := ""
 		if plan.Manifest.Restart != nil && plan.Manifest.Restart.Process != "" {
@@ -1861,9 +1875,16 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			resp["message"] = fmt.Sprintf("插件（%s）已安装到 %s", plan.VersionLabel, installedAt)
 		}
 		if req.Agent == "chatgpt" {
-			resp["hookAuthorizationRequired"] = true
 			resp["restartRequired"] = true
-			resp["message"] = "插件文件和 Codex cache 已安装。请审核并授权 OpenBoss hooks，然后完整退出并重新打开 ChatGPT。"
+			resp["hookCount"] = hookCount
+			if hookAuthErr != nil {
+				resp["hookAuthorization"] = "failed"
+				resp["hookAuthorizationError"] = hookAuthErr.Error()
+				resp["message"] = "插件文件已安装，但 hooks 自动授权失败。请展开「Hooks 授权」这一步手动授权，再完整退出并重新打开 ChatGPT。"
+			} else {
+				resp["hookAuthorization"] = "done"
+				resp["message"] = fmt.Sprintf("插件文件已安装，%d 条 hooks 已授权。请完整退出并重新打开 ChatGPT。", hookCount)
+			}
 		}
 		if warning != "" {
 			resp["warning"] = warning

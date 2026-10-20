@@ -180,6 +180,29 @@ func (c *Client) Authorize(ctx context.Context, cwd string, keys []string) (Insp
 	return verified, nil
 }
 
+// AutoAuthorize 装完插件后一次把授权做完：Inspect → 取当前已加载的全部
+// OpenBoss hook key → Authorize。安装流程直接调它，用户不用再单独点一次。
+//
+// 失败时把能拿到的 Inspection 一起返回（可能为零值），调用方用它渲染"这一步
+// 没成功、可以手动重试"的明细——文件已经装好了，不该因此让整个安装失败。
+func (c *Client) AutoAuthorize(ctx context.Context, cwd string) (Inspection, error) {
+	inspection, err := c.Inspect(ctx, cwd)
+	if err != nil {
+		return Inspection{}, err
+	}
+	if inspection.AllTrusted {
+		return inspection, nil
+	}
+	if len(inspection.Hooks) == 0 {
+		return inspection, errors.New("codex hooks: 没有发现已加载的 OpenBoss hooks（插件可能还没生效）")
+	}
+	keys := make([]string, 0, len(inspection.Hooks))
+	for _, hook := range inspection.Hooks {
+		keys = append(keys, hook.Key)
+	}
+	return c.Authorize(ctx, cwd, keys)
+}
+
 type listResult struct {
 	Hooks    []Hook
 	Warnings []string

@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -271,6 +272,10 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 			writeJSONError(w, http.StatusInternalServerError, pluginErrorText(err))
 			return
 		}
+		var (
+			hookCount   int
+			hookAuthErr error
+		)
 		if req.Agent == "chatgpt" {
 			client, clientErr := codexhooks.New()
 			if clientErr != nil {
@@ -281,12 +286,23 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 				writeJSONError(w, http.StatusBadGateway, err.Error())
 				return
 			}
+			// 更新会换掉 hook 命令，旧 trusted_hash 随之失效：跟着装完就重新
+			// 授信一次，跟首次安装同一套（失败不拦更新，交给 UI 显示）。
+			inspection, authErr := client.AutoAuthorize(r.Context(), "")
+			hookCount, hookAuthErr = len(inspection.Hooks), authErr
 		}
 		resp := map[string]any{"ok": true, "message": "已更新至 " + newVersion}
 		if req.Agent == "chatgpt" {
-			resp["hookAuthorizationRequired"] = true
 			resp["restartRequired"] = true
-			resp["message"] = "插件文件和 Codex cache 已更新。请重新审核 OpenBoss hooks，并完整退出后重新打开 ChatGPT。"
+			resp["hookCount"] = hookCount
+			if hookAuthErr != nil {
+				resp["hookAuthorization"] = "failed"
+				resp["hookAuthorizationError"] = hookAuthErr.Error()
+				resp["message"] = "插件已更新，但 hooks 自动授权失败。请展开「Hooks 授权」这一步手动授权，再完整退出后重新打开 ChatGPT。"
+			} else {
+				resp["hookAuthorization"] = "done"
+				resp["message"] = fmt.Sprintf("插件已更新，%d 条 hooks 已重新授权。请完整退出后重新打开 ChatGPT。", hookCount)
+			}
 		}
 		if plan, planErr := installer.BuildPlan(in, req.Agent, req.Version); planErr == nil &&
 			plan.Manifest.Restart != nil && plan.Manifest.Restart.Process != "" {

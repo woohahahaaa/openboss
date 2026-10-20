@@ -3100,7 +3100,7 @@ function entryDirOf(entryUrl) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.41";
+var EYE_VERSION = "0.2.42";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

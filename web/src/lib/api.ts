@@ -210,7 +210,15 @@ export async function installPlugin(
     agent: string,
     mode: 'auto' | 'manual',
     version = '',
-): Promise<{ ok: boolean; message: string; hookAuthorizationRequired?: boolean; restartRequired?: boolean }> {
+): Promise<{
+    ok: boolean;
+    message: string;
+    /** chatgpt：hooks 自动授权的执行结果；failed 时 hookAuthorizationError 是原因。 */
+    hookAuthorization?: 'done' | 'failed';
+    hookAuthorizationError?: string;
+    hookCount?: number;
+    restartRequired?: boolean;
+}> {
     try {
         const res = await fetch('/api/plugin/install', {
             method: 'POST',
@@ -218,13 +226,22 @@ export async function installPlugin(
             body: JSON.stringify({ agent, mode, version }),
         });
         const data = (await res.json().catch(() => null)) as
-            | { ok?: boolean; message?: string; hookAuthorizationRequired?: boolean; restartRequired?: boolean }
+            | {
+                  ok?: boolean;
+                  message?: string;
+                  hookAuthorization?: 'done' | 'failed';
+                  hookAuthorizationError?: string;
+                  hookCount?: number;
+                  restartRequired?: boolean;
+              }
             | null;
         if (res.ok && data?.ok !== false) {
             return {
                 ok: true,
                 message: data?.message ?? '安装成功',
-                hookAuthorizationRequired: data?.hookAuthorizationRequired,
+                hookAuthorization: data?.hookAuthorization,
+                hookAuthorizationError: data?.hookAuthorizationError,
+                hookCount: data?.hookCount,
                 restartRequired: data?.restartRequired,
             };
         }

@@ -35,25 +35,27 @@ class HookBlockBoundary extends Component<{ children: ReactNode }, { failed: boo
 interface ChatGPTHookAuthorizationProps {
     /** Set after a successful file install, or false for the remote/manual guide. */
     local: boolean;
+    /** 详情表默认展开：嵌在安装步骤行里时用（行本身已经是"展开"状态了）。 */
+    defaultExpanded?: boolean;
     onAuthorized?: () => void;
 }
 
-export function ChatGPTHookAuthorization({ local, onAuthorized }: ChatGPTHookAuthorizationProps) {
+export function ChatGPTHookAuthorization({ local, defaultExpanded, onAuthorized }: ChatGPTHookAuthorizationProps) {
     return (
         <HookBlockBoundary>
-            <HookBlock local={local} onAuthorized={onAuthorized} />
+            <HookBlock local={local} defaultExpanded={defaultExpanded} onAuthorized={onAuthorized} />
         </HookBlockBoundary>
     );
 }
 
-function HookBlock({ local, onAuthorized }: ChatGPTHookAuthorizationProps) {
+function HookBlock({ local, defaultExpanded, onAuthorized }: ChatGPTHookAuthorizationProps) {
     const [inspection, setInspection] = useState<ChatGPTHookInspection | null>(null);
     const [message, setMessage] = useState('');
     const [busy, setBusy] = useState(false);
     // The TOML/hook table is collapsed by default; the status line is the
     // toggle (its leading arrow rotates), and the buttons stay visible so the
     // user can re-check anytime without scrolling.
-    const [expanded, setExpanded] = useState(false);
+    const [expanded, setExpanded] = useState(!!defaultExpanded);
 
     const inspect = async () => {
         setBusy(true);

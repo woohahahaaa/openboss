@@ -3376,7 +3376,7 @@ function startMcpServer(opts) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.35";
+var EYE_VERSION = "0.2.36";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

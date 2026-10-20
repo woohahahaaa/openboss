@@ -103,6 +103,15 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
     // keeps its triangle).
     const [expandableSteps, setExpandableSteps] = useState<Set<number>>(new Set());
     const stepLineRefs = useRef(new Map<number, HTMLDivElement>());
+    // ChatGPT 的「Hooks 授权」也是安装里的一步：装文件时后端顺手把授权做完，
+    // 结果在这里落成一行（和 manifest 步骤同样的箭头/状态）。自动授权失败时
+    // 展开那一行就能手动重新检查、重新授权。
+    const [hookAuth, setHookAuth] = useState<{
+        status: 'idle' | 'done' | 'failed';
+        error?: string;
+        count?: number;
+    }>({ status: 'idle' });
+    const [hooksOpen, setHooksOpen] = useState(false);
 
     useEffect(() => {
         let cancelled = false;
@@ -142,6 +151,8 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
         // Fresh step list: every row starts clamped again.
         setExpandedSteps(new Set());
         setExpandableSteps(new Set());
+        setHookAuth({ status: 'idle' });
+        setHooksOpen(false);
         // Drop the cached scan so the table re-runs the per-row loading
         // spinners before showing fresh status.
         setLocalState((prev) => {
@@ -228,17 +239,22 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
         const res = await installPlugin(agent, 'auto', version);
         setBusy(null);
         if (res.ok) {
-            if (agent === 'chatgpt' && res.hookAuthorizationRequired) {
-                push({ text: 'ChatGPT 插件文件已安装，请单独审核并授权 hooks', kind: 'success' });
-                // Hook 授权在 ChatGPT 里是独立步骤；不进入"安装成功"态。
-                setInstalledKey(null);
-                return;
+            // ChatGPT 的 hooks 授权已经并进安装：按后端结果给那一步落状态。
+            // 失败不挡安装（文件已落盘），把原因留在行里让用户手动重试。
+            const hookFailed = agent === 'chatgpt' && res.hookAuthorization === 'failed';
+            if (agent === 'chatgpt') {
+                setHookAuth({
+                    status: hookFailed ? 'failed' : 'done',
+                    error: hookFailed ? res.hookAuthorizationError : undefined,
+                    count: res.hookCount,
+                });
+                setHooksOpen(hookFailed);
+                // hooks 没授权成功就意味着它上报不了会话，先别加进注册表。
+                if (!hookFailed) await addAgentToRegistry(agent);
+            } else {
+                await addAgentToRegistry(agent);
             }
-            await addAgentToRegistry(agent);
             localStorage.setItem(INSTALL_FLAG_KEY, 'true');
-            // 装完不走绿色横幅，而是整页换成"插件安装成功"提示；用户点完
-            // "我知道了"（3 秒倒计时）才 dismissSuccess → closeSteps 补发
-            // onInstalled 通知父级刷新。
             setInstalledKey(key);
             setLocalState((prev) => {
                 const cur = prev[key];
@@ -252,7 +268,8 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                     },
                 };
             });
-            setSuccessAgent(agent);
+            // 授权失败不弹"请重启"：留在步骤页，那一行已经展开、可以直接重试。
+            if (!hookFailed) setSuccessAgent(agent);
             return;
         }
         push({ text: `${agentDisplayName(agent)} 安装失败：${res.message}`, kind: 'error' });
@@ -406,6 +423,74 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                                     );
                                 })
                             )}
+                            {/* ChatGPT 的 hooks 授权也是安装的一步：后端装完文件
+                                就顺手授权，这里只是把结果摆成同样的行（同样的小
+                                箭头）；失败时展开就能手动重新检查/授权。 */}
+                            {stepAgent.agent === 'chatgpt' && (
+                                <>
+                                    <tr>
+                                        <td className="wg-ig-step">
+                                            <span className="wg-ig-step-slot">
+                                                <button
+                                                    type="button"
+                                                    className={`wg-ig-step-toggle ${hooksOpen ? 'open' : ''}`}
+                                                    aria-label={`${hooksOpen ? '收起' : '展开'}Hooks 授权详情`}
+                                                    aria-expanded={hooksOpen}
+                                                    title={hooksOpen ? '收起' : '展开'}
+                                                    onClick={() => setHooksOpen((v) => !v)}
+                                                >
+                                                    <PlayIcon
+                                                        className="size-3"
+                                                        fill="currentColor"
+                                                        strokeWidth={0}
+                                                    />
+                                                </button>
+                                            </span>
+                                            {(step?.steps.length ?? 0) + 1}
+                                        </td>
+                                        <td>Hooks 授权</td>
+                                        <td className="wg-ig-detail">
+                                            <div className="wg-ig-detail-one">
+                                                {hookAuth.status === 'failed'
+                                                    ? hookAuth.error || '自动授权失败'
+                                                    : `写入 Codex 配置（~/.codex/config.toml）的 hook 信任${
+                                                          hookAuth.count ? `（${hookAuth.count} 条）` : ''
+                                                      }`}
+                                            </div>
+                                        </td>
+                                        <td
+                                            className={`wg-ig-stage ${hookAuth.status === 'done' ? 'ok' : ''} ${stepInstalling ? 'loading' : ''}`}
+                                        >
+                                            {stepInstalling ? (
+                                                <>
+                                                    <Loader2Icon className="size-3 animate-spin" />
+                                                    安装中…
+                                                </>
+                                            ) : hookAuth.status === 'done' ? (
+                                                '已授权'
+                                            ) : (
+                                                '未完成'
+                                            )}
+                                        </td>
+                                    </tr>
+                                    {hooksOpen && (
+                                        <tr>
+                                            <td colSpan={4}>
+                                                <ChatGPTHookAuthorization
+                                                    local
+                                                    defaultExpanded
+                                                    onAuthorized={() => {
+                                                        setHookAuth({ status: 'done' });
+                                                        void addAgentToRegistry('chatgpt');
+                                                        localStorage.setItem(INSTALL_FLAG_KEY, 'true');
+                                                        onInstalled('chatgpt');
+                                                    }}
+                                                />
+                                            </td>
+                                        </tr>
+                                    )}
+                                </>
+                            )}
                         </tbody>
                     </table>
                     <div className="wg-ig-actions-row">
@@ -435,16 +520,6 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                             </Button>
                         )}
                     </div>
-                    {stepAgent.agent === 'chatgpt' && (
-                        <ChatGPTHookAuthorization
-                            local
-                            onAuthorized={() => {
-                                void addAgentToRegistry('chatgpt');
-                                localStorage.setItem(INSTALL_FLAG_KEY, 'true');
-                                onInstalled('chatgpt');
-                            }}
-                        />
-                    )}
                 </div>
             ) : versionAgent ? (
                 <div className="wg-ig">
