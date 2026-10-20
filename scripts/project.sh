@@ -124,7 +124,7 @@ proj_version() {
 }
 
 proj_bump_version() {
-  node "$ROOT_DIR/scripts/bump-center-version.mjs" --patch
+  node "$ROOT_DIR/scripts/bump-center-version.mjs" --release
 }
 
 proj_build_web() {
@@ -155,6 +155,33 @@ proj_stage() {
   esac
   rsync -a --exclude 'node_modules' --exclude 'src' --exclude '_*' \
     "$ROOT_DIR/EYE/" "$dir/EYE/"
+}
+
+# proj_stage_expected <平台> — 该平台归档里必须存在的顶层条目（名字不含空格）。
+# release 打包前逐个断言「在、且非空」，并直接拿这份清单打包（不 glob）：少
+# 一个就中止发布，不会像 macOS 那次（lipo 输出写错路径被删）静默发出没有后端
+# 二进制的包，一连好几个版本没人发现。
+proj_stage_expected() {
+  case "$1" in
+    darwin-universal) printf '%s\n' openboss EYE OpenBoss.app ;;
+    windows-amd64)    printf '%s\n' openboss.exe EYE "$APP_NAME" ;;
+    linux-amd64)      printf '%s\n' openboss EYE ;;
+    linux-arm64)      printf '%s\n' openboss EYE ;;
+  esac
+}
+
+# proj_stage_check <平台> <目录> — 本机平台才真跑一次产物：二进制能起来、
+# `version` 子命令答得上话，才算这个包是可用的。跨平台产物跑不了（清单断言
+# 兜着），所以只认本机。
+proj_stage_check() {
+  case "$1" in
+    darwin-universal) [ "$(uname -s)" = Darwin ] || return 0; exe=openboss ;;
+    linux-amd64)      [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || return 0; exe=openboss ;;
+    linux-arm64)      [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = aarch64 ] || return 0; exe=openboss ;;
+    *) return 0 ;;
+  esac
+  msg "smoke: $2/$exe version"
+  "$2/$exe" version >/dev/null || die "staged $exe 跑不起来：$2/$exe version 失败"
 }
 
 proj_asset() {

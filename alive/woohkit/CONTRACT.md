@@ -122,12 +122,16 @@ gen` 按它重生成。
 | `proj_bump_version` | | 无参数发布时先自增版本号 |
 | `proj_build_web` | | 前端构建（在编二进制之前跑——把 web 编译进二进制的项目靠它） |
 | `proj_stage` | ✓ | `$1`=平台 `$2`=staging 目录：把该平台归档要装的东西全部放进去（二进制、附加目录、桌面壳……）。**stage 目录里是什么，归档里就是什么** |
+| `proj_stage_expected` | 建议 | `$1`=平台，输出该平台归档里必须存在的顶层条目（一行一个，名字不含空格）。release 打包前逐个断言「存在且非空」，并**只按这份清单打包**（不再 glob）；少一个/空一个就中止发布。写它就没法静默发出「少东西」的包——macOS 曾连续多个版本的归档里没有后端二进制而无人发现 |
+| `proj_stage_check` | 可选 | `$1`=平台 `$2`=staging 目录：本机平台真跑一次产物（如 `<exe> version`），跑不起来就中止。跨平台产物跑不了，交给 `proj_stage_expected` 兜 |
 | `proj_asset` | ✓ | `$1`=平台，输出归档文件名（固定不带版本号） |
 | `proj_release_notes_extra` | | 追加到 release notes 的段落 |
 
-流程：`proj_build_web` → 逐平台 `proj_stage` + 打包（扩展名决定 `tar.gz`/`zip`）
-→ `version.txt` + `SHA256SUMS` → 渲染 `install.sh` / `install.ps1` 写回项目根
-→ `gh release create`（`--title "$APP_NAME $VERSION"`）→ 可选镜像同步。
+流程：`proj_build_web` → 逐平台 `proj_stage` + 产物断言（`proj_stage_expected` /
+`proj_stage_check`）+ 打包（扩展名决定 `tar.gz`/`zip`） → `version.txt` +
+`SHA256SUMS` → 渲染 `install.sh` / `install.ps1` 写回项目根 → 资产体积漂移比对
+（比上一版缩水超 `RELEASE_DRIFT_PCT`（默认 40）% 即中止，`RELEASE_DRIFT_SKIP=1`
+跳过） → `gh release create`（`--title "$APP_NAME $VERSION"`）→ 可选镜像同步。
 
 ### 用法
 
@@ -212,3 +216,16 @@ gen` 按它重生成。
   `tools/sync.sh <项目目录> --check` 只对比不写。
 - 契约版本：`alive/woohkit/VERSION`；kit 升级后看仓库 Release notes /
   `CONTRACT.md` 的 diff，钩子签名变了这里会写清楚。
+
+## 八、维护 kit 的硬性规矩
+
+kit 是 `#!/usr/bin/env sh`（macOS/Linux 都会落到 bash/dash），**函数内的参数和
+局部量不要用裸名字**——`pkgdir` / `out` / `dir` / `mode` 这类。POSIX sh 没有
+`local`，被调函数会把同名参数写回调用者：`kit_go_universal` 曾因此把 `lipo`
+的输出写成临时目录里的 `arm64` 文件，紧接着连临时目录一起删掉，macOS 归档从
+v1.5.22 起连续多个版本没有后端二进制而全链路校验通过。规矩：kit 内部函数统一
+用短前缀（`kit_go_universal` → `u*`），或显式 `local`。
+
+同理，凡是"生成产物"的助手，收尾都要断言产物真的躺在预期路径上（`[ -s … ]`），
+退出码 0 不代表写出了东西；release 侧的兜底是 `proj_stage_expected` 清单断言与
+跨版本体积漂移比对。
