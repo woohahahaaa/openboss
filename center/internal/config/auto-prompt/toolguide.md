@@ -14,9 +14,9 @@ A stall can come from the current task, a delegated sub-task, a tool call, or an
 
 ## 3. Monitoring reminders
 
-Quiet reminders and progress reminders are side notes, not interruptions — keep at your main task. A reminder carries only the signal: how long there has been no real progress, or which reminder this is. When one arrives, re-read this description and act on it:
+Quiet reminders and progress reminders are side notes, not interruptions — keep at your main task. A reminder carries only the signal: how long there has been no real progress, or which reminder this is. When one arrives, act on it:
 - Done → `progress` (100% / remaining 0), then `stop`.
-- Still working → do NOT stop; keep going (you may first send a `progress` update).
+- Still working → do NOT stop; keep going. On a progress reminder, send `progress` first so the next one does not fire.
 - Stuck → inspect the live state first (see section 2); if you cannot continue, `stop` and say why.
 
 Only the main session reports progress; subagents do not.

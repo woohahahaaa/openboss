@@ -15,11 +15,12 @@ progress 实际注入，merged.md 备用；都编译进二进制，见 `auto_pro
 ```markdown
 [openboss] OpenBoss 监工本会话
 
-OpenBoss Center 监工本会话，两大功能：
-- 监工与进度上报：工作中上报进度；任务完成或等用户时，停止监工。
-- 静默提醒：本会话超过阈值没有消息时，OpenBoss 会用一条提醒把你叫回来。
+`boss` 工具：
+- `boss({action:"progress", progressPercent?, remainingSeconds?})` —— 工作中每几分钟调一次。
+- `boss({action:"stop"})` —— 任务完成，或卡在等用户。
+- `boss({action:"quiet", minutes})` —— 仅用户要求时。
 
-你通过唯一的 `boss` 工具与 Center 协作；`boss` 工具描述里有完整用法（action、参数、何时停止、如何处理提醒与检查）。
+收到标注「不是打断」的消息，只需三选一：完成 → `progress` 100/0 再 `stop`；在干 → 继续，可选 `progress`；卡住 → `stop` 并说明原因。绝不因为一条提醒就停。
 
 本块由 OpenBoss 自动维护，位于 [openboss]:start / [openboss]:end 指纹之间——不要手动编辑。
 ```
@@ -64,13 +65,15 @@ OpenBoss Center 监工本会话，两大功能：
 
 如果你正在等用户回答、或等用户做决定，那就继续等——这条消息不是你绕过用户继续推进的理由。
 
-How is your current task going? No real progress for %quietSeconds seconds (reminder %reminderedCount/%reminderLimit).
+已经有 %quietSeconds 秒没有真实进展了（第 %reminderedCount/%reminderLimit 次提醒）。
 
-重新读一遍 `boss` 工具描述，按它判断任务是否完成/卡住，并执行对应操作。
+- 完成 → `boss({action:"progress", progressPercent:100, remainingSeconds:0})`，然后 `boss({action:"stop"})`。
+- 在干 → 继续；可选 `boss({action:"progress", ...})`。
+- 卡住 → `boss({action:"stop"})` 并说明原因。
+- 无法调用工具？单独发一行只含 `boss_stop`。
 ```
 
-说明：信号句读作「你当前的任务，进展得怎么样？已经有 %quietSeconds 秒没有真实进展了
-（第 %reminderedCount/%reminderLimit 次提醒）。」
+说明：静默通道只要继续干活（有工具调用）就自然解除，所以在干时上报是可选的。
 
 ---
 
@@ -83,9 +86,12 @@ How is your current task going? No real progress for %quietSeconds seconds (remi
 
 如果你正在等用户回答、或等用户做决定，那就继续等——这条消息不是你绕过用户继续推进的理由。
 
-How is your current task going? No progress report %progressReportedAgo (now %currentTime).
+已经有 %progressReportedAgo 没有进度汇报了（现在 %currentTime）。
 
-重新读一遍 `boss` 工具描述，按它判断任务是否完成/卡住，并执行对应操作。
+- 完成 → `boss({action:"progress", progressPercent:100, remainingSeconds:0})`，然后 `boss({action:"stop"})`。
+- 在干 → 现在补一次 `boss({action:"progress", ...})`，然后继续。
+- 卡住 → `boss({action:"stop"})` 并说明原因。
+- 无法调用工具？单独发一行只含 `boss_stop`。
 ```
 
 说明：`%progressReportedAgo` 由 Go 渲染为**实际未上报时长**（`now − progressReportedAt`，
@@ -94,8 +100,7 @@ How is your current task going? No progress report %progressReportedAgo (now %cu
 说明：`%reminderedCount`（及旧名 `%cnt`）是**显示口径**，从 1 起——渲染时用
 sheet 字段 `reminderedCount` 的「已发次数 + 1」，首条提醒读 `1/10`；sheet 存储
 的已发次数语义不变。
-信号句读作「你当前的任务，进展得怎么样？已经 %progressReportedAgo 没有进度汇报了
-（现在 %currentTime）。」
+说明：进度通道不补报就会在下一轮再次触发，所以在干时必须真的调一次 `progress`。
 
 ---
 
@@ -108,13 +113,14 @@ sheet 字段 `reminderedCount` 的「已发次数 + 1」，首条提醒读 `1/10
 
 如果你正在等用户回答、或等用户做决定，那就继续等——这条消息不是你绕过用户继续推进的理由。
 
-How is your current task going? No real progress for %quietSeconds seconds (reminder %reminderedCount/%reminderLimit); no progress report %progressReportedAgo (now %currentTime).
+已经有 %quietSeconds 秒没有真实进展了（第 %reminderedCount/%reminderLimit 次提醒）；已经 %progressReportedAgo 没有进度汇报了（现在 %currentTime）。
 
-重新读一遍 `boss` 工具描述，按它判断任务是否完成/卡住，并执行对应操作。
+- 完成 → `boss({action:"progress", progressPercent:100, remainingSeconds:0})`，然后 `boss({action:"stop"})`。
+- 在干 → 现在补一次 `boss({action:"progress", ...})`，然后继续。
+- 卡住 → `boss({action:"stop"})` 并说明原因。
+- 无法调用工具？单独发一行只含 `boss_stop`。
 ```
 
 说明：把两份信号并成一句，两套变量同时出现；要让某条提醒通道发这条文案，发送时必须
 同时提供静默上下文（quietSeconds / reminderedCount / reminderLimit）与进度上下文
-（progressReportedAgo / currentTime）。信号句读作「你当前的任务，进展得怎么样？已经有
-%quietSeconds 秒没有真实进展了（第 %reminderedCount/%reminderLimit 次提醒）；已经
-%progressReportedAgo 没有进度汇报了（现在 %currentTime）。」
+（progressReportedAgo / currentTime）。并集里已缺上报是确定的，所以按进度通道处理——在干时要补报。

@@ -8,6 +8,7 @@ import { useNotifications } from '@/lib/notifications';
 import { ChatGPTHookAuthorization } from '@/components/modals/ChatGPTHookAuthorization';
 import { OpSummary } from '@/components/modals/OpSummary';
 import { OP_VERBS } from '@/lib/opVerbs';
+import { installErrorHint } from '@/lib/installErrorHints';
 
 export interface InstallGuideModalProps {
     /** Name of the agent software this install wizard is for (e.g. "opencode"). */
@@ -298,6 +299,11 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
                             {autoResult && (
                                 <div className={`wg-agp-msg ${autoResult.ok ? 'ok' : 'err'}`}>
                                     {autoResult.text}
+                                    {!autoResult.ok && installErrorHint(autoResult.text) && (
+                                        <div className="wg-agp-msg-hint">
+                                            {installErrorHint(autoResult.text)}
+                                        </div>
+                                    )}
                                 </div>
                             )}
                             {autoResult?.ok && detail.installPath && (

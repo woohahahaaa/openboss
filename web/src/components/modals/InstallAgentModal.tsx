@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Loader2Icon, PlayIcon } from 'lucide-react';
+import { AlertTriangleIcon, Loader2Icon, PlayIcon } from 'lucide-react';
 import { ModalOverlay } from '@/components/ModalOverlay';
 import { Button } from '@/components/Button';
 import {
@@ -15,6 +15,7 @@ import {
 } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 import { opSummaryLine } from '@/lib/opSummary';
+import { installErrorHint } from '@/lib/installErrorHints';
 import { ChatGPTHookAuthorization } from '@/components/modals/ChatGPTHookAuthorization';
 import { OpSummary } from '@/components/modals/OpSummary';
 import { OP_VERBS } from '@/lib/opVerbs';
@@ -112,6 +113,8 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
         count?: number;
     }>({ status: 'idle' });
     const [hooksOpen, setHooksOpen] = useState(false);
+    // 最近一次安装/重装的失败原因：直接摆在步骤表下面，别只丢给 toast。
+    const [installError, setInstallError] = useState<string | null>(null);
 
     useEffect(() => {
         let cancelled = false;
@@ -153,6 +156,7 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
         setExpandableSteps(new Set());
         setHookAuth({ status: 'idle' });
         setHooksOpen(false);
+        setInstallError(null);
         // Drop the cached scan so the table re-runs the per-row loading
         // spinners before showing fresh status.
         setLocalState((prev) => {
@@ -236,6 +240,7 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
         setBusy(key);
         // 重新安装开始后隐藏上一次的成功提示（按钮仍可点击）。
         setInstalledKey(null);
+        setInstallError(null);
         const res = await installPlugin(agent, 'auto', version);
         setBusy(null);
         if (res.ok) {
@@ -272,6 +277,7 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
             if (!hookFailed) setSuccessAgent(agent);
             return;
         }
+        setInstallError(res.message);
         push({ text: `${agentDisplayName(agent)} 安装失败：${res.message}`, kind: 'error' });
     };
 
@@ -520,6 +526,19 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                             </Button>
                         )}
                     </div>
+                    {installError && (
+                        <div className="wg-ig-install-error" role="alert">
+                            <AlertTriangleIcon className="size-4 wg-ig-install-error-icon" />
+                            <div className="wg-ig-install-error-text">
+                                <div>{installError}</div>
+                                {installErrorHint(installError) && (
+                                    <div className="wg-ig-install-error-hint">
+                                        {installErrorHint(installError)}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    )}
                 </div>
             ) : versionAgent ? (
                 <div className="wg-ig">
