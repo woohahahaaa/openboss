@@ -10,6 +10,7 @@ import { AgentMdStatusModal } from '@/components/modals/AgentMdStatusModal';
 import { Button } from '@/components/Button';
 import { checkAgentMd } from '@/lib/api';
 import type { EyeUpdateInfo } from '@/lib/eye-update';
+import { agentDisplayName } from '@/lib/agentNames';
 
 interface AgentSidebarProps {
     agents: AgentInfo[];
@@ -118,7 +119,7 @@ export function AgentSidebar({
                                         <span className={`wg-agent-caret ${isOpen ? 'open' : ''}`}>
                                             <ChevronRightIcon className="size-3.5" />
                                         </span>
-                                        <span className="wg-agent-name">{agent.name}</span>
+                                        <span className="wg-agent-name">{agentDisplayName(agent.name)}</span>
                                         {eyeUpdates?.[agent.name] ? (
                                             <button
                                                 type="button"
@@ -142,7 +143,7 @@ export function AgentSidebar({
                                                     className="wg-agent-settings"
                                                     role="button"
                                                     tabIndex={0}
-                                                    aria-label={`设置 ${agent.name} 插件`}
+                                                    aria-label={`设置 ${agentDisplayName(agent.name)} 插件`}
                                                     title="插件管理"
                                                     onClick={(e) => {
                                                         // Don't toggle the agent row.
@@ -168,7 +169,7 @@ export function AgentSidebar({
                                                 <div
                                                     className="wg-proc wg-empty"
                                                     onClick={() => onSelectAgent(agent)}
-                                                    title={`${agent.name} 无进程，仍可查看其 session`}
+                                                    title={`${agentDisplayName(agent.name)} 无进程，仍可查看其 session`}
                                                 >
                                                     <span>无进程</span>
                                                 </div>
@@ -187,14 +188,14 @@ export function AgentSidebar({
                                                             key={`${p.hostID}-${p.groupID}-${p.pid}`}
                                                             className={`wg-proc ${active ? 'active' : ''}`}
                                                             onClick={() => onProposeProcess(p)}
-                                                            title={`${agent.name}${p.pid > 0 ? ` PID ${p.pid}` : ''}`}
+                                                            title={`${agentDisplayName(agent.name)}${p.pid > 0 ? ` PID ${p.pid}` : ''}`}
                                                         >
                                                             <span
                                                                 className={`wg-proc-marker ${active ? 'active' : ''}`}
                                                             />
                                                             <div className="wg-proc-body">
                                                                 <span className="wg-proc-name">
-                                                                    {agent.name}{p.pid > 0 ? ` (PID ${p.pid})` : ''}
+                                                                    {agentDisplayName(agent.name)}{p.pid > 0 ? ` (PID ${p.pid})` : ''}
                                                                     {(() => {
                                                                         const tone = agentMdTone(agent.agentMd);
                                                                         return (
@@ -202,7 +203,7 @@ export function AgentSidebar({
                                                                                  className={`wg-proc-md ${tone}`}
                                                                                 role="button"
                                                                                 tabIndex={0}
-                                                                                aria-label={`查看 ${agent.name} 的 Agent.md 监控情况`}
+                                                                                aria-label={`查看 ${agentDisplayName(agent.name)} 的 Agent.md 监控情况`}
                                                                                 title="Agent.md 全局提示状态，点击查看详情"
                                                                                 onClick={(e) => {
                                                                                     e.stopPropagation();

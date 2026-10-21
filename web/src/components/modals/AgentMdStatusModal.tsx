@@ -5,6 +5,7 @@ import type { AgentMdView } from '@/lib/types';
 import { applyAgentMd, fetchConfig } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 import { AgentMdPreviewModal } from './AgentMdPreviewModal';
+import { agentDisplayName } from '@/lib/agentNames';
 
 export interface AgentMdStatusModalProps {
     agent: string;
@@ -76,13 +77,13 @@ export function AgentMdStatusModal({ agent, agentMd, remote, onClose }: AgentMdS
         const res = await applyAgentMd(agent);
         setUpdating(false);
         push({
-            text: res.ok ? `已更新 ${agent} 的 AGENTS.md 全局提示` : (res.message ?? '更新失败'),
+            text: res.ok ? `已更新 ${agentDisplayName(agent)} 的 AGENTS.md 全局提示` : (res.message ?? '更新失败'),
             kind: res.ok ? 'success' : 'error',
         });
     };
 
     return (
-        <ModalOverlay title={`${agent} 的 Agent.md 监控情况`} onClose={onClose} size="small">
+        <ModalOverlay title={`${agentDisplayName(agent)} 的 Agent.md 监控情况`} onClose={onClose} size="small">
             <div className="wg-ig">
                 <table className="wg-ig-table">
                     <thead>

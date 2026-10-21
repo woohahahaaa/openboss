@@ -9,6 +9,7 @@ import { ChatGPTHookAuthorization } from '@/components/modals/ChatGPTHookAuthori
 import { OpSummary } from '@/components/modals/OpSummary';
 import { OP_VERBS } from '@/lib/opVerbs';
 import { installErrorHint } from '@/lib/installErrorHints';
+import { agentDisplayName } from '@/lib/agentNames';
 
 export interface InstallGuideModalProps {
     /** Name of the agent software this install wizard is for (e.g. "opencode"). */
@@ -114,8 +115,8 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
     const handleDownload = (opIndex: number, op: PluginOperation) => {
         const isZip = op.op === 'copyDir' || op.srcIsDir === true;
         const okMsg = isZip
-            ? `${agent} 安装包 zip 已开始下载`
-            : `${agent} 插件文件已开始下载`;
+            ? `${agentDisplayName(agent)} 安装包 zip 已开始下载`
+            : `${agentDisplayName(agent)} 插件文件已开始下载`;
         void runRowAction(
             opIndex,
             async () => {
@@ -170,7 +171,7 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
         setAutoResult({ ok: res.ok, text: res.message });
         if (res.ok && agent === 'chatgpt') setChatgptFilesInstalled(true);
         push({
-            text: res.ok ? `${agent} 插件自动安装成功` : `${agent} 插件自动安装失败：${res.message}`,
+            text: res.ok ? `${agentDisplayName(agent)} 插件自动安装成功` : `${agentDisplayName(agent)} 插件自动安装失败：${res.message}`,
             kind: res.ok ? 'success' : 'error',
         });
     };
@@ -231,7 +232,7 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
     };
 
     return (
-        <ModalOverlay title={title ?? `重新安装 — ${agent}`} onClose={onClose} size="medium">
+        <ModalOverlay title={title ?? `重新安装 — ${agentDisplayName(agent)}`} onClose={onClose} size="medium">
             <div className="wg-ig">
                 <div className="wg-ig-modes">
                     <button
@@ -308,7 +309,7 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
                             )}
                             {autoResult?.ok && detail.installPath && (
                                 <div className="wg-note">
-                                    已安装到 {detail.installPath}，重启 {agent} 进程生效。
+                                    已安装到 {detail.installPath}，重启 {agentDisplayName(agent)} 进程生效。
                                 </div>
                             )}
                             {agent === 'chatgpt' && chatgptFilesInstalled && <ChatGPTHookAuthorization local onAuthorized={() => undefined} />}
@@ -316,7 +317,7 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
                     ) : (
                         <div className="wg-ig-manual">
                             <div className="wg-note">
-                                按表格顺序执行以下操作，全部完成后重启 {agent} 进程。
+                                按表格顺序执行以下操作，全部完成后重启 {agentDisplayName(agent)} 进程。
                             </div>
                             {agent === 'chatgpt' && <ChatGPTHookAuthorization local={false} />}
                             <table className="wg-ig-table">

@@ -12,6 +12,7 @@ import {
 import type { PluginDetail } from '@/lib/api';
 import type { AgentMdView, ProcessSummary } from '@/lib/types';
 import { useNotifications } from '@/lib/notifications';
+import { agentDisplayName } from '@/lib/agentNames';
 import { InstallAgentModal } from './InstallAgentModal';
 import { AgentMdStatusRow } from './AgentMdStatusRow';
 
@@ -65,6 +66,8 @@ export function AgentSettingsModal({
     onRemoved,
 }: AgentSettingsModalProps) {
     const { push } = useNotifications();
+    /** 界面上出现的 agent 名字（"chatgpt" → "ChatGPT"）；接口调用仍用原始 id。 */
+    const agentName = agentDisplayName(agent);
     const [view, setView] = useState<View>(initialView);
     const [active, setActive] = useState<ProcessSummary | null>(null);
     const [showWizard, setShowWizard] = useState(false);
@@ -85,8 +88,8 @@ export function AgentSettingsModal({
         if (controlBusy !== null) return;
         const act = action === 'kill' ? '终止' : '重启';
         if (action === 'kill') {
-            if (!window.confirm(`确定终止进程 ${p.agent}（PID ${p.pid}）吗？该进程的会话将被中断。`)) return;
-        } else if (!window.confirm(`确定重启进程 ${p.agent}（PID ${p.pid}）吗？`)) {
+            if (!window.confirm(`确定终止进程 ${agentDisplayName(p.agent)}（PID ${p.pid}）吗？该进程的会话将被中断。`)) return;
+        } else if (!window.confirm(`确定重启进程 ${agentDisplayName(p.agent)}（PID ${p.pid}）吗？`)) {
             return;
         }
         setControlBusy(p.pid);
@@ -139,7 +142,7 @@ export function AgentSettingsModal({
     const handleRemove = async () => {
         if (removing) return;
         const ok = window.confirm(
-            `从侧边栏移除 ${agent}？移除后，下次收到该 Agent 的活动信息时它会重新出现在侧边栏。`,
+            `从侧边栏移除 ${agentName}？移除后，下次收到该 Agent 的活动信息时它会重新出现在侧边栏。`,
         );
         if (!ok) return;
         setRemoving(true);
@@ -147,7 +150,7 @@ export function AgentSettingsModal({
         setRemoving(false);
         if (res.ok) {
             onRemoved?.(agent);
-            push({ text: `${agent} 已从侧边栏移除`, kind: 'success' });
+            push({ text: `${agentName} 已从侧边栏移除`, kind: 'success' });
             onClose();
             return;
         }
@@ -177,7 +180,7 @@ export function AgentSettingsModal({
               : reinstallMode === 'auto'
                 ? '自动安装'
                 : '重新安装'
-            : `最近活跃过的 ${agent} 进程`;
+            : `最近活跃过的 ${agentName} 进程`;
 
     const startAuto = async () => {
         setReinstallMode('auto');
@@ -187,7 +190,7 @@ export function AgentSettingsModal({
         setAutoBusy(false);
         setAutoResult({ ok: res.ok, text: res.message });
         push({
-            text: res.ok ? `${agent} 插件自动安装成功` : `${agent} 插件自动安装失败：${res.message}`,
+            text: res.ok ? `${agentName} 插件自动安装成功` : `${agentName} 插件自动安装失败：${res.message}`,
             kind: res.ok ? 'success' : 'error',
         });
     };
@@ -214,7 +217,7 @@ export function AgentSettingsModal({
                 triggerDownload(await res.blob(), `${agent}-eye.js`);
                 setDownloadResult({ ok: true, text: '已开始下载' });
                 push({
-                    text: `${agent} eye js 已开始下载`,
+                    text: `${agentName} eye js 已开始下载`,
                     kind: 'success',
                 });
                 return;
@@ -227,20 +230,20 @@ export function AgentSettingsModal({
                 triggerDownload(new Blob([d.jsSource], { type: 'text/javascript' }), `${agent}-eye.js`);
                 setDownloadResult({ ok: true, text: '已开始下载' });
                 push({
-                    text: `${agent} eye js 已开始下载`,
+                    text: `${agentName} eye js 已开始下载`,
                     kind: 'success',
                 });
                 return;
             }
             setDownloadResult({ ok: false, text: serverMsg });
             push({
-                text: `${agent} eye js 下载失败：${serverMsg}`,
+                text: `${agentName} eye js 下载失败：${serverMsg}`,
                 kind: 'error',
             });
         } catch {
             setDownloadResult({ ok: false, text: '网络错误' });
             push({
-                text: `${agent} eye js 下载失败：网络错误`,
+                text: `${agentName} eye js 下载失败：网络错误`,
                 kind: 'error',
             });
         } finally {
@@ -298,7 +301,7 @@ export function AgentSettingsModal({
                         variant="primary"
                         disabled={isRemote}
                         onClick={() => setShowWizard(true)}
-                        ariaLabel={`重新安装 ${agent} 插件`}
+                        ariaLabel={`重新安装 ${agentName} 插件`}
                     >
                         重新安装
                     </Button>
@@ -357,7 +360,7 @@ export function AgentSettingsModal({
                             </div>
                         )}
                         <div className="wg-note">
-                            请将下载的 eye js 文件复制到 {agent} 的插件目录中，然后重启 {agent}
+                            请将下载的 eye js 文件复制到 {agentName} 的插件目录中，然后重启 {agentName}
                             进程使插件生效。
                         </div>
                     </div>
@@ -371,7 +374,7 @@ export function AgentSettingsModal({
                     standalone ? (
                         <div className="wg-agp-row">
                             <div className="wg-agp-identity">
-                                <span className="wg-agp-name">{agent}</span>
+                                <span className="wg-agp-name">{agentName}</span>
                                 <span className="wg-agp-pid">子进程</span>
                             </div>
                             <div className="wg-agp-row-right">
@@ -380,7 +383,7 @@ export function AgentSettingsModal({
                                         size="sm"
                                         variant="default"
                                         onClick={() => openDetail()}
-                                        ariaLabel={`查看 ${agent} 插件详情`}
+                                        ariaLabel={`查看 ${agentName} 插件详情`}
                                     >
                                         详情
                                     </Button>
@@ -394,7 +397,7 @@ export function AgentSettingsModal({
                     processes.map((p) => (
                         <div key={p.pid} className="wg-agp-row">
                             <div className="wg-agp-identity">
-                                <span className="wg-agp-name">{p.agent}</span>
+                                <span className="wg-agp-name">{agentDisplayName(p.agent)}</span>
                                 <span className="wg-agp-pid">PID {p.pid}</span>
                             </div>
                             <div className="wg-agp-row-right">

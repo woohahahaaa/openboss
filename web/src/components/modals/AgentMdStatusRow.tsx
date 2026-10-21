@@ -4,6 +4,7 @@ import { applyAgentMd } from '@/lib/api';
 import { useNotifications } from '@/lib/notifications';
 import { Button } from '@/components/Button';
 import { AgentMdPreviewModal } from './AgentMdPreviewModal';
+import { agentDisplayName } from '@/lib/agentNames';
 
 export interface AgentMdStatusRowProps {
     agent: string;
@@ -43,7 +44,7 @@ export function AgentMdStatusRow({ agent, agentMd, remote, path }: AgentMdStatus
         const res = await applyAgentMd(agent);
         setUpdating(false);
         push({
-            text: res.ok ? `已更新 ${agent} 的 AGENTS.md 提示语` : (res.message ?? '更新失败'),
+            text: res.ok ? `已更新 ${agentDisplayName(agent)} 的 AGENTS.md 提示语` : (res.message ?? '更新失败'),
             kind: res.ok ? 'success' : 'error',
         });
     };

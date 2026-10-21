@@ -35,6 +35,7 @@ import { useEyeUpdates } from '@/lib/eye-update';
 import { useIsMobile } from '@/lib/mobile';
 import type { ProcessSummary, AgentInfo, EyeSessionSummary, SheetNode } from '@/lib/types';
 import { agentLampColor, hostLabel, resolveStatusDisplay, sessionCensus } from '@/lib/types';
+import { agentDisplayName } from '@/lib/agentNames';
 
 type ModalKind = 'settings' | 'notifications' | null;
 
@@ -511,7 +512,7 @@ function EyeSessionsModal({
     const active = eyes.filter((item) => pairedSessionIDs(item).length > 0);
     return (
         <ModalOverlay
-            title={`${agent} · EYE`}
+            title={`${agentDisplayName(agent)} · EYE`}
             status={`活跃 ${active.length}/${eyes.length}`}
             onClose={onClose}
             size="medium"

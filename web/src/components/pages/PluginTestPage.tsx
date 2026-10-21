@@ -12,6 +12,7 @@ import {
     type PluginTestResult,
 } from '@/lib/api';
 import '@/components/pages/plugintest.css';
+import { agentDisplayName } from '@/lib/agentNames';
 
 /** Browser-side draft cache: keeps unsaved edits across a close/reopen. */
 const CACHE_PREFIX = 'openboss.pluginTest.';
@@ -262,7 +263,7 @@ export function PluginTestPage() {
                                 <option value="">请选择</option>
                                 {agentOptions.map((c) => (
                                     <option key={c.agent} value={c.agent}>
-                                        {c.agent}
+                                        {agentDisplayName(c.agent)}
                                     </option>
                                 ))}
                             </select>

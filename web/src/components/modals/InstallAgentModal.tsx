@@ -16,6 +16,7 @@ import {
 import { useNotifications } from '@/lib/notifications';
 import { opSummaryLine } from '@/lib/opSummary';
 import { installErrorHint } from '@/lib/installErrorHints';
+import { agentDisplayName } from '@/lib/agentNames';
 import { ChatGPTHookAuthorization } from '@/components/modals/ChatGPTHookAuthorization';
 import { OpSummary } from '@/components/modals/OpSummary';
 import { OP_VERBS } from '@/lib/opVerbs';
@@ -52,10 +53,6 @@ const UNINSTALL_OP_LABELS: Record<string, string> = {
     blockRemove: '移除标记块',
 };
 
-/** Agent 显示名：首字母大写（chatgpt → ChatGPT）。 */
-function agentDisplayName(agent: string): string {
-    return agent.charAt(0).toUpperCase() + agent.slice(1);
-}
 
 export interface InstallAgentModalProps {
     /** Fired when the user confirms an install succeeded (auto or manual). */

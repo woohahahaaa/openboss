@@ -6,6 +6,7 @@ import {
     extractAgentMdBody,
 } from '@/lib/agentmd';
 import { Button } from '@/components/Button';
+import { agentDisplayName } from '@/lib/agentNames';
 
 export interface AgentMdPreviewModalProps {
     agent: string;
@@ -67,9 +68,9 @@ export function AgentMdPreviewModal({ agent, content, diffMode, expectedBody, on
     }, [diffMode, content, expectedBody]);
 
     return (
-        <div className="wg-md-preview" role="dialog" aria-label={`${agent} AGENTS.md 预览`}>
+        <div className="wg-md-preview" role="dialog" aria-label={`${agentDisplayName(agent)} AGENTS.md 预览`}>
             <div className="wg-md-preview-head">
-                <span className="wg-md-preview-title">{agent} · AGENTS.md 预览</span>
+                <span className="wg-md-preview-title">{agentDisplayName(agent)} · AGENTS.md 预览</span>
                 <Button
                     size="sm"
                     width={28}

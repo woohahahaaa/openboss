@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import type { AgentCatalogEntry } from '@/lib/api';
 import type { AgentInfo } from '@/lib/types';
+import { agentDisplayName } from '@/lib/agentNames';
 
 interface PairingModePanelProps {
     /** Full agent list scanned from the EYE bundle (like the install page). */
@@ -52,7 +53,7 @@ export function PairingModePanel({ catalog, stateAgents }: PairingModePanelProps
                         const supported = entry.pairingSupported ?? st?.pairingSupported ?? false;
                         return (
                             <tr key={entry.agent}>
-                                <td className="wg-ig-path">{entry.agent}</td>
+                                <td className="wg-ig-path">{agentDisplayName(entry.agent)}</td>
                                 <td>
                                     {supported ? (
                                         st && !st.pairingEnabled ? (
