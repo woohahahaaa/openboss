@@ -68,6 +68,9 @@ export interface WorkBuddyAdapterOptions {
   /** Title lookup against the session DB — injectable for tests (the default
    *  reader uses node:sqlite, which Bun cannot import). */
   sessionTitleFromDb?: (id: string) => Promise<string | undefined>;
+  /** Soft-delete probe against the session DB — injectable for tests for the
+   *  same reason. True means WorkBuddy deleted the session (deleted_at set). */
+  sessionDeletedFromDb?: (id: string) => Promise<boolean>;
 }
 
 /**
@@ -211,6 +214,7 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
   private readonly guiBridgeEndpoint: string;
   private readonly sessionDbPath: string;
   private readonly sessionTitleFromDb: (id: string) => Promise<string | undefined>;
+  private readonly sessionDeletedFromDb: (id: string) => Promise<boolean>;
   private authToken: string | undefined;
   private authTokenLoaded = false;
 
@@ -222,6 +226,8 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
     this.guiBridgeEndpoint = opts.guiBridgeEndpoint ?? GUI_BRIDGE_ENDPOINT;
     this.sessionDbPath = opts.sessionDbPath ?? SESSION_DB_PATH;
     this.sessionTitleFromDb = opts.sessionTitleFromDb ?? ((id) => readSessionTitleFromDb(this.sessionDbPath, id));
+    this.sessionDeletedFromDb =
+      opts.sessionDeletedFromDb ?? ((id) => readSessionDeletedFromDb(this.sessionDbPath, id));
     if (opts.authToken !== undefined && opts.authToken.length > 0) {
       this.authToken = opts.authToken;
       this.authTokenLoaded = true;
@@ -323,6 +329,13 @@ const id = file.slice(0, -".jsonl".length);
     // The placeholder is not a run: Center polling it must get a real
     // not-found (so a phantom row can be evicted), never a fabricated session.
     if (id === PLACEHOLDER_SESSION_ID) return undefined;
+    // WorkBuddy deletes a session by setting sessions.deleted_at and leaves
+    // both the transcript JSONL and (possibly) the run on the daemon behind,
+    // so every path below would still answer "this session exists". Center's
+    // watchdog then keeps polling ok, NotFoundStreak never reaches 3 and the
+    // row sticks in the monitoring sheet. The DB flag is the only reliable
+    // deleted signal, so it is checked before anything else can resolve.
+    if (await this.lookupDbDeleted(id)) return undefined;
     try {
       const result = await this.request<{ run?: HttpRun; data?: HttpRun }>(
         "GET",
@@ -373,6 +386,16 @@ const id = file.slice(0, -".jsonl".length);
       return await this.sessionTitleFromDb(id);
     } catch {
       return undefined;
+    }
+  }
+
+  /** Best-effort soft-delete probe: any failure means "not deleted", so a
+   *  broken DB lookup can never evict a live session by accident. */
+  private async lookupDbDeleted(id: string): Promise<boolean> {
+    try {
+      return await this.sessionDeletedFromDb(id);
+    } catch {
+      return false;
     }
   }
 
@@ -889,13 +912,13 @@ interface SessionDb {
   close(): void;
 }
 
-/** Read the title WorkBuddy's own UI shows for a session. The UI takes it
- *  from the `sessions` table (custom_title 优先，其次 title); the transcript
- *  only carries an ai-title record when AI generation succeeded, so fallback
- *  titles (the first user message, written when generation times out) exist
- *  here and nowhere else. Best-effort: missing DB, locked DB or missing
- *  node:sqlite all yield undefined. */
-async function readSessionTitleFromDb(dbPath: string, id: string): Promise<string | undefined> {
+/** One row of WorkBuddy's sessions table, projected for the two lookups
+ *  below. Best-effort: missing DB, locked DB or missing node:sqlite all
+ *  yield undefined. */
+async function readSessionRowFromDb(
+  dbPath: string,
+  id: string,
+): Promise<Record<string, unknown> | undefined> {
   let db: SessionDb | undefined;
   try {
     const spec = "node:sqlite";
@@ -904,9 +927,7 @@ async function readSessionTitleFromDb(dbPath: string, id: string): Promise<strin
     };
     if (typeof mod.DatabaseSync !== "function") return undefined;
     db = new mod.DatabaseSync(dbPath, { readOnly: true });
-    const row = db.prepare("SELECT custom_title, title FROM sessions WHERE id = ?").get(id);
-    if (row === undefined) return undefined;
-    return stringOrUndefined(row["custom_title"]) ?? stringOrUndefined(row["title"]);
+    return db.prepare("SELECT custom_title, title, deleted_at FROM sessions WHERE id = ?").get(id);
   } catch {
     return undefined;
   } finally {
@@ -916,6 +937,30 @@ async function readSessionTitleFromDb(dbPath: string, id: string): Promise<strin
       // Closing a best-effort reader must never surface.
     }
   }
+}
+
+/** Read the title WorkBuddy's own UI shows for a session. The UI takes it
+ *  from the `sessions` table (custom_title 优先，其次 title); the transcript
+ *  only carries an ai-title record when AI generation succeeded, so fallback
+ *  titles (the first user message, written when generation times out) exist
+ *  here and nowhere else. Best-effort: missing DB, locked DB or missing
+ *  node:sqlite all yield undefined. */
+async function readSessionTitleFromDb(dbPath: string, id: string): Promise<string | undefined> {
+  const row = await readSessionRowFromDb(dbPath, id);
+  if (row === undefined) return undefined;
+  return stringOrUndefined(row["custom_title"]) ?? stringOrUndefined(row["title"]);
+}
+
+/** True when WorkBuddy soft-deleted the session (`sessions.deleted_at` set).
+ *  A delete only stamps that column: the transcript stays on disk and the
+ *  session row stays queryable, which is exactly why the existence checks
+ *  above cannot tell a deleted session from a live one. Best-effort like the
+ *  title reader — an unreadable DB means "not deleted". */
+async function readSessionDeletedFromDb(dbPath: string, id: string): Promise<boolean> {
+  const row = await readSessionRowFromDb(dbPath, id);
+  if (row === undefined) return false;
+  const deletedAt = row["deleted_at"];
+  return typeof deletedAt === "number" && deletedAt > 0;
 }
 
 /** Read the session-level metadata (title/model/parent) from a transcript. */

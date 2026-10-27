@@ -1037,6 +1037,7 @@ class HttpWorkBuddyAdapter {
   guiBridgeEndpoint;
   sessionDbPath;
   sessionTitleFromDb;
+  sessionDeletedFromDb;
   authToken;
   authTokenLoaded = false;
   constructor(opts = {}) {
@@ -1047,6 +1048,7 @@ class HttpWorkBuddyAdapter {
     this.guiBridgeEndpoint = opts.guiBridgeEndpoint ?? GUI_BRIDGE_ENDPOINT;
     this.sessionDbPath = opts.sessionDbPath ?? SESSION_DB_PATH;
     this.sessionTitleFromDb = opts.sessionTitleFromDb ?? ((id) => readSessionTitleFromDb(this.sessionDbPath, id));
+    this.sessionDeletedFromDb = opts.sessionDeletedFromDb ?? ((id) => readSessionDeletedFromDb(this.sessionDbPath, id));
     if (opts.authToken !== undefined && opts.authToken.length > 0) {
       this.authToken = opts.authToken;
       this.authTokenLoaded = true;
@@ -1132,6 +1134,8 @@ class HttpWorkBuddyAdapter {
   async getSession(id) {
     if (id === PLACEHOLDER_SESSION_ID)
       return;
+    if (await this.lookupDbDeleted(id))
+      return;
     try {
       const result = await this.request("GET", `/api/v1/runs/${encodeURIComponent(id)}`);
       const run = result.run ?? result.data;
@@ -1169,6 +1173,13 @@ class HttpWorkBuddyAdapter {
       return await this.sessionTitleFromDb(id);
     } catch {
       return;
+    }
+  }
+  async lookupDbDeleted(id) {
+    try {
+      return await this.sessionDeletedFromDb(id);
+    } catch {
+      return false;
     }
   }
   async findSessionOnDisk(id) {
@@ -1586,7 +1597,7 @@ function toEpochMs(v) {
     return;
   return v > 1000000000000 ? Math.floor(v) : Math.floor(v * 1000);
 }
-async function readSessionTitleFromDb(dbPath, id) {
+async function readSessionRowFromDb(dbPath, id) {
   let db;
   try {
     const spec = "node:sqlite";
@@ -1594,10 +1605,7 @@ async function readSessionTitleFromDb(dbPath, id) {
     if (typeof mod.DatabaseSync !== "function")
       return;
     db = new mod.DatabaseSync(dbPath, { readOnly: true });
-    const row = db.prepare("SELECT custom_title, title FROM sessions WHERE id = ?").get(id);
-    if (row === undefined)
-      return;
-    return stringOrUndefined(row["custom_title"]) ?? stringOrUndefined(row["title"]);
+    return db.prepare("SELECT custom_title, title, deleted_at FROM sessions WHERE id = ?").get(id);
   } catch {
     return;
   } finally {
@@ -1605,6 +1613,19 @@ async function readSessionTitleFromDb(dbPath, id) {
       db?.close();
     } catch {}
   }
+}
+async function readSessionTitleFromDb(dbPath, id) {
+  const row = await readSessionRowFromDb(dbPath, id);
+  if (row === undefined)
+    return;
+  return stringOrUndefined(row["custom_title"]) ?? stringOrUndefined(row["title"]);
+}
+async function readSessionDeletedFromDb(dbPath, id) {
+  const row = await readSessionRowFromDb(dbPath, id);
+  if (row === undefined)
+    return false;
+  const deletedAt = row["deleted_at"];
+  return typeof deletedAt === "number" && deletedAt > 0;
 }
 async function readSessionFromTranscript(path, id, project) {
   const lines = await readTranscriptFile(path);
@@ -3376,7 +3397,7 @@ function startMcpServer(opts) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.36";
+var EYE_VERSION = "0.2.37";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [

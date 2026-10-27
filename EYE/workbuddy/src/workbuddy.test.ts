@@ -234,6 +234,37 @@ describe("HTTP surface", () => {
     expect(await adapter.getSession("missing")).toBeUndefined();
   });
 
+  test("a soft-deleted session resolves as not found even though disk and daemon still answer", async () => {
+    // WorkBuddy deletes by stamping sessions.deleted_at: the transcript stays
+    // on disk and the run may still be served, so both fallbacks below would
+    // answer "exists" and Center's watchdog could never evict the row.
+    const root = projectsRootWith("proj-a", "run-1", [
+      line({ type: "ai-title", aiTitle: "transcript title" }),
+    ]);
+    const adapter = adapterFor(root, fakeFetch({
+      ok: true,
+      json: { run: { id: "run-1", title: "T" } },
+    }), {
+      sessionDeletedFromDb: async (id) => id === "run-1",
+    });
+    expect(await adapter.getSession("run-1")).toBeUndefined();
+  });
+
+  test("a failing soft-delete probe keeps a live session resolvable", async () => {
+    const root = projectsRootWith("proj-a", "run-1", [
+      line({ type: "ai-title", aiTitle: "transcript title" }),
+    ]);
+    const adapter = adapterFor(root, fakeFetch({
+      ok: true,
+      json: { run: { id: "run-1", title: "T" } },
+    }), {
+      sessionDeletedFromDb: async () => {
+        throw new Error("database is locked");
+      },
+    });
+    expect((await adapter.getSession("run-1"))?.title).toBe("T");
+  });
+
   test("getStatus falls back to an empty busy map when the daemon is quiet", async () => {
     const adapter = adapterFor(mkdtempSync(join(tmpdir(), "eye-wb-status-")), fakeFetch({
       ok: true,
