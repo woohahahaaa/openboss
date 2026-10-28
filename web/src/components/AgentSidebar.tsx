@@ -24,6 +24,9 @@ interface AgentSidebarProps {
      *  parent can refresh /api/state once the ack lands (the modal opened
      *  on click otherwise sits on a stale "no content" snapshot). */
     onMdChecked?: (agent: string) => void;
+    /** 有可用更新（Center 新版本或某个插件落后）时，底部「系统设置」入口
+     *  右侧冒一行提示；点进去在 OpenBoss Center 面板里一键升级。 */
+    updateAvailable?: boolean;
     /** 特殊 state 标记：会话计数（working）的判定清单（缺省走默认）。 */
     statusDisplay?: StatusDisplayConfig;
 }
@@ -44,6 +47,7 @@ export function AgentSidebar({
     onToggleAgent,
     onInstalled,
     onMdChecked,
+    updateAvailable,
     statusDisplay,
 }: AgentSidebarProps) {
     const [open, setOpen] = useState<string | null>(expandedAgent);
@@ -234,6 +238,14 @@ export function AgentSidebar({
                 <div className="wg-sidebar-link" onClick={onOpenSettings}>
                     <SettingsIcon size={15} strokeWidth={2} />
                     系统设置
+                    {updateAvailable && (
+                        <span
+                            className="wg-update-tag"
+                            title="Center 或插件有可用更新：点开后在 OpenBoss Center 面板里一键升级"
+                        >
+                            有可用更新
+                        </span>
+                    )}
                 </div>
             </div>
 

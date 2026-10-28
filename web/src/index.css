@@ -305,6 +305,14 @@
 .wg-sidebar-link:hover {
     background: var(--sidebar-accent);
 }
+/* 「有可用更新」提示：底部系统设置入口右侧的绿字（Center + 插件合并一个）。 */
+.wg-update-tag {
+    margin-left: auto;
+    font-size: 11px;
+    line-height: 1;
+    white-space: nowrap;
+    color: var(--success, #22c55e);
+}
 .wg-sidebar-version {
     color: var(--muted-foreground);
     font-size: 12px;
