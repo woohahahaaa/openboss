@@ -22,6 +22,8 @@ export function useEyeUpdates(agents: string[], intervalMs = 60_000) {
     // 就不重跑 effect。
     const key = agents.join('|');
     const seq = useRef(0);
+    // 最近一次成功刷新的结果：并发刷新被判定过期时用它回答调用方。
+    const latestRef = useRef<Record<string, EyeUpdateInfo>>({});
     const refresh = useCallback(async () => {
         const my = ++seq.current;
         const names = key ? key.split('|') : [];
@@ -35,10 +37,11 @@ export function useEyeUpdates(agents: string[], intervalMs = 60_000) {
             }),
         );
         // 并发刷新只认最后一次（key 变化/手动刷新交错时防止旧结果覆盖新结果）。
-        if (my !== seq.current) return updates;
+        if (my !== seq.current) return latestRef.current;
         const next = Object.fromEntries(
             entries.filter(([, info]) => info),
         ) as Record<string, EyeUpdateInfo>;
+        latestRef.current = next;
         setUpdates(next);
         return next;
     }, [key]);

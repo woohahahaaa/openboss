@@ -562,6 +562,7 @@ function CenterPanel({
     // 升级中的进度文案：准备中 → 百分比 + 大小 + 网速。
     const upgradeProgressText = (() => {
         if (!upgrading) return '';
+        if (!centerAvailable) return '正在重装插件…';
         const target = updateStatus?.latest ?? '';
         if (!progress || progress.done <= 0) return `正在准备下载 v${target}…`;
         const pct =
@@ -590,26 +591,24 @@ function CenterPanel({
                 >
                     {checkBusy || updateStatus?.checking ? '检查中…' : '检查更新'}
                 </Button>
-                {updateStatus?.available || hasPluginUpdates ? (
-                    !upgrading && (
-                        <>
-                            <span className="wg-center-hero-latest">
-                                {updateStatus?.available
-                                    ? `检测到新版本 v${updateStatus.latest}`
-                                    : '插件有更新'}
-                            </span>
-                            <Button
-                                size="sm"
-                                variant="primary"
-                                className="wg-center-hero-upgrade"
-                                title="升级 Center 并重装所有落后的插件"
-                                onClick={() => setUpgradeConfirm(true)}
-                            >
-                                一键升级
-                            </Button>
-                        </>
-                    )
-                ) : null}
+                {(centerAvailable || hasPluginUpdates) && !upgrading && (
+                    <>
+                        <span className="wg-center-hero-latest">
+                            {centerAvailable
+                                ? `检测到新版本 v${updateStatus?.latest ?? ''}`
+                                : '插件有更新'}
+                        </span>
+                        <Button
+                            size="sm"
+                            variant="primary"
+                            className="wg-center-hero-upgrade"
+                            title="升级 Center 并重装所有落后的插件"
+                            onClick={() => setUpgradeConfirm(true)}
+                        >
+                            一键升级
+                        </Button>
+                    </>
+                )}
             </div>
             {hasPluginUpdates && (
                 <div className="wg-center-plugins">
