@@ -289,20 +289,24 @@ const registration = createEyeRegistrationIdentity(pairByHost());
     return true;
   };
 
-  // Per-session title cache (undefined = known-no-title). WorkBuddy's title
-  // lives in an on-disk transcript, so resolve once per session and reuse;
-  // a later ai-title record is picked up by the next resolution slot unless
-  // cleared. Keep it simple: titles are stable enough within a process.
-  const sessionNameCache = new Map<string, string | undefined>();
+  // Per-session title cache ({name, resolvedAt}). WorkBuddy names a session
+  // asynchronously, so the first events of a turn routinely beat the ai-title
+  // record and would cache the first-user-message placeholder (or nothing) for
+  // the life of the process. A short TTL lets the real title replace it on the
+  // next event; once the adapter reports the ai-title, every later resolution
+  // returns that same value, so the title settles instead of flapping.
+  const SESSION_NAME_TTL_MS = 5_000;
+  const sessionNameCache = new Map<string, { name: string | undefined; at: number }>();
   const resolveSessionName = async (sessionID: string): Promise<string | undefined> => {
-    if (sessionNameCache.has(sessionID)) return sessionNameCache.get(sessionID);
+    const cached = sessionNameCache.get(sessionID);
+    if (cached !== undefined && Date.now() - cached.at < SESSION_NAME_TTL_MS) return cached.name;
     let name: string | undefined;
     try {
       name = (await adapter.getSession(sessionID))?.title;
     } catch {
       name = undefined;
     }
-    sessionNameCache.set(sessionID, name);
+    sessionNameCache.set(sessionID, { name, at: Date.now() });
     return name;
   };
   // Per-session model cache (undefined = known-no-model), mirroring the title

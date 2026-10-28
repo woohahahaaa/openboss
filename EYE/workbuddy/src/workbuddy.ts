@@ -67,7 +67,7 @@ export interface WorkBuddyAdapterOptions {
   sessionDbPath?: string;
   /** Title lookup against the session DB — injectable for tests (the default
    *  reader uses node:sqlite, which Bun cannot import). */
-  sessionTitleFromDb?: (id: string) => Promise<string | undefined>;
+  sessionTitleFromDb?: (id: string) => Promise<SessionDbTitle | undefined>;
   /** Soft-delete probe against the session DB — injectable for tests for the
    *  same reason. True means WorkBuddy deleted the session (deleted_at set). */
   sessionDeletedFromDb?: (id: string) => Promise<boolean>;
@@ -82,6 +82,15 @@ export interface WorkBuddyAdapterOptions {
  */
 export interface SessionRecord extends OCSession {
   lastActiveTime?: number;
+}
+
+/** The two title columns of WorkBuddy's `sessions` table. `custom_title` is a
+ *  user rename. `title` is the generated name — but WorkBuddy also parks the
+ *  first user message there while naming is pending or after it fails, so a
+ *  DB `title` is only a fallback, never proof of the real name. */
+export interface SessionDbTitle {
+  customTitle?: string;
+  title?: string;
 }
 
 export interface WorkBuddyAdapter {
@@ -213,7 +222,7 @@ export class HttpWorkBuddyAdapter implements WorkBuddyAdapter {
   private readonly fetchImpl: typeof fetch;
   private readonly guiBridgeEndpoint: string;
   private readonly sessionDbPath: string;
-  private readonly sessionTitleFromDb: (id: string) => Promise<string | undefined>;
+  private readonly sessionTitleFromDb: (id: string) => Promise<SessionDbTitle | undefined>;
   private readonly sessionDeletedFromDb: (id: string) => Promise<boolean>;
   private authToken: string | undefined;
   private authTokenLoaded = false;
@@ -353,11 +362,16 @@ const id = file.slice(0, -".jsonl".length);
         return this.resolveSessionOffline(id);
       }
       const session = toOCSession(run);
-      if (session.title !== undefined) return session;
+      // Title priority: a user rename (custom_title) > the transcript's
+      // ai-title record > whatever the control plane reports > the DB title.
+      // The DB `title` and the control-plane title can both still be the
+      // first-user-message placeholder, so they never outrank the real
+      // ai-title: once WorkBuddy has named the session, nothing may fall back
+      // to the placeholder (that fallback flapped the sheet title).
       const dbTitle = await this.lookupDbTitle(id);
-      if (dbTitle !== undefined) return { ...session, title: dbTitle };
       const transcript = await this.findSessionOnDisk(id);
-      return transcript === undefined ? session : { ...session, title: transcript.title };
+      const title = dbTitle?.customTitle ?? transcript?.title ?? session.title ?? dbTitle?.title;
+      return title === session.title ? session : { ...session, title };
     } catch (err) {
       if (isNotFound(err)) return undefined;
       // Fall through to the offline lookup when the server doesn't know this id.
@@ -366,22 +380,24 @@ const id = file.slice(0, -".jsonl".length);
   }
 
   /** Offline session resolve: transcript metadata enriched with the title
-   *  WorkBuddy's own UI shows (sessions table — see readSessionTitleFromDb).
-   *  The DB title wins because the transcript only carries an ai-title record
-   *  when AI generation succeeded; fallback titles live in the DB alone. */
+   *  WorkBuddy's own UI shows. Priority is a user rename (sessions.custom_title)
+   *  > the transcript's ai-title record > the DB `title` (which doubles as the
+   *  first-user-message placeholder while naming is pending or after it
+   *  failed). The placeholder must never replace a real ai-title: that
+   *  downgrade is what made the sheet title flap. */
   private async resolveSessionOffline(id: string): Promise<SessionRecord | undefined> {
     const transcript = await this.findSessionOnDisk(id);
     const dbTitle = await this.lookupDbTitle(id);
+    const title = dbTitle?.customTitle ?? transcript?.title ?? dbTitle?.title;
     if (transcript === undefined) {
-      return dbTitle === undefined ? undefined : { id, title: dbTitle, project: NO_PROJECT };
+      return title === undefined ? undefined : { id, title, project: NO_PROJECT };
     }
-    if (dbTitle === undefined) return transcript;
-    return { ...transcript, title: dbTitle };
+    return title === transcript.title ? transcript : { ...transcript, title };
   }
 
   /** Best-effort DB title lookup: any failure (missing DB, locked DB, Bun or
    *  Node < 22.5 without node:sqlite) is an ordinary undefined. */
-  private async lookupDbTitle(id: string): Promise<string | undefined> {
+  private async lookupDbTitle(id: string): Promise<SessionDbTitle | undefined> {
     try {
       return await this.sessionTitleFromDb(id);
     } catch {
@@ -939,16 +955,22 @@ async function readSessionRowFromDb(
   }
 }
 
-/** Read the title WorkBuddy's own UI shows for a session. The UI takes it
- *  from the `sessions` table (custom_title 优先，其次 title); the transcript
- *  only carries an ai-title record when AI generation succeeded, so fallback
- *  titles (the first user message, written when generation times out) exist
- *  here and nowhere else. Best-effort: missing DB, locked DB or missing
- *  node:sqlite all yield undefined. */
-async function readSessionTitleFromDb(dbPath: string, id: string): Promise<string | undefined> {
+/** Read the title columns WorkBuddy's own UI uses for a session: `custom_title`
+ *  is the user rename, `title` is the generated name — or the first user
+ *  message WorkBuddy parks there while naming is pending / after it failed.
+ *  Both are returned separately so callers never mistake the placeholder for
+ *  a real title. Best-effort: missing DB, locked DB or missing node:sqlite all
+ *  yield undefined. */
+async function readSessionTitleFromDb(dbPath: string, id: string): Promise<SessionDbTitle | undefined> {
   const row = await readSessionRowFromDb(dbPath, id);
   if (row === undefined) return undefined;
-  return stringOrUndefined(row["custom_title"]) ?? stringOrUndefined(row["title"]);
+  const customTitle = stringOrUndefined(row["custom_title"]);
+  const title = stringOrUndefined(row["title"]);
+  if (customTitle === undefined && title === undefined) return undefined;
+  return {
+    ...(customTitle !== undefined ? { customTitle } : {}),
+    ...(title !== undefined ? { title } : {}),
+  };
 }
 
 /** True when WorkBuddy soft-deleted the session (`sessions.deleted_at` set).

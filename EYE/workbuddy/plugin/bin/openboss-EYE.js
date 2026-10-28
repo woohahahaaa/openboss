@@ -1145,13 +1145,10 @@ class HttpWorkBuddyAdapter {
         return this.resolveSessionOffline(id);
       }
       const session = toOCSession(run);
-      if (session.title !== undefined)
-        return session;
       const dbTitle = await this.lookupDbTitle(id);
-      if (dbTitle !== undefined)
-        return { ...session, title: dbTitle };
       const transcript = await this.findSessionOnDisk(id);
-      return transcript === undefined ? session : { ...session, title: transcript.title };
+      const title = dbTitle?.customTitle ?? transcript?.title ?? session.title ?? dbTitle?.title;
+      return title === session.title ? session : { ...session, title };
     } catch (err) {
       if (isNotFound(err))
         return;
@@ -1161,12 +1158,11 @@ class HttpWorkBuddyAdapter {
   async resolveSessionOffline(id) {
     const transcript = await this.findSessionOnDisk(id);
     const dbTitle = await this.lookupDbTitle(id);
+    const title = dbTitle?.customTitle ?? transcript?.title ?? dbTitle?.title;
     if (transcript === undefined) {
-      return dbTitle === undefined ? undefined : { id, title: dbTitle, project: NO_PROJECT };
+      return title === undefined ? undefined : { id, title, project: NO_PROJECT };
     }
-    if (dbTitle === undefined)
-      return transcript;
-    return { ...transcript, title: dbTitle };
+    return title === transcript.title ? transcript : { ...transcript, title };
   }
   async lookupDbTitle(id) {
     try {
@@ -1618,7 +1614,14 @@ async function readSessionTitleFromDb(dbPath, id) {
   const row = await readSessionRowFromDb(dbPath, id);
   if (row === undefined)
     return;
-  return stringOrUndefined(row["custom_title"]) ?? stringOrUndefined(row["title"]);
+  const customTitle = stringOrUndefined(row["custom_title"]);
+  const title = stringOrUndefined(row["title"]);
+  if (customTitle === undefined && title === undefined)
+    return;
+  return {
+    ...customTitle !== undefined ? { customTitle } : {},
+    ...title !== undefined ? { title } : {}
+  };
 }
 async function readSessionDeletedFromDb(dbPath, id) {
   const row = await readSessionRowFromDb(dbPath, id);
@@ -3397,7 +3400,7 @@ function startMcpServer(opts) {
 }
 
 // src/version.ts
-var EYE_VERSION = "0.2.37";
+var EYE_VERSION = "0.2.38";
 
 // src/generated/abilities.ts
 var SUPPORTED_CAPABILITIES = [
@@ -3585,17 +3588,19 @@ async function runPlugin() {
     lastEventTimeByRun.set(runID, timestamp);
     return true;
   };
+  const SESSION_NAME_TTL_MS = 5000;
   const sessionNameCache = new Map;
   const resolveSessionName = async (sessionID2) => {
-    if (sessionNameCache.has(sessionID2))
-      return sessionNameCache.get(sessionID2);
+    const cached = sessionNameCache.get(sessionID2);
+    if (cached !== undefined && Date.now() - cached.at < SESSION_NAME_TTL_MS)
+      return cached.name;
     let name;
     try {
       name = (await adapter.getSession(sessionID2))?.title;
     } catch {
       name = undefined;
     }
-    sessionNameCache.set(sessionID2, name);
+    sessionNameCache.set(sessionID2, { name, at: Date.now() });
     return name;
   };
   const sessionModelCache = new Map;

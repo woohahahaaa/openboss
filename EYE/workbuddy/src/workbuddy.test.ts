@@ -170,12 +170,12 @@ describe("HTTP surface", () => {
       ok: true,
       json: { data: { runId: "run-1", active: false } },
     }), {
-      sessionTitleFromDb: async (id) => (id === "run-1" ? "你好" : undefined),
+      sessionTitleFromDb: async (id) => (id === "run-1" ? { title: "你好" } : undefined),
     });
     expect((await adapter.getSession("run-1"))?.title).toBe("你好");
   });
 
-  test("the session DB title wins over the transcript ai-title", async () => {
+  test("a user rename wins over the transcript ai-title", async () => {
     const root = projectsRootWith("proj-a", "run-1", [
       line({ type: "ai-title", aiTitle: "generated title" }),
     ]);
@@ -183,9 +183,25 @@ describe("HTTP surface", () => {
       ok: true,
       json: { data: { runId: "run-1" } },
     }), {
-      sessionTitleFromDb: async () => "custom title",
+      sessionTitleFromDb: async () => ({ customTitle: "custom title" }),
     });
     expect((await adapter.getSession("run-1"))?.title).toBe("custom title");
+  });
+
+  test("the DB first-message placeholder never replaces a real transcript ai-title", async () => {
+    // WorkBuddy parks the first user message in sessions.title while it names
+    // the session; once the transcript has an ai-title, the placeholder must
+    // not win (it made the sheet title flap back and forth).
+    const root = projectsRootWith("proj-a", "run-1", [
+      line({ type: "ai-title", aiTitle: "generated title" }),
+    ]);
+    const adapter = adapterFor(root, fakeFetch({
+      ok: true,
+      json: { data: { runId: "run-1" } },
+    }), {
+      sessionTitleFromDb: async () => ({ title: "第一条用户消息" }),
+    });
+    expect((await adapter.getSession("run-1"))?.title).toBe("generated title");
   });
 
   test("a failing DB title lookup falls back to the transcript", async () => {
@@ -209,7 +225,7 @@ describe("HTTP surface", () => {
       ok: true,
       json: { data: { runId: "run-1", active: false } },
     }), {
-      sessionTitleFromDb: async () => "你好",
+      sessionTitleFromDb: async () => ({ title: "你好" }),
     });
     expect(await adapter.getSession("run-1")).toEqual({ id: "run-1", title: "你好", project: "-1" });
   });
@@ -262,7 +278,9 @@ describe("HTTP surface", () => {
         throw new Error("database is locked");
       },
     });
-    expect((await adapter.getSession("run-1"))?.title).toBe("T");
+    // Still resolvable, and the real ai-title wins over the control-plane
+    // title (which may itself be the first-message placeholder).
+    expect((await adapter.getSession("run-1"))?.title).toBe("transcript title");
   });
 
   test("getStatus falls back to an empty busy map when the daemon is quiet", async () => {
