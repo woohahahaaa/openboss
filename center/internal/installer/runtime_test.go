@@ -177,6 +177,26 @@ func TestRuntimeCacheMissingMeansNotInstalled(t *testing.T) {
 	}
 }
 
+// TestRuntimeCacheRecordWithMissingDirFallsBack covers a record pointing at a
+// cache directory that no longer exists (hand-deleted or half-removed): the
+// recorded version must not be trusted, the surviving cache dirs decide.
+func TestRuntimeCacheRecordWithMissingDirFallsBack(t *testing.T) {
+	f := newRuntimeFixture(t)
+	if err := os.MkdirAll(filepath.Join(f.cacheRoot, "0.2.30", "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(f.cacheRoot, "0.2.35")); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := CheckInstalled(f.in, "wb", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.Version != "0.2.30" {
+		t.Fatalf("Version = %q, want 0.2.30 (record dir is gone)", inst.Version)
+	}
+}
+
 // TestApplyManifestReconcilesRuntimeCache pins the missing install step: after
 // the marketplace ops land, the payload must also reach cache/<version> and the
 // host record must point there — otherwise the host keeps running the old copy
