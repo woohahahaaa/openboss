@@ -27,6 +27,8 @@ interface AgentSidebarProps {
     /** 有可用更新（Center 新版本或某个插件落后）时，底部「系统设置」入口
      *  右侧冒一行提示；点进去在 OpenBoss Center 面板里一键升级。 */
     updateAvailable?: boolean;
+    /** 只是插件落后（没有 Center 新版本）时文案说「插件有更新」。 */
+    pluginUpdateAvailable?: boolean;
     /** 特殊 state 标记：会话计数（working）的判定清单（缺省走默认）。 */
     statusDisplay?: StatusDisplayConfig;
 }
@@ -48,6 +50,7 @@ export function AgentSidebar({
     onInstalled,
     onMdChecked,
     updateAvailable,
+    pluginUpdateAvailable,
     statusDisplay,
 }: AgentSidebarProps) {
     const [open, setOpen] = useState<string | null>(expandedAgent);
@@ -243,7 +246,7 @@ export function AgentSidebar({
                             className="wg-update-tag"
                             title="Center 或插件有可用更新：点开后在 OpenBoss Center 面板里一键升级"
                         >
-                            有可用更新
+                            {pluginUpdateAvailable ? '插件有更新' : '有可用更新'}
                         </span>
                     )}
                 </div>

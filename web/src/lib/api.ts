@@ -1129,6 +1129,9 @@ export interface AgentInstallStatus {
     installPath?: string;
     /** 库（EYE/<agent>/manifest.json）里最新载荷的版本号。 */
     archiveVersion?: string;
+    /** 已安装载荷是否与库内存档逐字节比对过 / 是否一致。 */
+    contentChecked?: boolean;
+    contentMatched?: boolean;
     /** Agent-operation capabilities ("restart"/"terminate") this agent supports. */
     capabilities?: string[];
     steps: AgentStepStatus[];

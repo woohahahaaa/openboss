@@ -58,6 +58,12 @@
       "endMarker": "<!-- [openboss]:end"
     }
   ],
+  "runtimeCache": {
+    "cacheRoot": "$HOME/.workbuddy/plugins/cache/openboss-local/openboss-EYE",
+    "source": "<home>/plugins/marketplaces/openboss-local/plugins/openboss-EYE",
+    "recordFile": "$HOME/.workbuddy/plugins/installed_plugins.json",
+    "recordKey": "plugins.openboss-EYE@openboss-local"
+  },
   "detect": {
     "installedFiles": [
       "$HOME/.workbuddy/plugins/marketplaces/openboss-local/plugins/openboss-EYE/bin/openboss-EYE.js"

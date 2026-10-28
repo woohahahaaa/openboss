@@ -45,6 +45,7 @@ export function composeManifest(base: ManifestSource, overrides: ManifestOverrid
     pluginDir: pickReq(overrides.pluginDir, base.pluginDir, (v) => v),
     homeCandidates: pickOpt(overrides.homeCandidates, base.homeCandidates, (v) => [...v]),
     operations: pickReq(overrides.operations, base.operations, (v) => v.map(cloneOperation)),
+    runtimeCache: pickOpt(overrides.runtimeCache, base.runtimeCache, (v) => ({ ...v })),
     detect,
     restart: pickOpt(overrides.restart, base.restart, (v) => ({ ...v })),
   };

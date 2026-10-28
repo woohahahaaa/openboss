@@ -30,6 +30,18 @@ const MARKETPLACE = "openboss-local";
 /** Installed bundle path relative to the plugin folder. */
 const PLUGIN_BUNDLE = "bin/openboss-EYE.js";
 
+/** WorkBuddy's own plugin cache: the copy the app actually loads. The
+ *  marketplace folder is only the source it imports from, and it imports on
+ *  its own schedule (in practice: almost never), so the installer writes this
+ *  cache itself and repoints installed_plugins.json. */
+const RUNTIME_CACHE_ROOT = `$HOME/.workbuddy/plugins/cache/${MARKETPLACE}/${WORKBUDDY_PLUGIN_ID}`;
+
+/** WorkBuddy's record of which cached version is enabled. */
+const INSTALLED_RECORD = "$HOME/.workbuddy/plugins/installed_plugins.json";
+
+/** Record key inside installed_plugins.json (its value is an entry array). */
+const INSTALLED_RECORD_KEY = `plugins.${WORKBUDDY_PLUGIN_ID}@${MARKETPLACE}`;
+
 /** Regex extracting EYE_VERSION from the installed bundle. */
 const EYE_VERSION_REGEX = 'EYE_VERSION\\s*=\\s*"([^"]+)"';
 
@@ -130,6 +142,18 @@ export const agentManifestOverrides: ManifestSource = {
     ],
     versionRegex: EYE_VERSION_REGEX,
     expectedName: WORKBUDDY_PLUGIN_ID,
+  },
+  // WorkBuddy runs cache/<version>, not the marketplace folder. Without this
+  // block the install stops at the marketplace: detection then reads that same
+  // copy and reports "已是最新" while the app keeps executing the previous
+  // version (2026-10-28 incident: marketplace 0.2.38, cache 0.2.35, no update
+  // prompt). The installer now writes the cache and repoints the record, and
+  // detection reads the recorded version first.
+  runtimeCache: {
+    cacheRoot: RUNTIME_CACHE_ROOT,
+    source: `<home>/plugins/marketplaces/${MARKETPLACE}/plugins/${WORKBUDDY_PLUGIN_ID}`,
+    recordFile: INSTALLED_RECORD,
+    recordKey: INSTALLED_RECORD_KEY,
   },
   // 不声明 restart：统一由安装成功弹窗要求用户自己彻底退出再打开。声明了也
   // 没人能执行——Center 的 RestartDeclared 只认 opencode，写别的名字只会在

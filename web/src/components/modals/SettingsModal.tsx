@@ -595,7 +595,9 @@ function CenterPanel({
                     <>
                         <span className="wg-center-hero-latest">
                             {centerAvailable
-                                ? `检测到新版本 v${updateStatus?.latest ?? ''}`
+                                ? hasPluginUpdates
+                                    ? `检测到新版本 v${updateStatus?.latest ?? ''}，插件有更新`
+                                    : `检测到新版本 v${updateStatus?.latest ?? ''}`
                                 : '插件有更新'}
                         </span>
                         <Button
@@ -612,9 +614,9 @@ function CenterPanel({
             </div>
             {hasPluginUpdates && (
                 <div className="wg-center-plugins">
-                    {`插件待更新：${pendingPlugins
-                        .map(([agent, info]) => `${agentDisplayName(agent)} ${info.installed} → ${info.latest}`)
-                        .join(' · ')}`}
+                    {`插件有更新：${pendingPlugins
+                        .map(([agent]) => agentDisplayName(agent))
+                        .join(' · ')}（点「一键升级」重装）`}
                 </div>
             )}
             {upgrading && <div className="wg-upgrade-msg">{upgradeProgressText}</div>}

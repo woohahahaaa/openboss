@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"path/filepath"
 	"strings"
 
 	"github.com/woohahahaaa/wogo/center/internal/codexhooks"
@@ -83,6 +84,17 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 					entry["path"] = op.PathAbs
 				}
 				steps = append(steps, entry)
+			}
+			// Runtime-cache hosts finish with a step that is not an operation:
+			// the payload must also land in the host's own cache and its
+			// install record must point there, otherwise the host keeps
+			// running the previous version after the marketplace update.
+			if plan.Runtime != nil {
+				steps = append(steps, map[string]any{
+					"op":   "runtimeCache",
+					"path": filepath.Join(plan.Runtime.CacheRoot, plan.Manifest.Version),
+					"done": installer.RuntimeCacheApplied(plan),
+				})
 			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{

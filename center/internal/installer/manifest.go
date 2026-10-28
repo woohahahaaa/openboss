@@ -50,6 +50,15 @@ type Manifest struct {
 	// Uninstall is the optional explicit uninstall action list. When
 	// present it replaces the default reversed-install uninstall plan.
 	Uninstall []Operation `json:"uninstall,omitempty"`
+	// RuntimeCache, when present, describes the host's own plugin cache: the
+	// copy the host actually loads, plus the JSON record that points at it.
+	// Hosts such as WorkBuddy never re-import a changed marketplace folder on
+	// their own, so an install that stops at the marketplace leaves the old
+	// version running while detection — reading that same marketplace copy —
+	// keeps reporting "up to date". Declaring the cache lets the installer
+	// land the new version where the host really reads it and lets detection
+	// judge the version that is actually in effect.
+	RuntimeCache *RuntimeCacheSpec `json:"runtimeCache,omitempty"`
 	// Detect describes how center reports the plugin's install state.
 	Detect DetectSpec `json:"detect"`
 	// Restart optionally names a process to restart after install.
@@ -129,6 +138,32 @@ type RestartSpec struct {
 	Process string `json:"process"`
 }
 
+// RuntimeCacheSpec is the host's runtime plugin cache (manifest.go
+// Manifest.runtimeCache). Paths support the same expansions as operations
+// ($HOME, ~, <home>).
+type RuntimeCacheSpec struct {
+	// CacheRoot is the directory holding one subfolder per installed version
+	// (e.g. ~/.workbuddy/plugins/cache/openboss-local/openboss-EYE).
+	CacheRoot string `json:"cacheRoot"`
+	// Source is the folder copied into <CacheRoot>/<version> once the install
+	// operations have landed (usually the marketplace plugin folder).
+	Source string `json:"source"`
+	// RecordFile is the host's JSON install record. Missing file or key is
+	// created on install and ignored for detection.
+	RecordFile string `json:"recordFile,omitempty"`
+	// RecordKey is the dotted key whose value is the record entry array
+	// (e.g. "plugins.openboss-EYE@openboss-local").
+	RecordKey string `json:"recordKey,omitempty"`
+}
+
+// RuntimePlan is the expanded form of RuntimeCacheSpec.
+type RuntimePlan struct {
+	CacheRoot  string
+	Source     string
+	RecordFile string
+	RecordKey  string
+}
+
 // Plan is the resolved, ready-to-apply form of a Manifest: every path has been
 // expanded against the runtime environment.
 type Plan struct {
@@ -155,6 +190,10 @@ type Plan struct {
 	// tool-guide.md always matches the current ToolGuideText config.
 	// Required when any op is toolGuide.
 	GuideFetcher func() (string, error)
+	// Runtime is the expanded runtime-cache target (nil when the manifest
+	// declares no runtimeCache). ApplyManifest mirrors the payload into it
+	// and updates the host's install record after the operations succeed.
+	Runtime *RuntimePlan
 }
 
 // BodyFetcher returns the agent-md body text for the named agent. It is
@@ -524,7 +563,43 @@ func BuildPlan(in DetectInput, agent, version string) (*Plan, error) {
 		}
 		plan.Ops = append(plan.Ops, exec)
 	}
+	if m.RuntimeCache != nil {
+		rt, err := expandRuntimeCache(in, home, m.RuntimeCache)
+		if err != nil {
+			return nil, err
+		}
+		plan.Runtime = rt
+	}
 	return plan, nil
+}
+
+// expandRuntimeCache resolves the manifest's runtime-cache paths against the
+// install environment. A declared block with no cacheRoot is a manifest bug,
+// so it fails loudly instead of silently skipping the cache step.
+func expandRuntimeCache(in DetectInput, home string, spec *RuntimeCacheSpec) (*RuntimePlan, error) {
+	root, err := expandPath(in, spec.CacheRoot, home)
+	if err != nil {
+		return nil, fmt.Errorf("installer: runtimeCache cacheRoot %q: %w", spec.CacheRoot, err)
+	}
+	if spec.CacheRoot == "" {
+		return nil, fmt.Errorf("installer: runtimeCache: missing cacheRoot")
+	}
+	rt := &RuntimePlan{CacheRoot: root, RecordKey: spec.RecordKey}
+	if spec.Source != "" {
+		src, err := expandPath(in, spec.Source, home)
+		if err != nil {
+			return nil, fmt.Errorf("installer: runtimeCache source %q: %w", spec.Source, err)
+		}
+		rt.Source = src
+	}
+	if spec.RecordFile != "" {
+		rec, err := expandPath(in, spec.RecordFile, home)
+		if err != nil {
+			return nil, fmt.Errorf("installer: runtimeCache recordFile %q: %w", spec.RecordFile, err)
+		}
+		rt.RecordFile = rec
+	}
+	return rt, nil
 }
 
 // resolveHome returns the first existing home candidate, or the preferred
@@ -644,26 +719,36 @@ func checkInstalledManifest(in DetectInput, dir string, m *Manifest) (Installed,
 	if !inst.Found {
 		return inst, nil
 	}
-	for _, f := range m.Detect.VersionFiles {
-		p, err := expandPath(in, f, "")
-		if err != nil {
-			continue
-		}
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
-			src, err := readManifestFileCapped(p)
+	// Runtime-cache hosts (WorkBuddy): the version in effect is the one the
+	// host's install record points at, not the marketplace copy the installer
+	// just wrote. Reading the record first keeps a half-applied upgrade
+	// visible as "update available" instead of "up to date".
+	home := resolveHome(in, m.HomeCandidates)
+	if m.RuntimeCache != nil {
+		inst.Version = runtimeCacheInstalledVersion(in, home, m.RuntimeCache)
+	}
+	if inst.Version == "" {
+		for _, f := range m.Detect.VersionFiles {
+			p, err := expandPath(in, f, "")
 			if err != nil {
 				continue
 			}
-			if m.Detect.VersionRegex != "" {
-				re, err := regexp.Compile(m.Detect.VersionRegex)
+			if info, err := os.Stat(p); err == nil && !info.IsDir() {
+				src, err := readManifestFileCapped(p)
 				if err != nil {
-					return inst, fmt.Errorf("installer: bad versionRegex for %s: %w", m.Agent, err)
+					continue
 				}
-				if match := re.FindSubmatch(src); len(match) >= 2 {
-					inst.Version = string(match[1])
+				if m.Detect.VersionRegex != "" {
+					re, err := regexp.Compile(m.Detect.VersionRegex)
+					if err != nil {
+						return inst, fmt.Errorf("installer: bad versionRegex for %s: %w", m.Agent, err)
+					}
+					if match := re.FindSubmatch(src); len(match) >= 2 {
+						inst.Version = string(match[1])
+					}
 				}
+				break
 			}
-			break
 		}
 	}
 	// 内容一致性比对（用户规则，2026-09-05）：文件存在 ≠ 与存档一致。以安装

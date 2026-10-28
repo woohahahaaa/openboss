@@ -101,6 +101,12 @@ func ApplyManifest(plan *Plan) error {
 			return fmt.Errorf("installer: unhandled op %q", op.Op)
 		}
 	}
+	// Finish on hosts that run their own copy of the plugin: without this the
+	// marketplace update stays invisible and the host keeps loading the old
+	// version (WorkBuddy only re-imports on its own schedule, if ever).
+	if err := applyRuntimeCache(plan); err != nil {
+		return err
+	}
 	return nil
 }
 

@@ -91,6 +91,22 @@ export interface RestartSpec {
   process: string;
 }
 
+/** Host runtime plugin cache (manifest.go RuntimeCacheSpec). Some hosts copy
+ *  the marketplace plugin into their own versioned cache and load that copy;
+ *  an install that stops at the marketplace leaves the old version running,
+ *  so the installer must also write the cache and repoint the host record. */
+export interface RuntimeCacheSpec {
+  /** Directory holding one subfolder per installed version. */
+  cacheRoot: string;
+  /** Folder mirrored into cacheRoot/<version> after the operations land. */
+  source: string;
+  /** Host JSON install record (created when missing). */
+  recordFile?: string;
+  /** Dotted key of the record entry array, e.g.
+   *  "plugins.openboss-EYE@openboss-local". */
+  recordKey?: string;
+}
+
 /** Manifest-driven EYE plugin installation (manifest.go Manifest). Lives at
  *  _legacy/<agent>/manifest.json (or EYE/<agent>/manifest.json) and is the
  *  single source of truth for that agent's plugin. */
@@ -106,6 +122,8 @@ export interface Manifest {
   homeCandidates?: string[];
   /** Ordered install action list. */
   operations: Operation[];
+  /** Host runtime cache the payload must also reach (optional). */
+  runtimeCache?: RuntimeCacheSpec;
   /** Install-state detection rules. */
   detect: DetectSpec;
   /** Optional process to restart after install. */
@@ -128,6 +146,7 @@ export type ManifestOverrides = Partial<{
   pluginDir: string;
   homeCandidates: string[];
   operations: Operation[];
+  runtimeCache: RuntimeCacheSpec;
   detect: Partial<DetectSpec>;
   restart: RestartSpec;
 }>;

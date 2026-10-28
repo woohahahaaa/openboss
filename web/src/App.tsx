@@ -114,7 +114,11 @@ function AppInner() {
     // 系统设置入口提示；检查与一键升级都在设置 → OpenBoss Center 面板里。
     const { status: updateStatus } = useUpdateStatus(120_000);
     const { updates: eyeUpdates } = useEyeUpdates(agents.map((a) => a.name));
-    const updateAvailable = Boolean(updateStatus?.available) || Object.keys(eyeUpdates).length > 0;
+    // 插件是否落后：判断标准是「宿主实际加载的版本 ≠ 库内版本」（服务端读宿主的
+    // 安装记录/运行缓存），所以只更新了 marketplace、运行缓存还是旧版的情况也会
+    // 报出来。文案统一说「插件有更新」，不暴露版本号。
+    const pluginUpdateAvailable = Object.keys(eyeUpdates).length > 0;
+    const updateAvailable = Boolean(updateStatus?.available) || pluginUpdateAvailable;
     const connected = !error;
 
     // Migration: users who already have agents before this flag existed
@@ -335,6 +339,7 @@ const handleSelectAgent = (info: AgentInfo) => {
                     }}
                     onMdChecked={() => refresh()}
                     updateAvailable={updateAvailable}
+                    pluginUpdateAvailable={pluginUpdateAvailable}
                     statusDisplay={statusDisplay}
                 />
                 )
