@@ -35,7 +35,14 @@ func runtimeCacheInstalledVersion(in DetectInput, home string, spec *RuntimeCach
 			if doc, err := readJSONFile(path); err == nil {
 				if entries, ok := runtimeRecordEntries(doc, spec.RecordKey); ok {
 					for _, entry := range entries {
-						if v, ok := entry["version"].(string); ok && v != "" {
+						v, _ := entry["version"].(string)
+						if v == "" {
+							continue
+						}
+						// The record is only trustworthy while the directory it
+						// names is still there: a hand-deleted cache would
+						// otherwise keep reporting the old version forever.
+						if p, _ := entry["installPath"].(string); p == "" || dirExists(p) {
 							return v
 						}
 					}
@@ -79,6 +86,73 @@ func highestCachedVersion(root string) string {
 
 func looksLikeVersion(v string) bool {
 	return versionStrRe.MatchString(v)
+}
+
+func dirExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// removeRuntimeCache undoes applyRuntimeCache: the cached version directory is
+// removed and the host record entry is dropped, leaving the host with nothing
+// to load. A missing directory or record is not an error (uninstall must be
+// repeatable).
+func removeRuntimeCache(plan *UninstallPlan) error {
+	rt := plan.Runtime
+	if rt == nil {
+		return nil
+	}
+	version := plan.Manifest.Version
+	if version != "" {
+		if err := os.RemoveAll(filepath.Join(rt.CacheRoot, version)); err != nil {
+			return fmt.Errorf("installer: runtimeCache remove %s: %w", filepath.Join(rt.CacheRoot, version), err)
+		}
+	}
+	if rt.RecordFile == "" || rt.RecordKey == "" {
+		return nil
+	}
+	doc, err := readJSONFile(rt.RecordFile)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if err := deleteRuntimeRecord(doc, rt.RecordKey); err != nil {
+		return err
+	}
+	return writeJSONFile(rt.RecordFile, doc)
+}
+
+// deleteRuntimeRecord removes the record key, and its now-empty parent chain,
+// so installed_plugins.json does not keep a dangling entry for an uninstalled
+// plugin.
+func deleteRuntimeRecord(doc map[string]any, recordKey string) error {
+	segments := strings.Split(recordKey, ".")
+	if len(segments) == 0 {
+		return fmt.Errorf("empty record key")
+	}
+	parents := make([]map[string]any, 0, len(segments))
+	cur := doc
+	for _, seg := range segments[:len(segments)-1] {
+		next, ok := cur[seg].(map[string]any)
+		if !ok {
+			return nil // nothing recorded
+		}
+		parents = append(parents, cur)
+		cur = next
+	}
+	delete(cur, segments[len(segments)-1])
+	// Prune empty ancestors bottom-up (plugins: {}, which hosts tolerate).
+	for i := len(parents) - 1; i >= 0; i-- {
+		if len(cur) != 0 {
+			break
+		}
+		parent := parents[i]
+		delete(parent, segments[i])
+		cur = parent
+	}
+	return nil
 }
 
 // RuntimeCacheApplied reports whether the install already finished for a

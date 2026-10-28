@@ -722,10 +722,17 @@ func checkInstalledManifest(in DetectInput, dir string, m *Manifest) (Installed,
 	// Runtime-cache hosts (WorkBuddy): the version in effect is the one the
 	// host's install record points at, not the marketplace copy the installer
 	// just wrote. Reading the record first keeps a half-applied upgrade
-	// visible as "update available" instead of "up to date".
+	// visible as "update available" instead of "up to date". A marketplace
+	// copy with no runtime entry at all means the host never loaded the
+	// plugin, so the install is reported as missing (the wizard offers to
+	// install instead of claiming 已是最新).
 	home := resolveHome(in, m.HomeCandidates)
 	if m.RuntimeCache != nil {
 		inst.Version = runtimeCacheInstalledVersion(in, home, m.RuntimeCache)
+		if inst.Version == "" {
+			inst.Found = false
+			return inst, nil
+		}
 	}
 	if inst.Version == "" {
 		for _, f := range m.Detect.VersionFiles {

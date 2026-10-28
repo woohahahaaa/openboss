@@ -68,6 +68,10 @@ type UninstallPlan struct {
 	// Explicit reports whether the plan came from a declared uninstall list
 	// rather than reversed install ops.
 	Explicit bool
+	// Runtime is the host runtime cache to clean up (nil when the manifest
+	// declares none). Uninstall removes the cached version and its record
+	// entry so an uninstall leaves no loadable residue behind.
+	Runtime *RuntimePlan
 }
 
 // UninstallOps returns the uninstall operations for a manifest: the declared
@@ -119,6 +123,13 @@ func buildUninstallPlanFromManifest(m *Manifest, manifestDir string, in DetectIn
 		Agent:       m.Agent,
 		Manifest:    m,
 		ManifestDir: manifestDir,
+	}
+	if m.RuntimeCache != nil {
+		rt, err := expandRuntimeCache(in, home, m.RuntimeCache)
+		if err != nil {
+			return nil, err
+		}
+		plan.Runtime = rt
 	}
 	ops := UninstallOps(m)
 	plan.Explicit = len(m.Uninstall) > 0
@@ -302,7 +313,7 @@ func atomicWriteFile(path string, data []byte, mode os.FileMode) error {
 // backup directory ("" when nothing was mutated) so callers can tell the user
 // where their pre-uninstall state lives.
 func ApplyUninstall(plan *UninstallPlan) (backupDir string, err error) {
-	if len(plan.Ops) == 0 {
+	if len(plan.Ops) == 0 && plan.Runtime == nil {
 		return "", nil
 	}
 	backupDir = uninstallBackupDir(plan.Agent)
@@ -310,6 +321,11 @@ func ApplyUninstall(plan *UninstallPlan) (backupDir string, err error) {
 		if err := uninstallRun(op, backupDir); err != nil {
 			return backupDir, err
 		}
+	}
+	// Host runtime cache: drop the cached payload and its record entry, or the
+	// host would still be able to load the plugin after uninstall.
+	if err := removeRuntimeCache(plan); err != nil {
+		return backupDir, err
 	}
 	// Drop the backup directory when nothing was actually written to it.
 	if fi, statErr := os.Stat(backupDir); statErr == nil && fi.IsDir() {

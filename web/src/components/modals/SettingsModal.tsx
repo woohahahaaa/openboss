@@ -457,14 +457,17 @@ function CenterPanel({
         showNotice(`已是最新版本 v${snap.current}（插件也是最新）`, 'ok');
     };
 
-    /** 重装所有「已安装版本 ≠ 库内版本」的插件；返回失败条目（显示名 + 原因）。 */
+    /** 重装所有「宿主实际加载的版本 ≠ 库内版本」的插件；返回失败条目
+     *  （显示名 + 原因）。判据与 useEyeUpdates 一致：版本不同，或版本相同但
+     *  内容对不上（同样是落后，不能漏装）。 */
     const installOutdatedPlugins = async (): Promise<string[]> => {
         const failed: string[] = [];
         for (const agent of agents) {
             const st = await fetchAgentStatus(agent);
             const installed = st?.version ?? '';
             const latest = st?.archiveVersion ?? '';
-            if (!installed || !latest || installed === latest) continue;
+            const bytesDiffer = st?.contentChecked === true && st?.contentMatched === false;
+            if (!installed || !latest || (installed === latest && !bytesDiffer)) continue;
             const res = await installPlugin(agent, 'auto');
             if (!res.ok) failed.push(`${agentDisplayName(agent)}：${res.message}`);
         }

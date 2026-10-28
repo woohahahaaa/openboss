@@ -9,12 +9,15 @@ export interface EyeUpdateInfo {
 }
 
 /**
- * 轮询每个 agent 的插件安装状态，找出「已安装版本 ≠ 库内版本」的 eye。
+ * 轮询每个 agent 的插件安装状态，找出「宿主实际加载的版本 ≠ 库内版本」的 eye。
  * 数据来自 /api/agent/status 的 version / archiveVersion（与安装器同一套检测
- * 逻辑），两端都读不到版本时不标（无法比较）。
+ * 逻辑）。version 是宿主真正加载的那份：manifest 声明了 runtimeCache 的宿主
+ * （WorkBuddy）读它的安装记录/运行缓存，而不是安装器刚写过的 marketplace 副本，
+ * 所以「只更新了 marketplace、运行缓存还是旧版」也会被识别为有更新。两端都读
+ * 不到版本时不标（无法比较）；版本相同但内容对不上同样算有更新。
  *
- * 提示只在系统设置 → OpenBoss Center 面板里出现（和 Center 自升级合并成一个
- * 「一键升级」入口），侧边栏不再单独标插件更新。
+ * 提示文案统一为「插件有更新」，不暴露版本号；入口与 Center 自升级合并成一个
+ * 「一键升级」（侧边栏底部 + 设置 → OpenBoss Center 面板）。
  */
 export function useEyeUpdates(agents: string[], intervalMs = 60_000) {
     const [updates, setUpdates] = useState<Record<string, EyeUpdateInfo>>({});
@@ -32,7 +35,11 @@ export function useEyeUpdates(agents: string[], intervalMs = 60_000) {
                 const st = await fetchAgentStatus(agent);
                 const installed = st?.version ?? '';
                 const latest = st?.archiveVersion ?? '';
-                const info = installed && latest && installed !== latest ? { installed, latest } : null;
+                const bytesDiffer = st?.contentChecked === true && st?.contentMatched === false;
+                const info =
+                    installed && latest && (installed !== latest || bytesDiffer)
+                        ? { installed, latest }
+                        : null;
                 return [agent, info] as const;
             }),
         );

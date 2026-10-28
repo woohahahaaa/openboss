@@ -156,6 +156,27 @@ func TestRuntimeCacheDetectionFallsBackToCacheDirs(t *testing.T) {
 	}
 }
 
+// TestRuntimeCacheMissingMeansNotInstalled pins the other half of the
+// detection contract: a marketplace copy with nothing in the runtime cache is
+// not an install, so the wizard must offer to install instead of reporting the
+// archive version as up to date.
+func TestRuntimeCacheMissingMeansNotInstalled(t *testing.T) {
+	f := newRuntimeFixture(t)
+	if err := os.Remove(f.recordFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(f.cacheRoot); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := CheckInstalled(f.in, "wb", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.Found {
+		t.Fatalf("Found = true with an empty runtime cache (version %q)", inst.Version)
+	}
+}
+
 // TestApplyManifestReconcilesRuntimeCache pins the missing install step: after
 // the marketplace ops land, the payload must also reach cache/<version> and the
 // host record must point there — otherwise the host keeps running the old copy
