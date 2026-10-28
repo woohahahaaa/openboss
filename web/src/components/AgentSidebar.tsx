@@ -9,7 +9,6 @@ import { InstallAgentModal } from '@/components/modals/InstallAgentModal';
 import { AgentMdStatusModal } from '@/components/modals/AgentMdStatusModal';
 import { Button } from '@/components/Button';
 import { checkAgentMd } from '@/lib/api';
-import type { EyeUpdateInfo } from '@/lib/eye-update';
 import { agentDisplayName } from '@/lib/agentNames';
 
 interface AgentSidebarProps {
@@ -25,12 +24,6 @@ interface AgentSidebarProps {
      *  parent can refresh /api/state once the ack lands (the modal opened
      *  on click otherwise sits on a stale "no content" snapshot). */
     onMdChecked?: (agent: string) => void;
-    /** True when the version check found a newer release; renders the small
-     *  "检测到新版本" note on the settings entry. */
-    updateAvailable?: boolean;
-    /** Per-agent EYE plugin update info: 已安装版本 ≠ 库内版本 → 该 agent 行
-     *  右侧显示「插件有更新」小标（数据来自 useEyeUpdates 轮询）。 */
-    eyeUpdates?: Record<string, EyeUpdateInfo>;
     /** 特殊 state 标记：会话计数（working）的判定清单（缺省走默认）。 */
     statusDisplay?: StatusDisplayConfig;
 }
@@ -51,8 +44,6 @@ export function AgentSidebar({
     onToggleAgent,
     onInstalled,
     onMdChecked,
-    updateAvailable,
-    eyeUpdates,
     statusDisplay,
 }: AgentSidebarProps) {
     const [open, setOpen] = useState<string | null>(expandedAgent);
@@ -120,48 +111,30 @@ export function AgentSidebar({
                                             <ChevronRightIcon className="size-3.5" />
                                         </span>
                                         <span className="wg-agent-name">{agentDisplayName(agent.name)}</span>
-                                        {eyeUpdates?.[agent.name] ? (
-                                            <button
-                                                type="button"
-                                                className="wg-agent-update-btn"
-                                                title={`EYE 插件有更新：本机已安装 ${eyeUpdates[agent.name].installed}，库内 ${eyeUpdates[agent.name].latest}（点击安装/更新）`}
-                                                onClick={(e) => {
-                                                    // Don't toggle the agent row.
+                                        <span className="wg-agent-count">
+                                            {agent.groups.length || agent.processes.length}
+                                        </span>
+                                        <span
+                                            className="wg-agent-settings"
+                                            role="button"
+                                            tabIndex={0}
+                                            aria-label={`设置 ${agentDisplayName(agent.name)} 插件`}
+                                            title="插件管理"
+                                            onClick={(e) => {
+                                                // Don't toggle the agent row.
+                                                e.stopPropagation();
+                                                setSettingsAgent(agent.name);
+                                            }}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter' || e.key === ' ') {
+                                                    e.preventDefault();
                                                     e.stopPropagation();
-                                                    setInstallAgent(agent.name);
-                                                    setInstallOpen(true);
-                                                }}
-                                            >
-                                                插件有更新
-                                            </button>
-                                        ) : (
-                                            <>
-                                                <span className="wg-agent-count">
-                                                    {agent.groups.length || agent.processes.length}
-                                                </span>
-                                                <span
-                                                    className="wg-agent-settings"
-                                                    role="button"
-                                                    tabIndex={0}
-                                                    aria-label={`设置 ${agentDisplayName(agent.name)} 插件`}
-                                                    title="插件管理"
-                                                    onClick={(e) => {
-                                                        // Don't toggle the agent row.
-                                                        e.stopPropagation();
-                                                        setSettingsAgent(agent.name);
-                                                    }}
-                                                    onKeyDown={(e) => {
-                                                        if (e.key === 'Enter' || e.key === ' ') {
-                                                            e.preventDefault();
-                                                            e.stopPropagation();
-                                                            setSettingsAgent(agent.name);
-                                                        }
-                                                    }}
-                                                >
-                                                    <SettingsIcon className="size-4" />
-                                                </span>
-                                            </>
-                                        )}
+                                                    setSettingsAgent(agent.name);
+                                                }
+                                            }}
+                                        >
+                                            <SettingsIcon className="size-4" />
+                                        </span>
                                     </div>
                                     {isOpen && (
                                         <div className="wg-agent-procs">
@@ -261,7 +234,6 @@ export function AgentSidebar({
                 <div className="wg-sidebar-link" onClick={onOpenSettings}>
                     <SettingsIcon size={15} strokeWidth={2} />
                     系统设置
-                    {updateAvailable && <span className="wg-update-tag">检测到新版本</span>}
                 </div>
             </div>
 

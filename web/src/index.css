@@ -305,33 +305,6 @@
 .wg-sidebar-link:hover {
     background: var(--sidebar-accent);
 }
-/* "检测可更新" note on the settings entry — right-aligned green text
-   (no pill, no red). */
-.wg-update-tag {
-    margin-left: auto;
-    font-size: 11px;
-    line-height: 1;
-    white-space: nowrap;
-    color: var(--success, #22c55e);
-}
-/* 侧边栏 agent 行的「插件有更新」按钮：有更新时替代右侧计数与设置齿轮，
-   点击直达该 agent 的插件安装弹窗。 */
-.wg-agent-update-btn {
-    flex-shrink: 0;
-    border: 1px solid var(--border);
-    padding: 1px 4px;
-    background: var(--muted);
-    color: var(--muted-foreground);
-    font-size: 11px;
-    line-height: 1.4;
-    white-space: nowrap;
-    cursor: pointer;
-    transition: background 120ms ease;
-}
-.wg-agent-update-btn:hover {
-    background: var(--sidebar-accent);
-    color: var(--foreground);
-}
 .wg-sidebar-version {
     color: var(--muted-foreground);
     font-size: 12px;
@@ -928,6 +901,12 @@
     text-transform: uppercase;
     color: var(--muted-foreground);
     padding: 7px 0;
+}
+/* Center panel: 插件待更新的明细行（版本对比），提示只在设置里，侧边栏不再标。 */
+.wg-center-plugins {
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--success, #22c55e);
 }
 /* Center panel: hero header, then grouped full-width rows. */
 .wg-center-hero {

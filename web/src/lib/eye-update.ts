@@ -9,10 +9,12 @@ export interface EyeUpdateInfo {
 }
 
 /**
- * 轮询每个 agent 的插件安装状态，找出「已安装版本 ≠ 库内版本」的 eye：
- * 侧边栏在对应 agent 行右侧给「插件有更新」按钮（点击直达该 agent 的安装
- * 弹窗）。数据来自 /api/agent/status 的 version / archiveVersion（与安装器
- * 同一套检测逻辑），两端都读不到版本时不标（无法比较）。
+ * 轮询每个 agent 的插件安装状态，找出「已安装版本 ≠ 库内版本」的 eye。
+ * 数据来自 /api/agent/status 的 version / archiveVersion（与安装器同一套检测
+ * 逻辑），两端都读不到版本时不标（无法比较）。
+ *
+ * 提示只在系统设置 → OpenBoss Center 面板里出现（和 Center 自升级合并成一个
+ * 「一键升级」入口），侧边栏不再单独标插件更新。
  */
 export function useEyeUpdates(agents: string[], intervalMs = 60_000) {
     const [updates, setUpdates] = useState<Record<string, EyeUpdateInfo>>({});
@@ -33,10 +35,12 @@ export function useEyeUpdates(agents: string[], intervalMs = 60_000) {
             }),
         );
         // 并发刷新只认最后一次（key 变化/手动刷新交错时防止旧结果覆盖新结果）。
-        if (my !== seq.current) return;
-        setUpdates(
-            Object.fromEntries(entries.filter(([, info]) => info)) as Record<string, EyeUpdateInfo>,
-        );
+        if (my !== seq.current) return updates;
+        const next = Object.fromEntries(
+            entries.filter(([, info]) => info),
+        ) as Record<string, EyeUpdateInfo>;
+        setUpdates(next);
+        return next;
     }, [key]);
     useEffect(() => {
         void refresh();

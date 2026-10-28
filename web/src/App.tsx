@@ -30,8 +30,6 @@ import {
     snapshotForState,
 } from '@/lib/center';
 import { MonitorProvider } from '@/lib/monitor';
-import { useUpdateStatus } from '@/lib/update';
-import { useEyeUpdates } from '@/lib/eye-update';
 import { useIsMobile } from '@/lib/mobile';
 import type { ProcessSummary, AgentInfo, EyeSessionSummary, SheetNode } from '@/lib/types';
 import { agentLampColor, hostLabel, resolveStatusDisplay, sessionCensus } from '@/lib/types';
@@ -91,8 +89,7 @@ function AppInner() {
     const nowSecs = freezeAtSecs ?? liveSecs;
     const { selection, select } = useSelection(state);
     const { push, dismiss: dismissNotification, clear: clearNotification, active: systemNotification, history } = useNotifications();
-    // 版本检查结果的轮询：侧边栏"检测可更新"小标和设置页共用后端状态。
-    const { status: updateStatus } = useUpdateStatus(120_000);
+    // 版本检查（Center + 插件）都在系统设置的 Center 面板里做，侧边栏不再提示。
     const [modal, setModal] = useState<ModalKind>(null);
     const [eyePanelOpen, setEyePanelOpen] = useState(false);
     const [pendingProcess, setPendingProcess] = useState<ProcessSummary | null>(null);
@@ -112,8 +109,6 @@ function AppInner() {
     // 特殊 state 标记：进度段/静默倒计时/计数按判定清单（随 /api/state 每秒
     // 轮询更新，改设置即时生效）；状态灯取全部会话状态色的平均色。
     const statusDisplay = useMemo(() => resolveStatusDisplay(state), [state]);
-    // 侧边栏「插件有更新」：轮询每个 eye 的已安装版本 vs 库内版本。
-    const { updates: eyeUpdates, refresh: refreshEyeUpdates } = useEyeUpdates(agents.map((a) => a.name));
     const connected = !error;
 
     // Migration: users who already have agents before this flag existed
@@ -331,11 +326,8 @@ const handleSelectAgent = (info: AgentInfo) => {
                     onToggleAgent={handleToggleAgent}
                     onInstalled={() => {
                         refresh();
-                        void refreshEyeUpdates();
                     }}
                     onMdChecked={() => refresh()}
-                    updateAvailable={Boolean(updateStatus?.available)}
-                    eyeUpdates={eyeUpdates}
                     statusDisplay={statusDisplay}
                 />
                 )
@@ -462,7 +454,11 @@ const handleSelectAgent = (info: AgentInfo) => {
             </div>
 
             {modal === 'settings' && (
-                <SettingsModal state={state} onClose={() => setModal(null)} />
+                <SettingsModal
+                    state={state}
+                    onClose={() => setModal(null)}
+                    onPluginsUpdated={() => refresh()}
+                />
             )}
             {modal === 'notifications' && (
                 <NotificationsModal items={history} onClose={() => setModal(null)} />

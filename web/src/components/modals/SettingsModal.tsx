@@ -27,9 +27,16 @@ import { LongPressButton } from '@/components/LongPressButton';
 import { PairingModePanel } from '@/components/modals/PairingModePanel';
 import { PluginTestPanel } from '@/components/modals/PluginTestPanel';
 import { listAgents } from '@/lib/center';
-import { fetchAgentCatalog, type AgentCatalogEntry } from '@/lib/api';
+import {
+    fetchAgentCatalog,
+    fetchAgentStatus,
+    installPlugin,
+    type AgentCatalogEntry,
+} from '@/lib/api';
 import { openExternalPage } from '@/lib/externalPage';
 import { useUpdateStatus } from '@/lib/update';
+import { useEyeUpdates } from '@/lib/eye-update';
+import { agentDisplayName } from '@/lib/agentNames';
 
 type Tab = 'center' | 'prompt' | 'specialStates' | 'pairing' | 'pluginTest';
 
@@ -252,9 +259,11 @@ function renderHighlighted(text: string, commands: CommandToken[]): React.ReactN
 interface SettingsModalProps {
     state: CenterState | null;
     onClose: () => void;
+    /** Fired after a bulk plugin reinstall so the caller can refresh /api/state. */
+    onPluginsUpdated?: () => void;
 }
 
-export function SettingsModal({ state, onClose }: SettingsModalProps) {
+export function SettingsModal({ state, onClose, onPluginsUpdated }: SettingsModalProps) {
     const [tab, setTab] = useState<Tab>('center');
     const [restarting, setRestarting] = useState(false);
     const [restartChoice, setRestartChoice] = useState(false);
@@ -312,6 +321,8 @@ export function SettingsModal({ state, onClose }: SettingsModalProps) {
                     <div className="wg-modal-nav-pane">
                         {tab === 'center' && (
                             <CenterPanel
+                                agents={listAgents(state).map((a) => a.name)}
+                                onPluginsUpdated={onPluginsUpdated}
                                 onRestart={() => setRestartChoice(true)}
                                 restarting={restarting}
                             />
@@ -371,9 +382,14 @@ function fmtMB(bytes: number): string {
 }
 
 function CenterPanel({
+    agents,
+    onPluginsUpdated,
     onRestart,
     restarting,
 }: {
+    /** 侧边栏里所有 agent 的名字：Center 升级后要按这份清单核对插件版本。 */
+    agents: string[];
+    onPluginsUpdated?: () => void;
     onRestart: () => void;
     restarting: boolean;
 }) {
@@ -381,8 +397,13 @@ function CenterPanel({
     const { enabled: monitorEnabled, busy: monitorBusy, setEnabled: setMonitorEnabledState } = useMonitor();
     const { push } = useNotifications();
     // 版本检查 + 升级：面板打开期间 15s 刷一次，点升级后轮询等待新版本起来。
+    // Center 自升级和插件重装合成同一处入口：侧边栏不再提示插件更新。
     const { status: updateStatus, refresh: refreshUpdate, check: checkUpdate, apply: applyUpdateAction } =
         useUpdateStatus(15_000);
+    const { updates: eyeUpdates, refresh: refreshEyeUpdates } = useEyeUpdates(agents);
+    const pendingPlugins = useMemo(() => Object.entries(eyeUpdates), [eyeUpdates]);
+    const hasPluginUpdates = pendingPlugins.length > 0;
+    const centerAvailable = Boolean(updateStatus?.available);
     const [checkBusy, setCheckBusy] = useState(false);
     const [upgradeConfirm, setUpgradeConfirm] = useState(false);
     const [upgrading, setUpgrading] = useState(false);
@@ -420,7 +441,8 @@ function CenterPanel({
     const handleCheckUpdate = async () => {
         if (checkBusy || upgrading || updateStatus?.checking) return;
         setCheckBusy(true);
-        const snap = await checkUpdate();
+        // Center 与插件一起查：一处提示、一个按钮。
+        const [snap, pluginUpdates] = await Promise.all([checkUpdate(), refreshEyeUpdates()]);
         setCheckBusy(false);
         if (!snap) {
             showNotice('检查更新失败：网络不可达', 'error');
@@ -430,13 +452,42 @@ function CenterPanel({
             // 自动检查刚好在跑：结果稍后由轮询带回来。
             return;
         }
-        if (snap.available) return; // 横幅会出现，用户接着点"升级"
-        showNotice(`已是最新版本 v${snap.current}`, 'ok');
+        const pluginsOutdated = Object.keys(pluginUpdates ?? {}).length > 0;
+        if (snap.available || pluginsOutdated) return; // 横幅会出现，用户接着点"一键升级"
+        showNotice(`已是最新版本 v${snap.current}（插件也是最新）`, 'ok');
+    };
+
+    /** 重装所有「已安装版本 ≠ 库内版本」的插件；返回失败条目（显示名 + 原因）。 */
+    const installOutdatedPlugins = async (): Promise<string[]> => {
+        const failed: string[] = [];
+        for (const agent of agents) {
+            const st = await fetchAgentStatus(agent);
+            const installed = st?.version ?? '';
+            const latest = st?.archiveVersion ?? '';
+            if (!installed || !latest || installed === latest) continue;
+            const res = await installPlugin(agent, 'auto');
+            if (!res.ok) failed.push(`${agentDisplayName(agent)}：${res.message}`);
+        }
+        return failed;
     };
 
     const startUpgrade = async () => {
+        if (upgrading) return;
         const target = updateStatus?.latest;
-        if (!target || upgrading) return;
+        if (!centerAvailable) {
+            // 只有插件落后：Center 不用重启，装完刷新一下清单即可。
+            setUpgrading(true);
+            setUpgradeConfirm(false);
+            setNotice(null);
+            const failed = await installOutdatedPlugins();
+            await refreshEyeUpdates();
+            setUpgrading(false);
+            onPluginsUpdated?.();
+            if (failed.length === 0) showNotice('插件已更新到库内最新版本', 'ok');
+            else showNotice(`插件更新失败：${failed.join('；')}`, 'error');
+            return;
+        }
+        if (!target) return;
         setUpgrading(true);
         setUpgradeConfirm(false);
         setNotice(null);
@@ -473,6 +524,9 @@ function CenterPanel({
                 setProgress({ done, total: snap.downloadTotal ?? 0 });
             }
             if (snap?.current === target) {
+                // 新 Center 已经起来，EYE 库也是新的：按新库核对并重装落后的
+                // 插件，然后刷新页面（失败的插件会留在面板里下次再点）。
+                await installOutdatedPlugins();
                 window.location.reload();
                 return;
             }
@@ -536,22 +590,34 @@ function CenterPanel({
                 >
                     {checkBusy || updateStatus?.checking ? '检查中…' : '检查更新'}
                 </Button>
-                {updateStatus?.available && !upgrading && (
-                    <>
-                        <span className="wg-center-hero-latest">
-                            检测到新版本 v{updateStatus.latest}
-                        </span>
-                        <Button
-                            size="sm"
-                            variant="primary"
-                            className="wg-center-hero-upgrade"
-                            onClick={() => setUpgradeConfirm(true)}
-                        >
-                            升级
-                        </Button>
-                    </>
-                )}
+                {updateStatus?.available || hasPluginUpdates ? (
+                    !upgrading && (
+                        <>
+                            <span className="wg-center-hero-latest">
+                                {updateStatus?.available
+                                    ? `检测到新版本 v${updateStatus.latest}`
+                                    : '插件有更新'}
+                            </span>
+                            <Button
+                                size="sm"
+                                variant="primary"
+                                className="wg-center-hero-upgrade"
+                                title="升级 Center 并重装所有落后的插件"
+                                onClick={() => setUpgradeConfirm(true)}
+                            >
+                                一键升级
+                            </Button>
+                        </>
+                    )
+                ) : null}
             </div>
+            {hasPluginUpdates && (
+                <div className="wg-center-plugins">
+                    {`插件待更新：${pendingPlugins
+                        .map(([agent, info]) => `${agentDisplayName(agent)} ${info.installed} → ${info.latest}`)
+                        .join(' · ')}`}
+                </div>
+            )}
             {upgrading && <div className="wg-upgrade-msg">{upgradeProgressText}</div>}
             {notice && (
                 <div
@@ -669,7 +735,15 @@ function CenterPanel({
                     <div className="wg-ig-confirm" onClick={(e) => e.stopPropagation()}>
                         <div className="wg-ig-confirm-title">升级 OpenBoss</div>
                         <div className="wg-ig-confirm-msg">
-                            {`将从 v${centerVersion ?? ''} 升级到 v${updateStatus?.latest ?? ''}：下载并替换程序文件后 Center 会自动重启，大约十几秒不可用，完成后页面自动刷新。`}
+                            {centerAvailable
+                                ? `将从 v${centerVersion ?? ''} 升级到 v${updateStatus?.latest ?? ''}：下载并替换程序文件后 Center 会自动重启，大约十几秒不可用；${
+                                      hasPluginUpdates
+                                          ? `随后重装 ${pendingPlugins.length} 个插件，`
+                                          : ''
+                                  }完成后页面自动刷新。`
+                                : `将重装 ${pendingPlugins.length} 个插件（${pendingPlugins
+                                      .map(([agent]) => agentDisplayName(agent))
+                                      .join('、')}），不需要重启 Center。`}
                         </div>
                         <div className="wg-ig-confirm-actions">
                             <Button
