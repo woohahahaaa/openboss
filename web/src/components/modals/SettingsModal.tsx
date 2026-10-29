@@ -414,9 +414,14 @@ function CenterPanel({
     // 检查/升级结果提示：显示在 hero 行下方，8 秒后自动消失。
     const [notice, setNotice] = useState<{ text: string; kind: 'ok' | 'error' } | null>(null);
     const noticeTimerRef = useRef<number | null>(null);
-    const showNotice = (text: string, kind: 'ok' | 'error') => {
+    // sticky: 重启提醒这类需要用户真的去做的事，不自动消失。
+    const showNotice = (text: string, kind: 'ok' | 'error', sticky = false) => {
         setNotice({ text, kind });
         if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+        if (sticky) {
+            noticeTimerRef.current = null;
+            return;
+        }
         noticeTimerRef.current = window.setTimeout(() => {
             setNotice(null);
             noticeTimerRef.current = null;
@@ -434,7 +439,7 @@ function CenterPanel({
         const pending = window.sessionStorage.getItem('openboss:restart-after-upgrade');
         if (!pending) return;
         window.sessionStorage.removeItem('openboss:restart-after-upgrade');
-        showNotice(`插件已更新。请重启 ${pending} 后再使用。`, 'ok');
+        showNotice(`插件已更新。请重启 ${pending} 后再使用。`, 'ok', true);
         // showNotice 每次渲染都是新引用，这里只想在挂载时执行一次。
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
@@ -506,7 +511,7 @@ function CenterPanel({
             if (failed.length > 0) {
                 showNotice(`插件更新失败：${failed.join('；')}`, 'error');
             } else if (restarts.length > 0) {
-                showNotice(`插件已更新。请重启 ${restarts.join('、')} 后再使用。`, 'ok');
+                showNotice(`插件已更新。请重启 ${restarts.join('、')} 后再使用。`, 'ok', true);
             } else {
                 showNotice('插件已更新到库内最新版本', 'ok');
             }
