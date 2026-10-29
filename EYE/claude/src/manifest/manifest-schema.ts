@@ -128,6 +128,8 @@ export interface Manifest {
   detect: DetectSpec;
   /** Optional process to restart after install. */
   restart?: RestartSpec;
+  /** 安装完成后提示用户重启的宿主软件名（如 "WorkBuddy"）。 */
+  restartHint?: string;
 }
 
 /** A manifest source: a possibly-incomplete Manifest that composition
@@ -149,4 +151,5 @@ export type ManifestOverrides = Partial<{
   runtimeCache: RuntimeCacheSpec;
   detect: Partial<DetectSpec>;
   restart: RestartSpec;
+  restartHint: string;
 }>;

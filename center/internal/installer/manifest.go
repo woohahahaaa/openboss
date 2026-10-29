@@ -63,6 +63,12 @@ type Manifest struct {
 	Detect DetectSpec `json:"detect"`
 	// Restart optionally names a process to restart after install.
 	Restart *RestartSpec `json:"restart,omitempty"`
+	// RestartHint is the human-readable "restart this to take effect" text
+	// for the host software (e.g. "WorkBuddy"). Center cannot restart most
+	// hosts, so the install success notice shows this instead of guessing
+	// from the agent name: the host app and the agent id are not always the
+	// same thing (workbuddy → WorkBuddy, chatgpt → ChatGPT/Codex).
+	RestartHint string `json:"restartHint,omitempty"`
 	// RequireCodexHooks marks agents whose host (Codex/ChatGPT) keeps plugin
 	// hook execution permission separate from installation: after the file
 	// operations land, the installer must re-read the host's hook hashes and

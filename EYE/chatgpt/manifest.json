@@ -36,5 +36,6 @@
     ],
     "versionRegex": "EYE_VERSION\\s*=\\s*\"([^\"]+)\"",
     "expectedName": "openboss-eye"
-  }
+  },
+  "restartHint": "ChatGPT / Codex"
 }

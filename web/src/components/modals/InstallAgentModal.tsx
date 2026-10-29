@@ -17,6 +17,7 @@ import { useNotifications } from '@/lib/notifications';
 import { opSummaryLine } from '@/lib/opSummary';
 import { installErrorHint } from '@/lib/installErrorHints';
 import { agentDisplayName } from '@/lib/agentNames';
+import { restartHintText } from '@/lib/restart-hint';
 import { ChatGPTHookAuthorization } from '@/components/modals/ChatGPTHookAuthorization';
 import { OpSummary } from '@/components/modals/OpSummary';
 import { OP_VERBS } from '@/lib/opVerbs';
@@ -92,6 +93,9 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
     // the standalone "请重启 X" notice (no close button, acknowledged through
     // its own countdown button).
     const [successAgent, setSuccessAgent] = useState<string | null>(null);
+    // 安装成功提示里「请重启谁」以 manifest 的 restartHint 为准（agent id 不
+    // 等于用户看到的软件名）。
+    const [successRestartHint, setSuccessRestartHint] = useState<string | null>(null);
     // Install step rows the user expanded. A collapsed row shows one plain-text
     // line of the payload, so a heavy op (long diff / JSON block) can no longer
     // stretch the whole table.
@@ -271,7 +275,10 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                 };
             });
             // 授权失败不弹"请重启"：留在步骤页，那一行已经展开、可以直接重试。
-            if (!hookFailed) setSuccessAgent(agent);
+            if (!hookFailed) {
+                setSuccessRestartHint(res.restartHint ?? null);
+                setSuccessAgent(agent);
+            }
             return;
         }
         setInstallError(res.message);
@@ -287,15 +294,16 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
     }
 
     if (successAgent) {
+        const restartTarget = restartHintText(successRestartHint ?? undefined, agentDisplayName(successAgent));
         return (
             <ModalOverlay
-                title={`请重启 ${agentDisplayName(successAgent)}`}
+                title={`请重启 ${restartTarget}`}
                 size="small"
                 // 只认"我知道了"：不给右上角关闭、不吃 Esc、不吃点遮罩。
                 onClose={() => undefined}
                 dismissible={false}
             >
-                <InstallSuccessNotice agent={successAgent} onDone={dismissSuccess} />
+                <InstallSuccessNotice target={restartTarget} onDone={dismissSuccess} />
             </ModalOverlay>
         );
     }
@@ -625,9 +633,9 @@ function stepKey(agent: string, version: string): string {
  * button, which stays disabled while it counts 3 → 2 → 1 — so the restart
  * instruction cannot be clicked through by reflex.
  */
-function InstallSuccessNotice({ agent, onDone }: { agent: string; onDone: () => void }) {
+function InstallSuccessNotice({ target, onDone }: { target: string; onDone: () => void }) {
     const [remaining, setRemaining] = useState(SUCCESS_COUNTDOWN_SECONDS);
-    const name = agentDisplayName(agent);
+    const name = target;
 
     useEffect(() => {
         if (remaining <= 0) return;

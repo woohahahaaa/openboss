@@ -37,6 +37,7 @@ import { openExternalPage } from '@/lib/externalPage';
 import { useUpdateStatus } from '@/lib/update';
 import { useEyeUpdates } from '@/lib/eye-update';
 import { agentDisplayName } from '@/lib/agentNames';
+import { restartHintText } from '@/lib/restart-hint';
 
 type Tab = 'center' | 'prompt' | 'specialStates' | 'pairing' | 'pluginTest';
 
@@ -427,6 +428,16 @@ function CenterPanel({
         },
         [],
     );
+    // 一键升级会先刷新页面，重启提醒熬不过 reload：升级前写进
+    // sessionStorage，面板重新挂载后读出来再提示一次（只读一次）。
+    useEffect(() => {
+        const pending = window.sessionStorage.getItem('openboss:restart-after-upgrade');
+        if (!pending) return;
+        window.sessionStorage.removeItem('openboss:restart-after-upgrade');
+        showNotice(`插件已更新。请重启 ${pending} 后再使用。`, 'ok');
+        // showNotice 每次渲染都是新引用，这里只想在挂载时执行一次。
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     useEffect(() => {
         let cancelled = false;
@@ -458,10 +469,11 @@ function CenterPanel({
     };
 
     /** 重装所有「宿主实际加载的版本 ≠ 库内版本」的插件；返回失败条目
-     *  （显示名 + 原因）。判据与 useEyeUpdates 一致：版本不同，或版本相同但
-     *  内容对不上（同样是落后，不能漏装）。 */
-    const installOutdatedPlugins = async (): Promise<string[]> => {
+     *  （显示名 + 原因）和需要重启的宿主软件名。判据与 useEyeUpdates 一致：
+     *  版本不同，或版本相同但内容对不上（同样是落后，不能漏装）。 */
+    const installOutdatedPlugins = async (): Promise<{ failed: string[]; restarts: string[] }> => {
         const failed: string[] = [];
+        const restarts: string[] = [];
         for (const agent of agents) {
             const st = await fetchAgentStatus(agent);
             const installed = st?.version ?? '';
@@ -469,9 +481,14 @@ function CenterPanel({
             const bytesDiffer = st?.contentChecked === true && st?.contentMatched === false;
             if (!installed || !latest || (installed === latest && !bytesDiffer)) continue;
             const res = await installPlugin(agent, 'auto');
-            if (!res.ok) failed.push(`${agentDisplayName(agent)}：${res.message}`);
+            if (!res.ok) {
+                failed.push(`${agentDisplayName(agent)}：${res.message}`);
+                continue;
+            }
+            const hint = restartHintText(res.restartHint ?? st?.restartHint, agentDisplayName(agent));
+            if (!restarts.includes(hint)) restarts.push(hint);
         }
-        return failed;
+        return { failed, restarts };
     };
 
     const startUpgrade = async () => {
@@ -482,12 +499,17 @@ function CenterPanel({
             setUpgrading(true);
             setUpgradeConfirm(false);
             setNotice(null);
-            const failed = await installOutdatedPlugins();
+            const { failed, restarts } = await installOutdatedPlugins();
             await refreshEyeUpdates();
             setUpgrading(false);
             onPluginsUpdated?.();
-            if (failed.length === 0) showNotice('插件已更新到库内最新版本', 'ok');
-            else showNotice(`插件更新失败：${failed.join('；')}`, 'error');
+            if (failed.length > 0) {
+                showNotice(`插件更新失败：${failed.join('；')}`, 'error');
+            } else if (restarts.length > 0) {
+                showNotice(`插件已更新。请重启 ${restarts.join('、')} 后再使用。`, 'ok');
+            } else {
+                showNotice('插件已更新到库内最新版本', 'ok');
+            }
             return;
         }
         if (!target) return;
@@ -529,7 +551,15 @@ function CenterPanel({
             if (snap?.current === target) {
                 // 新 Center 已经起来，EYE 库也是新的：按新库核对并重装落后的
                 // 插件，然后刷新页面（失败的插件会留在面板里下次再点）。
-                await installOutdatedPlugins();
+                const { restarts } = await installOutdatedPlugins();
+                if (restarts.length > 0) {
+                    // 升级完页面会刷新，重启提醒用持久化 toast 之外的显式提示：
+                    // 写进 sessionStorage，刷新后由面板再读出来显示一次。
+                    window.sessionStorage.setItem(
+                        'openboss:restart-after-upgrade',
+                        restarts.join('、'),
+                    );
+                }
                 window.location.reload();
                 return;
             }

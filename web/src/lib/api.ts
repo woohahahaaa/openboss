@@ -161,6 +161,8 @@ export interface PluginDetail {
     jsPath: string;
     installPath: string;
     jsSource: string;
+    /** 安装完成后需要重启的宿主软件名（manifest restartHint）。 */
+    restartHint?: string;
     /** Manifest install steps, in order (may be empty on older backends). */
     operations: PluginOperation[];
 }
@@ -218,6 +220,10 @@ export async function installPlugin(
     hookAuthorizationError?: string;
     hookCount?: number;
     restartRequired?: boolean;
+    /** 需要重启的宿主软件名（manifest restartHint），安装成功提示用。 */
+    restartHint?: string;
+    /** 后端附加的非致命警告（如声明的进程重启失败）。 */
+    warning?: string;
 }> {
     try {
         const res = await fetch('/api/plugin/install', {
@@ -233,6 +239,8 @@ export async function installPlugin(
                   hookAuthorizationError?: string;
                   hookCount?: number;
                   restartRequired?: boolean;
+                  restartHint?: string;
+                  warning?: string;
               }
             | null;
         if (res.ok && data?.ok !== false) {
@@ -243,6 +251,8 @@ export async function installPlugin(
                 hookAuthorizationError: data?.hookAuthorizationError,
                 hookCount: data?.hookCount,
                 restartRequired: data?.restartRequired,
+                restartHint: data?.restartHint,
+                warning: data?.warning,
             };
         }
         return { ok: false, message: data?.message || '安装失败' };
@@ -1132,6 +1142,8 @@ export interface AgentInstallStatus {
     /** 已安装载荷是否与库内存档逐字节比对过 / 是否一致。 */
     contentChecked?: boolean;
     contentMatched?: boolean;
+    /** 安装/更新完成后需要重启的宿主软件名（manifest 的 restartHint）。 */
+    restartHint?: string;
     /** Agent-operation capabilities ("restart"/"terminate") this agent supports. */
     capabilities?: string[];
     steps: AgentStepStatus[];

@@ -55,6 +55,7 @@ export const baseManifestSource: ManifestSource = {
  *  and reference real payload files. */
 export const agentManifestOverrides: ManifestSource = {
   agent: "claude",
+  restartHint: "Claude Code",
   operations: [
     {
       op: "copyDir",

@@ -59,7 +59,9 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 		// jsonSet → key/value, modify → from/to, blockReplace/fetchAgentMd →
 		// start/end markers.
 		steps := []map[string]any{}
+		restartHint := ""
 		if plan, err := installer.BuildPlan(in, agent, version); err == nil {
+			restartHint = plan.Manifest.RestartHint
 			done := installer.CheckOpsApplied(plan.Ops)
 			for i, op := range plan.Ops {
 				entry := map[string]any{
@@ -106,6 +108,7 @@ func registerAgentControlHandlers(ws *wsserver.Server, logf func(string, ...inte
 			"contentChecked": inst.ContentChecked,
 			"contentMatched": inst.ContentMatched,
 			"archiveVersion": inst.ArchiveVersion,
+			"restartHint":    restartHint,
 			"capabilities":   capabilities,
 			"steps":          steps,
 		})

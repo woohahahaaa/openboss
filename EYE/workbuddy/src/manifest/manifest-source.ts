@@ -59,6 +59,9 @@ export const baseManifestSource: ManifestSource = {
  *  and reference real payload files. */
 export const agentManifestOverrides: ManifestSource = {
   agent: "workbuddy",
+  // Shown in the install/upgrade success notice: Center cannot restart the
+  // host app, and the agent id ("workbuddy") is not the user-facing app name.
+  restartHint: "WorkBuddy",
   // Agent-version gate: empty means "no constraint". Fill in a "[min,max]"
   // bracket range (either side optional) to make Center block installs when
   // the installed WorkBuddy version falls outside it.

@@ -9,6 +9,7 @@ import { ChatGPTHookAuthorization } from '@/components/modals/ChatGPTHookAuthori
 import { OpSummary } from '@/components/modals/OpSummary';
 import { OP_VERBS } from '@/lib/opVerbs';
 import { installErrorHint } from '@/lib/installErrorHints';
+import { restartHintText } from '@/lib/restart-hint';
 import { agentDisplayName } from '@/lib/agentNames';
 
 export interface InstallGuideModalProps {
@@ -64,7 +65,7 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
     const [mode, setMode] = useState<Mode>('auto');
 
     const [autoBusy, setAutoBusy] = useState(false);
-    const [autoResult, setAutoResult] = useState<{ ok: boolean; text: string } | null>(null);
+    const [autoResult, setAutoResult] = useState<{ ok: boolean; text: string; restartHint?: string } | null>(null);
     const [chatgptFilesInstalled, setChatgptFilesInstalled] = useState(false);
 
     const [rowBusy, setRowBusy] = useState<Record<number, boolean>>({});
@@ -168,7 +169,7 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
         setAutoResult(null);
         const res = await installPlugin(agent, 'auto');
         setAutoBusy(false);
-        setAutoResult({ ok: res.ok, text: res.message });
+        setAutoResult({ ok: res.ok, text: res.message, restartHint: res.restartHint });
         if (res.ok && agent === 'chatgpt') setChatgptFilesInstalled(true);
         push({
             text: res.ok ? `${agentDisplayName(agent)} 插件自动安装成功` : `${agentDisplayName(agent)} 插件自动安装失败：${res.message}`,
@@ -307,9 +308,14 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
                                     )}
                                 </div>
                             )}
-                            {autoResult?.ok && detail.installPath && (
+                            {autoResult?.ok && (
                                 <div className="wg-note">
-                                    已安装到 {detail.installPath}，重启 {agentDisplayName(agent)} 进程生效。
+                                    已安装到 {detail.installPath ?? '插件目录'}。请重启{' '}
+                                    {restartHintText(
+                                        autoResult.restartHint ?? detail.restartHint,
+                                        agentDisplayName(agent),
+                                    )}{' '}
+                                    后再使用（彻底退出再打开，插件才会重新加载）。
                                 </div>
                             )}
                             {agent === 'chatgpt' && chatgptFilesInstalled && <ChatGPTHookAuthorization local onAuthorized={() => undefined} />}
@@ -317,7 +323,8 @@ export function InstallGuideModal({ agent, onClose, title }: InstallGuideModalPr
                     ) : (
                         <div className="wg-ig-manual">
                             <div className="wg-note">
-                                按表格顺序执行以下操作，全部完成后重启 {agentDisplayName(agent)} 进程。
+                                按表格顺序执行以下操作，全部完成后请重启{' '}
+                                {restartHintText(detail.restartHint, agentDisplayName(agent))}。
                             </div>
                             {agent === 'chatgpt' && <ChatGPTHookAuthorization local={false} />}
                             <table className="wg-ig-table">

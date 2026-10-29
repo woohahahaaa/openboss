@@ -13,6 +13,7 @@ import type { PluginDetail } from '@/lib/api';
 import type { AgentMdView, ProcessSummary } from '@/lib/types';
 import { useNotifications } from '@/lib/notifications';
 import { agentDisplayName } from '@/lib/agentNames';
+import { restartHintText } from '@/lib/restart-hint';
 import { InstallAgentModal } from './InstallAgentModal';
 import { AgentMdStatusRow } from './AgentMdStatusRow';
 
@@ -77,7 +78,7 @@ export function AgentSettingsModal({
 
     const [reinstallMode, setReinstallMode] = useState<ReinstallMode>('choose');
     const [autoBusy, setAutoBusy] = useState(false);
-    const [autoResult, setAutoResult] = useState<{ ok: boolean; text: string } | null>(null);
+    const [autoResult, setAutoResult] = useState<{ ok: boolean; text: string; restartHint?: string } | null>(null);
     const [downloadBusy, setDownloadBusy] = useState(false);
     const [downloadResult, setDownloadResult] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -188,7 +189,7 @@ export function AgentSettingsModal({
         setAutoResult(null);
         const res = await installPlugin(agent, 'auto');
         setAutoBusy(false);
-        setAutoResult({ ok: res.ok, text: res.message });
+        setAutoResult({ ok: res.ok, text: res.message, restartHint: res.restartHint });
         push({
             text: res.ok ? `${agentName} 插件自动安装成功` : `${agentName} 插件自动安装失败：${res.message}`,
             kind: res.ok ? 'success' : 'error',
@@ -338,6 +339,16 @@ export function AgentSettingsModal({
                         {autoResult && (
                             <div className={`wg-agp-msg ${autoResult.ok ? 'ok' : 'err'}`}>
                                 {autoResult.text}
+                            </div>
+                        )}
+                        {autoResult?.ok && (
+                            <div className="wg-note">
+                                请重启{' '}
+                                {restartHintText(
+                                    autoResult.restartHint ?? detail?.restartHint,
+                                    agentName,
+                                )}{' '}
+                                后再使用（彻底退出再打开，插件才会重新加载）。
                             </div>
                         )}
                     </div>

@@ -1732,6 +1732,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			"installPath":  firstCopyDestination(plan),
 			"jsSource":     src,
 			"operations":   ops,
+			"restartHint":  plan.Manifest.RestartHint,
 		})
 	})
 
@@ -1869,6 +1870,12 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		resp := map[string]any{
 			"ok":      true,
 			"message": fmt.Sprintf("插件已安装到 %s", installedAt),
+		}
+		// Which software the user must restart for the new plugin to load.
+		// Declared per manifest: Center can only restart some hosts, and the
+		// agent id is not the user-facing app name.
+		if plan.Manifest.RestartHint != "" {
+			resp["restartHint"] = plan.Manifest.RestartHint
 		}
 		if plan.VersionLabel != "" {
 			resp["versionLabel"] = plan.VersionLabel

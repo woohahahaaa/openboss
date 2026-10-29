@@ -55,6 +55,7 @@ export const baseManifestSource: ManifestSource = {
  *  reference real payload files. */
 export const agentManifestOverrides: ManifestSource = {
   agent: "deepseek-harness",
+  restartHint: "DeepSeek Harness",
   operations: [
     // The whole plugin/ payload (the self-contained index.js) is copied under
     // the dsh home where the home patch row points at it.

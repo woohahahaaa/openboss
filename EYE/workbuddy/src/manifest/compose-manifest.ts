@@ -48,6 +48,7 @@ export function composeManifest(base: ManifestSource, overrides: ManifestOverrid
     runtimeCache: pickOpt(overrides.runtimeCache, base.runtimeCache, (v) => ({ ...v })),
     detect,
     restart: pickOpt(overrides.restart, base.restart, (v) => ({ ...v })),
+    restartHint: pickOpt(overrides.restartHint, base.restartHint, (v) => v),
   };
 }
 

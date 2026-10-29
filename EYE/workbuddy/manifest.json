@@ -73,5 +73,6 @@
     ],
     "versionRegex": "EYE_VERSION\\s*=\\s*\"([^\"]+)\"",
     "expectedName": "openboss-EYE"
-  }
+  },
+  "restartHint": "WorkBuddy"
 }

@@ -50,5 +50,6 @@
     ],
     "versionRegex": "EYE_VERSION\\s*=\\s*\"([^\"]+)\"",
     "expectedName": "openboss-eye"
-  }
+  },
+  "restartHint": "Claude Code"
 }
