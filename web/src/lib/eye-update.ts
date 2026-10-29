@@ -17,7 +17,7 @@ export interface EyeUpdateInfo {
  * 不到版本时不标（无法比较）；版本相同但内容对不上同样算有更新。
  *
  * 提示文案统一为「插件有更新」，不暴露版本号；入口与 Center 自升级合并成一个
- * 「一键升级」（侧边栏底部 + 设置 → OpenBoss Center 面板）。
+ * 「一键升级」（侧边栏底部 + 设置 → OpenBoss 面板）。
  */
 export function useEyeUpdates(agents: string[], intervalMs = 60_000) {
     const [updates, setUpdates] = useState<Record<string, EyeUpdateInfo>>({});

@@ -111,7 +111,7 @@ function AppInner() {
     // 轮询更新，改设置即时生效）；状态灯取全部会话状态色的平均色。
     const statusDisplay = useMemo(() => resolveStatusDisplay(state), [state]);
     // 版本检查（Center + 插件）合并成一个「有更新」标记，只在侧边栏底部的
-    // 系统设置入口提示；检查与一键升级都在设置 → OpenBoss Center 面板里。
+    // 系统设置入口提示；检查与一键升级都在设置 → OpenBoss 面板里。
     const { status: updateStatus } = useUpdateStatus(120_000);
     const { updates: eyeUpdates } = useEyeUpdates(agents.map((a) => a.name));
     // 插件是否落后：判断标准是「宿主实际加载的版本 ≠ 库内版本」（服务端读宿主的

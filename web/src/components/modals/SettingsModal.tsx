@@ -42,7 +42,7 @@ import { restartHintText } from '@/lib/restart-hint';
 type Tab = 'center' | 'prompt' | 'specialStates' | 'pairing' | 'pluginTest';
 
 const TABS: { id: Tab; label: string }[] = [
-    { id: 'center', label: 'OpenBoss Center' },
+    { id: 'center', label: 'OpenBoss' },
     { id: 'prompt', label: '提示语' },
     { id: 'specialStates', label: '特殊 state 标记' },
     { id: 'pairing', label: '配对支持' },
@@ -196,7 +196,7 @@ function bossToolDescription(code: string): string {
         case 'boss_stop':
             return '文字版兜底（非工具）：在对话里单独发一行 boss_stop，等价于 action="stop"';
         default:
-            return `系统命令 ${code}。调用后由 OpenBoss Center 处理。`;
+            return `系统命令 ${code}。调用后由 OpenBoss 处理。`;
     }
 }
 
@@ -618,7 +618,7 @@ function CenterPanel({
     return (
         <div>
             <div className="wg-center-hero">
-                <span className="wg-center-hero-name">OpenBoss Center</span>
+                <span className="wg-center-hero-name">OpenBoss</span>
                 <span className="wg-center-hero-ver">{`v${centerVersion ?? '0.2.0'}`}</span>
                 <Button
                     size="sm"
