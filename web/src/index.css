@@ -2926,6 +2926,9 @@
     border: 1px solid var(--border);
     padding: 20px 24px;
     min-width: 300px;
+    /* 上限取系统设置弹窗（.wg-modal.large = 820px）的 2/3：升级确认那种长文案
+       在这里换行，不再随文字一路撑到贴边；窄屏留 16px 边。短文案仍按内容走。 */
+    max-width: min(547px, calc(100vw - 32px));
 }
 .wg-ig-confirm-title {
     font-size: 14px;
