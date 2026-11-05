@@ -64,6 +64,7 @@ proj_build() {
   (cd "$WEB_DIR" && npm run build)
   msg "syncing dist into boss embed…"
   rm -rf "$EMBED_DIR"
+  mkdir -p "$(dirname "$EMBED_DIR")"
   cp -R "$WEB_DIR/dist" "$EMBED_DIR"
   build_boss
 }

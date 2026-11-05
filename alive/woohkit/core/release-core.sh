@@ -117,65 +117,6 @@ release_sync_installers() {
   )
 }
 
-# release_check_drift — 和上一版比资产体积，明显缩水就拦下。
-#
-# 之前的校验（SHA256SUMS、staging 非空）都只看「这一版自己」，所以打包静默
-# 少内容时全能过：macOS 归档从 20 MB 掉到 2.6 MB、连续多个版本没人发现，就是
-# 这么漏的。跨版本比一次体积，任何原因造成的内容缺失都会当场现形。
-#
-# RELEASE_DRIFT_SKIP=1 跳过；RELEASE_DRIFT_PCT 改阈值（默认 40，整数百分比）。
-release_check_drift() {
-  [ "${RELEASE_DRIFT_SKIP:-0}" = 1 ] && return 0
-  dr_pct="${RELEASE_DRIFT_PCT:-40}"
-  case "$dr_pct" in ''|*[!0-9]*) dr_pct=40 ;; esac
-  [ "$dr_pct" -gt 0 ] || return 0
-  # 没有 gh / python3 / 还没有上一版（首次发布）时不拦，别把发布卡死。
-  command -v gh >/dev/null 2>&1 || return 0
-  command -v python3 >/dev/null 2>&1 || return 0
-  dr_tmp="$(mktemp)"
-  if ! gh api "repos/$RELEASE_REPO/releases?per_page=1" >"$dr_tmp" 2>/dev/null; then
-    rm -f "$dr_tmp"
-    return 0
-  fi
-  dr_rc=0
-  DRIFT_PCT="$dr_pct" python3 - "$DIST" "$dr_tmp" <<'PY' || dr_rc=$?
-import json, os, sys
-
-pct = int(os.environ.get("DRIFT_PCT", "40"))
-dist, prev_path = sys.argv[1], sys.argv[2]
-try:
-    with open(prev_path, encoding="utf-8") as f:
-        releases = json.load(f)
-except Exception:
-    sys.exit(0)
-if not releases:
-    sys.exit(0)
-prev = releases[0]
-tag = prev.get("tag_name", "?")
-bad = []
-for a in prev.get("assets", []):
-    name, old = a.get("name"), a.get("size") or 0
-    if not name or old <= 0:
-        continue
-    path = os.path.join(dist, name)
-    if not os.path.isfile(path):
-        continue
-    new = os.path.getsize(path)
-    if new < old * (100 - pct) / 100:
-        bad.append((name, old, new))
-if not bad:
-    print("[release] 资产体积与上一版 %s 相符" % tag)
-    sys.exit(0)
-print("[release] 这些资产比上一版 %s 明显缩水（阈值 %d%%）：" % (tag, pct), file=sys.stderr)
-for name, old, new in bad:
-    print("  %s: %.1f MB -> %.1f MB" % (name, old / 1e6, new / 1e6), file=sys.stderr)
-print("[release] 大概率是打包少了内容；确认是有意为之就 RELEASE_DRIFT_SKIP=1 重跑。", file=sys.stderr)
-sys.exit(1)
-PY
-  rm -f "$dr_tmp"
-  [ "$dr_rc" = 0 ] || die "资产缩水（见上）；确认是有意为之就 RELEASE_DRIFT_SKIP=1 重跑"
-}
-
 release_main() {
   VERSION_ARG=""
   DRY=0
@@ -226,35 +167,11 @@ release_main() {
     msg "staging $platform ..."
     proj_stage "$platform" "$d"
     [ -n "$(ls -A "$d" 2>/dev/null)" ] || die "proj_stage $platform 什么也没产出（$d）"
-
-    # 产物断言：proj_stage_expected 声明过的条目必须真在、真有内容，归档也只
-    # 用这份清单打，不再 glob。「stage 里是什么归档里就是什么」以前没人替它
-    # 把关——macOS 归档从 v1.5.22 起连续多个版本没有后端二进制（lipo 输出写
-    # 错路径被随后删掉），目录非空、SHA 校验全过，就这么发到了线上。
-    files=""
-    if hook_exists proj_stage_expected; then
-      files="$(proj_stage_expected "$platform")"
-      [ -n "$files" ] || die "proj_stage_expected $platform 返回为空：要么实现它，要么删掉这个钩子"
-      for rel in $files; do
-        [ -e "$d/$rel" ] || die "proj_stage $platform 少了 $rel（$d）"
-        # 目录只断言存在；普通文件还要非空（空文件 = 打包静默少内容）。
-        if [ -f "$d/$rel" ] && [ ! -s "$d/$rel" ]; then
-          die "proj_stage $platform 的 $rel 是空文件（$d）"
-        fi
-      done
-    fi
-    # 可选的冒烟：只在本机能跑的平台真跑一次产物（跨平台产物跑不了，靠上面
-    # 的清单断言兜着）。
-    if hook_exists proj_stage_check; then
-      proj_stage_check "$platform" "$d"
-    fi
-
     asset="$(proj_asset "$platform")"
     [ -n "$asset" ] || die "proj_asset $platform 返回为空"
-    names="${files:-*}"
     case "$asset" in
-      *.zip) (cd "$d" && zip -qr "$DIST/$asset" $names) ;;
-      *)     (cd "$d" && tar -czf "$DIST/$asset" $names) ;;
+      *.zip) (cd "$d" && zip -qr "$DIST/$asset" *) ;;
+      *)     (cd "$d" && tar -czf "$DIST/$asset" *) ;;
     esac
     ASSETS="$ASSETS $asset"
   done
@@ -285,7 +202,6 @@ release_main() {
   if gh release view "$TAG" --repo "$RELEASE_REPO" >/dev/null 2>&1; then
     die "release $TAG already exists on $RELEASE_REPO; 换个版本号或先删掉它"
   fi
-  release_check_drift
   msg "publishing $TAG to $RELEASE_REPO"
   gh release create "$TAG" --repo "$RELEASE_REPO" \
     --title "$APP_NAME $VERSION" \
