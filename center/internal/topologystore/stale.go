@@ -43,6 +43,11 @@ var requiredCanvasFeatures = []string{
 	// 查询请求常量（不再轮询、不再被 poll ok 复活，恢复靠 EYE 上报）。旧画布
 	// 每 30 秒把它写回 working、静默链随即重提醒再失败，形成僵尸循环。
 	"remind-failed-terminal",
+	// poll-heal-system-error-only: poll ok 只证明「EYE 查得到该会话」，因此只
+	// 解除查询故障态 system_error；sick（投递失败封顶）/deleted/archived/
+	// parent_archived 不再被 poll ok 写回 working。旧画布会把可服务故障态与
+	// 查询故障态混在一个复活名单里，一处 poll ok 就把所有故障态洗回工作态。
+	"poll-heal-system-error-only",
 }
 
 // RequiredCanvasFeatures returns a copy of the canvas feature markers the node

@@ -32,7 +32,7 @@ func TestStateAndSelectEndpointsExposeExactGroups(t *testing.T) {
 	ws := wsserver.New(wsserver.Config{})
 	registerStateHandler(ws, sh, 1_700_000_000_000, newAgentMdStore(), agentregistry.New(filepath.Join(t.TempDir(), "agents.json")), "", func() (string, string) {
 		return config.DefaultProgressDisplayStates, config.DefaultQuietCountdownHiddenStates
-	})
+	}, func(string, ...interface{}) {})
 	registerSelectHandler(ws)
 	httpServer := httptest.NewServer(ws.Handler())
 	defer httpServer.Close()

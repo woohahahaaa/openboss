@@ -616,14 +616,22 @@ const candidate = join(this.projectsRoot, project, `${id}.jsonl`);
     if (!Number.isInteger(bridge.port) || (bridge.port as number) < 1 || (bridge.port as number) > 65535 || typeof bridge.token !== "string" || bridge.token.length === 0) {
       throw new Error("WorkBuddy GUI bridge endpoint is invalid");
     }
-    const response = await this.fetchImpl(`http://127.0.0.1:${bridge.port}/prompt`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${bridge.token}`,
-      },
-      body: JSON.stringify({ sessionId, text }),
-    });
+    let response: Awaited<ReturnType<typeof this.fetchImpl>>;
+    try {
+      response = await this.fetchImpl(`http://127.0.0.1:${bridge.port}/prompt`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${bridge.token}`,
+        },
+        body: JSON.stringify({ sessionId, text }),
+      });
+    } catch {
+      // 网络层异常（连接拒绝/超时）= 桥进程已不在：桥失效不代表无法注入，
+      // 回退 promptAsync 的 ACP session/prompt 路径。桥活着但明确拒绝的
+      // （!response.ok / accepted !== true / endpoint 文件非法）仍向上抛。
+      return false;
+    }
     if (!response.ok) {
       throw new Error(`WorkBuddy GUI bridge → ${response.status}: ${(await response.text()).slice(0, 500)}`);
     }

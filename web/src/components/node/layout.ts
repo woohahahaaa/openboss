@@ -40,8 +40,12 @@ export function isCompatibleLayoutV(v: unknown): boolean {
  *                     发送失败达上限的 remind_failed 是终态：移出查询请求常量、
  *                     不再被 poll ok 复活（恢复靠 EYE 上报）。旧画布每 30 秒
  *                     把它写回 working → 重提醒 → 再失败，僵尸循环。
+ *  poll-heal-system-error-only
+ *                     poll ok 只证明「查得到」：只解除查询故障态
+ *                     system_error；sick / deleted / archived /
+ *                     parent_archived 不再被 poll ok 写回 working。
  */
-export const FLOW_FEATURES = ['deleted-branch', 'freeze-countdown', 'deadline-trigger', 'trigger-scopes', 'remind-failed-terminal'] as const;
+export const FLOW_FEATURES = ['deleted-branch', 'freeze-countdown', 'deadline-trigger', 'trigger-scopes', 'remind-failed-terminal', 'poll-heal-system-error-only'] as const;
 
 /** missingCanvasFeatures 存档缺少的必需功能分支（与中心端
  *  topologystore.missingCanvasFeatures 同一套判断）。非数组 = 全缺。 */

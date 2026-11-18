@@ -14,6 +14,12 @@ as written and executes the flow, deriving nothing from a label.
 | `StateColor` | canvas write values | dot colour, written alongside the state; never derived by Go | sheet page, logs; the agent lamp shows the OKLab average of its sessions' colours |
 | `Freezing` | canvas write values (arm); the sheet service's 1s sweep (decrement) | anti-revive countdown in seconds; `> 0` = agent activity must not revive the session | canvas conditions, the quiet-deadline gates |
 
+`StateColor` stays a state signal: the only lifecycle-adjacent recolour is a
+successful reminder, which repaints the dot warning-orange `#f07900` while the
+row remains `working` — red `#f4514f` reads as an error and made a
+normally-outputting session look broken, and the colour would linger anyway
+(`agent_text_output` never writes `StateColor`), so reminders never paint red.
+
 Every write is a canvas write value — the `<state> 写入值` constants feeding
 `Session Sheet` nodes — executed by the node engine. No Go-side lifecycle
 vocabulary is left: `stateClass`/`StateClass`, `IsLiveChild` and the old
@@ -216,7 +222,7 @@ name fallback only for pre-trigger saves).
 ## Feature markers and stale-canvas rebuild
 
 A saved canvas declares the lifecycle branches it carries in a top-level
-`features` array. Five markers are required, with identical literals on both
+`features` array. Six markers are required, with identical literals on both
 sides (`center/internal/topologystore/stale.go` ↔
 `web/src/components/node/layout.ts`):
 
@@ -229,7 +235,9 @@ sides (`center/internal/topologystore/stale.go` ↔
 - `remind-failed-terminal` — a `remind_failed` that hit the send-failure cap is
   terminal (not polled, not revived by poll ok; recovery goes through the EYE
   report), so an old canvas can no longer write it back to `working` every
-  30 s and re-remind into a zombie loop.
+  30 s and re-remind into a zombie loop;
+- `poll-heal-system-error-only` — poll ok only heals the query-fault state
+  `system_error` (see the boundary paragraph below).
 
 Save gate: an incoming canvas missing any marker is rejected (422,
 「画布缺少必需模块：…（请刷新页面以载入新版画布）」). Load gate: a stored
@@ -239,6 +247,15 @@ from the embedded factory default; the user's 「设为默认拓扑」 snapshot 
 cleared so the factory default takes over. A failed backup aborts the rebuild
 rather than destroying data, and a successful rebuild is persisted immediately,
 so it does not churn on later loads.
+
+Poll-ok's proof boundary: a successful 30-second poll proves exactly one thing —
+the session can still be opened through its EYE. That supports healing the
+query-fault state `system_error` (its cause was "poll couldn't reach the
+session"). It does NOT prove that a delivery problem went away, so `sick` (the
+remind-failure-capped state), `deleted`, `archived` and `parent_archived` stay
+put on poll ok: `remind_failed`'s recovery path is a send success, `deleted`'s
+and `archived`'s is the EYE report chain, not a query that happens to find the
+row.
 
 The browser carries the same two gates, and neither may leave the user stuck:
 

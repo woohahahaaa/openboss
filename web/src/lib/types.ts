@@ -283,6 +283,11 @@ export function statusLabel(n: SheetNode): string {
 
 /** 有任务进度数据时优先显示进度的状态（同时是「活」的口径：working 计数）。 */
 export const DEFAULT_PROGRESS_DISPLAY_STATES = 'working;subsession_working';
+/** 「正在输出」的判定：静默时长 ≤ 15 秒，且不到阈值的一半时，tail 不显示
+ *  倒计时，改显示「正在输出」——刚开始的十几秒看起来还是在出内容。 */
+export const STILL_OUTPUTTING_MAX_SECS = 15;
+export const STILL_OUTPUTTING_QUIET_RATIO = 0.5;
+
 /** 不显示 tail 里「已 X/N 无输出」静默倒计时的状态。 */
 export const DEFAULT_QUIET_COUNTDOWN_HIDDEN_STATES =
     'stopped;sick;system_error;remind_failed;archived;deleted;parent_archived';
@@ -381,7 +386,9 @@ export interface MetaLineParts {
  * (progressReportedAt + remainingSeconds). Any other state falls back to the
  * plain status line. The tail's 「已 X/N 无输出」countdown is omitted for states
  * in the 「不显示静默倒计时的状态」list; the rest of the tail (the model name)
- * is unaffected. Neither decision reads stateColor any more.
+ * is unaffected. While the silence is young (≤15s and under half the
+ * threshold) the countdown is replaced by 「正在输出」instead of a number.
+ * Neither decision reads stateColor any more.
  */
 export function metaLineParts(
     n: SheetNode,
@@ -427,7 +434,13 @@ export function metaLineParts(
     }
     let tail = '';
     if (!display.quietHiddenStates.has(n.state)) {
-        tail += `\u2004|\u2004已${formatDuration(idleSecs)}/${formatDuration(n.quietSeconds)}无输出`;
+        // 静默刚开始：≤15s 且不到阈值一半，视为仍在输出，不显示倒计时。
+        const stillOutputting =
+            idleSecs <= STILL_OUTPUTTING_MAX_SECS &&
+            idleSecs < n.quietSeconds * STILL_OUTPUTTING_QUIET_RATIO;
+        tail += stillOutputting
+            ? '\u2004|\u2004正在输出'
+            : `\u2004|\u2004已${formatDuration(idleSecs)}/${formatDuration(n.quietSeconds)}无输出`;
     }
     if (n.model) {
         tail += `\u2004|\u2004${n.model}`;

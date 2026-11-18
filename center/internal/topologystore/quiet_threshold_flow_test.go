@@ -110,6 +110,31 @@ func TestBuiltinFlowQuietDueUsesRowThreshold(t *testing.T) {
 	}
 }
 
+// TestBuiltinFlowReminderSuccessKeepsStateColor：提醒成功不写红色（红是错误，
+// 不是提醒），改成警告色 #f07900——提醒已发、等会话回应，点橙不当错看。
+// 颜色仍只在提醒这一处改：agent 文字输出不写 StateColor（不复活链），橙色
+// 会留到下一次工具调用/用户消息/进度回调恢复绿色。
+func TestBuiltinFlowReminderSuccessKeepsStateColor(t *testing.T) {
+	h := newQuietHarness(t)
+	now := time.Now().Unix()
+	h.sh.EnsureNodeForHost("opencode", "h1", "S", nil)
+	h.seed("S", "State;StateColor;QuietSeconds;LastValidAt;ReminderedCount;LastRemindedAt",
+		fmt.Sprintf("working;#4cc157;5;%d;0;0", now-10))
+
+	runSweepOnce(t, BuiltinDefaultFlow())
+
+	n := h.row(t, "S")
+	if h.sentTo("S") != 1 {
+		t.Fatalf("静默到期应提醒 1 次，发送=%d", h.sentTo("S"))
+	}
+	if n.ReminderedCount != 1 {
+		t.Fatalf("提醒成功应记 1 次，got %d", n.ReminderedCount)
+	}
+	if n.StateColor != "#f07900" {
+		t.Fatalf("提醒成功应改成警告色：StateColor = %q, want #f07900", n.StateColor)
+	}
+}
+
 // TestBuiltinFlowQuietDueSkipsInvalidThreshold：表里阈值 <=0（含空值）是非法
 // 数据 → 本轮不执行（不提醒）；同轮由默认值写入补上，写入后按新阈值照常判。
 func TestBuiltinFlowQuietDueSkipsInvalidThreshold(t *testing.T) {

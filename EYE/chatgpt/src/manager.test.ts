@@ -295,7 +295,7 @@ describe("EyeManager wire-command routing", () => {
 });
 
 describe("EyeManager reminder policy", () => {
-  test("a duplicate reminder-typed send.message inside the cooldown window is dropped", async () => {
+  test("a duplicate reminder-typed send.message inside the cooldown window is acked with a skip marker", async () => {
     const h = makeHarness();
     h.manager.start();
     h.socket.open();
@@ -315,8 +315,63 @@ describe("EyeManager reminder policy", () => {
       ),
     );
     await tick();
-    expect(ofEvent(h, EVENT.Ack)).toHaveLength(1);
+    // Center 等回执（SendToPairedEyeRequest）：drop 不能静默——回一帧带
+    // skipped 标记的 send.message ok，请求立即结算（视为发送成功）且不重复注入。
+    const acks = ofEvent(h, EVENT.Ack);
+    expect(acks).toHaveLength(2);
     expect(h.adapter.injectCalls).toHaveLength(1);
+    const reply = acks[1] as unknown as {
+      event: { detail: { taskType: string; requestID: string; sessionID: string; taskID: string; type: string; eyeInstanceID: string; skipped: boolean; reason: string } };
+    };
+    expect(reply.event.detail).toEqual({
+      taskType: "send.message",
+      requestID: "e2",
+      sessionID: "S1",
+      taskID: "e2",
+      type: "reminder",
+      eyeInstanceID: "inst-001",
+      skipped: true,
+      reason: "drop-duplicate",
+    });
+  });
+
+  test("a re-delivered skip command id replays the cached skip reply", async () => {
+    // skip 回帧进 recentResponses 缓存：同 requestID 重发拿缓存回放，
+    // 与 executed 命令的幂等语义一致。
+    const h = makeHarness();
+    h.manager.start();
+    h.socket.open();
+    h.socket.receive(
+      envelope(
+        FRAME.SendMessage,
+        { sessionID: "S1", taskID: "t1", type: "reminder", content: "first", extend: { suppressUntil: NOW + 60 } },
+        "e1",
+      ),
+    );
+    await tick();
+    h.socket.receive(
+      envelope(
+        FRAME.SendMessage,
+        { sessionID: "S1", taskID: "t2", type: "reminder", content: "first again", extend: { suppressUntil: NOW + 60 } },
+        "e2",
+      ),
+    );
+    await tick();
+    h.socket.receive(
+      envelope(
+        FRAME.SendMessage,
+        { sessionID: "S1", taskID: "t2", type: "reminder", content: "first again", extend: { suppressUntil: NOW + 60 } },
+        "e2",
+      ),
+    );
+    await tick();
+    const acks = ofEvent(h, EVENT.Ack);
+    expect(acks).toHaveLength(3); // executed + skip + replayed skip (cache resolved)
+    expect(h.adapter.injectCalls).toHaveLength(1);
+    const replay = acks[2] as unknown as {
+      event: { detail: { requestID: string; skipped: boolean; reason: string } };
+    };
+    expect(replay.event.detail).toMatchObject({ requestID: "e2", skipped: true, reason: "drop-duplicate" });
   });
 
   test("a reminder-typed send.message after the cooldown window executes again", async () => {

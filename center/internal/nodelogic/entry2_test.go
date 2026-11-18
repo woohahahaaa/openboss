@@ -118,7 +118,8 @@ func TestEntry2ChainFilteredLoopRetry(t *testing.T) {
 	}
 }
 
-// TestEntry2ChainPollsTerminal 终态（deleted/archived）也在查询清单里：查到还在就恢复 working。
+// TestEntry2ChainPollsTerminal 终态（deleted/archived）也在查询清单里，但
+// poll ok 只解除查询故障态 system_error——终态/投递故障态不被洗回 working。
 func TestEntry2ChainPollsTerminal(t *testing.T) {
 	sh := entry2Sheet(t)
 	editState(t, sh, "S2", "deleted")
@@ -136,8 +137,9 @@ func TestEntry2ChainPollsTerminal(t *testing.T) {
 		t.Fatalf("RunPollResult: %v", err)
 	}
 	for _, id := range []string{"S2", "S5"} {
-		if s := sheetState(sh, id); s != "working" {
-			t.Fatalf("%s 应被查询并恢复 working: %q", id, s)
+		want := map[string]string{"S2": "deleted", "S5": "archived"}[id]
+		if s := sheetState(sh, id); s != want {
+			t.Fatalf("%s poll ok 不应洗回 working，want %s: %q", id, want, s)
 		}
 	}
 }
@@ -224,7 +226,8 @@ func e2ClsRules() string {
 }
 
 func e2FaultRules() string {
-	return `[{"name":"faultState","match":"any","conds":[{"field":"State","op":"=","value":"system_error;sick;remind_failed;deleted;archived"}]}]`
+	// 复活名单只留查询故障态：poll ok 只证明「查得到」，sick 等恢复靠各自链路。
+	return `[{"name":"faultState","match":"any","conds":[{"field":"State","op":"=","value":"system_error"}]}]`
 }
 
 func e2WorkingRules() string {

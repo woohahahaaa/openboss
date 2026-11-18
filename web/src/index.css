@@ -910,11 +910,16 @@
     color: var(--muted-foreground);
     padding: 7px 0;
 }
-/* Center panel: 插件待更新的明细行（版本对比），提示只在设置里，侧边栏不再标。 */
-.wg-center-plugins {
+/* Center panel: 更新明细行（Center 与各插件的版本对比），每项一行；
+   提示只在设置里，侧边栏不再标。 */
+.wg-center-updates {
     margin-top: 8px;
     font-size: 12px;
+    line-height: 1.6;
     color: var(--success, #22c55e);
+}
+.wg-center-updates-hint {
+    color: var(--muted-foreground);
 }
 /* Center panel: hero header, then grouped full-width rows. */
 .wg-center-hero {
@@ -934,14 +939,9 @@
     font-size: 12px;
     color: var(--muted-foreground);
 }
-/* Upgrade affordance: "新版本 vX" + 升级 button, shown only when a check
-   found a newer release. align-self keeps them centered on the hero's
-   baseline row. */
-.wg-center-hero-latest {
-    align-self: center;
-    font-size: 12px;
-    color: var(--success, #22c55e);
-}
+/* Upgrade affordance: the 一键升级 button, shown next to 检查更新 only when a
+   check found a newer release (or an outdated plugin). align-self keeps it
+   centered on the hero's baseline row. */
 .wg-center-hero-check,
 .wg-center-hero-upgrade {
     align-self: center;

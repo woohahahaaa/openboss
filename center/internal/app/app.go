@@ -983,7 +983,7 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 		c := cfg
 		cfgMu.RUnlock()
 		return c.ProgressDisplayStates, c.QuietCountdownHiddenStates
-	})
+	}, logf)
 	ws.RegisterHandler("/api/agent/functions", agentFunctionsHandler(ws))
 	registerSelectHandler(ws)
 	// 5b2. Debug window endpoints (EYE/Debug.md): REST capture control/history
@@ -2596,7 +2596,10 @@ func sessionTestLogHandler(dl *debuglog.Log, sh *sheet.Sheet, reminderLimit int)
 // registerStateHandler wires GET /api/state. displayCfg returns the live
 // 特殊 state 标记 state lists (progress/quiet) so the session list
 // follows a settings change within one poll (1s) instead of a page reload.
-func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64, amd *agentMdStore, reg *agentregistry.Registry, scanRoot string, displayCfg func() (progress, quiet string)) {
+// logf 接收扫描起止日志：/api/topology/nodes 要读磁盘，正常毫秒级完成；
+// 卡住时「有 start 无 ok」就是 Center 进程侧文件系统挂死的证据（事后可从
+// center.log 定位），没有这对日志它只会表现为前端无限「扫描中」。
+func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64, amd *agentMdStore, reg *agentregistry.Registry, scanRoot string, displayCfg func() (progress, quiet string), logf func(string, ...interface{})) {
 	ws.RegisterHandler("/api/state", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		versions := ws.EyeVersions()
@@ -2632,11 +2635,16 @@ func registerStateHandler(ws *wsserver.Server, sh *sheet.Sheet, bootedAtMs int64
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		res, err := topology.Scan(r.URL.Query().Get("dir"), scanRoot)
+		dir := r.URL.Query().Get("dir")
+		started := time.Now()
+		logf("topology: scan start (dir=%q, root=%q)", dir, scanRoot)
+		res, err := topology.Scan(dir, scanRoot)
 		if err != nil {
+			logf("topology: scan failed after %s: %v", time.Since(started).Round(time.Millisecond), err)
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		logf("topology: scan ok in %s: %d nodes / %d files (dir=%s)", time.Since(started).Round(time.Millisecond), res.NodeCount, res.FileCount, res.Dir)
 		_ = json.NewEncoder(w).Encode(res)
 	})
 }
@@ -3177,7 +3185,14 @@ func (s *wsSender) sendRemind(ctx context.Context, sessionID, text string, suppr
 	if force {
 		extend["forceReminder"] = true
 	}
-	err := s.ws.SendToPairedEye(sessionID, protocol.FrameSendMessage, protocol.SendMessagePayload{
+	// 等回执：SendToPairedEye 入队即返回，EYE 拒答/断线对 Center 不可见，
+	// 画布「判断发送结果」永远拿不到 false、失败计数链空转。改用带回应解的
+	// SendToPairedEyeRequest（与 /api/session/test/send 同一链路）：等 EYE 的
+	// ack 或 correlated error，10 秒超时；ErrNoPairedEye 语义不变（无可用
+	// 插件时 resolveSendTarget 返回 nil）。
+	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, err := s.ws.SendToPairedEyeRequest(reqCtx, sessionID, taskID, protocol.FrameSendMessage, protocol.SendMessagePayload{
 		SessionID: sessionID,
 		TaskID:    taskID,
 		Type:      "reminder",

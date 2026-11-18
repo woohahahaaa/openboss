@@ -120,6 +120,13 @@ func TestBuiltinFlowRemindFailedIsTerminal(t *testing.T) {
 	if strings.Contains(faultRules, "remind_failed") {
 		t.Fatalf("判断故障状态 含 remind_failed：%q（终态不该被 poll ok 写回 working）", faultRules)
 	}
+	// poll ok 只证明「查得到」：复活名单只留查询故障态 system_error，sick /
+	// deleted / archived / parent_archived 不再被 poll ok 洗回 working。
+	for _, state := range []string{"sick", "deleted", "archived", "parent_archived"} {
+		if strings.Contains(faultRules, state) {
+			t.Fatalf("判断故障状态 含 %s：%q（poll ok 不再洗投递故障态/终态）", state, faultRules)
+		}
+	}
 	if !strings.Contains(writeValue, `"State":"remind_failed"`) {
 		t.Fatalf("remind_failed 写入值 = %q，发送失败链仍应写这个终态", writeValue)
 	}
@@ -165,12 +172,13 @@ func TestBuiltinFlowRemindFailedZombieStopsLoop(t *testing.T) {
 	}
 }
 
-// TestBuiltinFlowPollOkStillRevivesServableFaultState 行为面②：有 EYE 可服务的
-// 正常会话故障恢复照旧——sick / deleted 仍在轮询清单与复活清单里，poll ok 写回
-// working。
-func TestBuiltinFlowPollOkStillRevivesServableFaultState(t *testing.T) {
+// TestBuiltinFlowPollOkDoesNotWashFaultState 行为面②：sick / deleted / archived
+// / parent_archived 仍在查询清单里，但 poll ok 只证明「EYE 查得到该会话」——
+// 不再把它们写回 working（恢复链：sick 靠发送成功、deleted/archived 靠 EYE
+// 上报）。system_error 不在查询清单里，由 poll_error 用例覆盖其终态语义。
+func TestBuiltinFlowPollOkDoesNotWashFaultState(t *testing.T) {
 	t.Cleanup(func() { base.SetRuntime(nil) })
-	for _, state := range []string{"sick", "deleted"} {
+	for _, state := range []string{"sick", "deleted", "archived", "parent_archived"} {
 		sh := sheet.New(5, nil)
 		base.SetRuntime(&base.Runtime{
 			Sheet:         sh,
@@ -189,8 +197,8 @@ func TestBuiltinFlowPollOkStillRevivesServableFaultState(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s 行不见了", state)
 		}
-		if n.State != "working" {
-			t.Fatalf("%s 会话 EYE 答 ok 应照旧写回 working，got %q", state, n.State)
+		if n.State != state {
+			t.Fatalf("%s 会话 EYE 答 ok 不应洗回 working（poll ok 只解除查询故障态），got %q", state, n.State)
 		}
 	}
 }

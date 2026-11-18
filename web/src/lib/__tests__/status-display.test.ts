@@ -132,8 +132,12 @@ describe('metaLineParts · 静默倒计时（不显示静默倒计时的状态�
     });
 
     test('未命中清单 → tail 照常显示倒计时', () => {
-        const meta = metaLineParts(node({ state: 'working' }), NOW, DEFAULT_STATUS_DISPLAY);
-        expect(meta.tail).toContain('已10s/5min无输出');
+        const meta = metaLineParts(
+            node({ state: 'working', lastWorkingAt: NOW - 20 }),
+            NOW,
+            DEFAULT_STATUS_DISPLAY,
+        );
+        expect(meta.tail).toContain('已20s/5min无输出');
     });
 
     test('倒计时被隐藏时，tail 其余部分（模型名）照常', () => {
@@ -144,11 +148,11 @@ describe('metaLineParts · 静默倒计时（不显示静默倒计时的状态�
         );
         expect(hidden.tail).toBe('\u2004|\u2004gpt-5');
         const shown = metaLineParts(
-            node({ state: 'working', model: 'gpt-5' }),
+            node({ state: 'working', model: 'gpt-5', lastWorkingAt: NOW - 20 }),
             NOW,
             DEFAULT_STATUS_DISPLAY,
         );
-        expect(shown.tail).toBe('\u2004|\u2004已10s/5min无输出\u2004|\u2004gpt-5');
+        expect(shown.tail).toBe('\u2004|\u2004已20s/5min无输出\u2004|\u2004gpt-5');
     });
 
     test('计数口径不变：封顶 quietSeconds、有 lastRemindedAt 取 min、冻结时用 frozenAgeSecs', () => {
@@ -175,6 +179,50 @@ describe('metaLineParts · 静默倒计时（不显示静默倒计时的状态�
     });
 });
 
+describe('metaLineParts · 「正在输出」窗口（≤15s 且不到阈值一半）', () => {
+    const tailAt = (over: Partial<SheetNode>) =>
+        metaLineParts(node({ state: 'working', ...over }), NOW, DEFAULT_STATUS_DISPLAY).tail;
+
+    test('10s / 5min → 正在输出，不显示倒计时', () => {
+        expect(tailAt({ lastWorkingAt: NOW - 10 })).toContain('正在输出');
+        expect(tailAt({ lastWorkingAt: NOW - 10 })).not.toContain('无输出');
+    });
+
+    test('边界：15s 仍算正在输出，16s 回到倒计时', () => {
+        expect(tailAt({ lastWorkingAt: NOW - 15 })).toContain('正在输出');
+        expect(tailAt({ lastWorkingAt: NOW - 16 })).toContain('已16s/5min无输出');
+    });
+
+    test('两个条件都要满足：阈值的一半更小时，按一半算', () => {
+        // quietSeconds=20 → 一半 10s：9s 正在输出，10s（不小于一半）回到倒计时。
+        expect(tailAt({ quietSeconds: 20, lastWorkingAt: NOW - 9 })).toContain('正在输出');
+        expect(tailAt({ quietSeconds: 20, lastWorkingAt: NOW - 10 })).toContain('已10s/20s无输出');
+        expect(tailAt({ quietSeconds: 20, lastWorkingAt: NOW - 14 })).toContain('已14s/20s无输出');
+    });
+
+    test('阈值很小（一半 ≤ 0）→ 不进入正在输出', () => {
+        expect(tailAt({ quietSeconds: 0, lastWorkingAt: NOW - 5 })).toContain('已5s/0s无输出');
+    });
+
+    test('隐藏倒计时的状态不显示正在输出；模型名照常', () => {
+        const hidden = metaLineParts(
+            node({ state: 'stopped', lastWorkingAt: NOW - 5, model: 'gpt-5' }),
+            NOW,
+            DEFAULT_STATUS_DISPLAY,
+        );
+        expect(hidden.tail).toBe('\u2004|\u2004gpt-5');
+        expect(
+            tailAt({ lastWorkingAt: NOW - 10, model: 'gpt-5' }),
+        ).toBe('\u2004|\u2004正在输出\u2004|\u2004gpt-5');
+    });
+
+    test('lastRemindedAt 把静默时长拉回窗口内 → 也显示正在输出', () => {
+        expect(
+            tailAt({ lastWorkingAt: NOW - 200, lastRemindedAt: NOW - 8 }),
+        ).toContain('正在输出');
+    });
+});
+
 describe('空清单与未知状态名的边界', () => {
     const empty = display({});
 
@@ -188,8 +236,12 @@ describe('空清单与未知状态名的边界', () => {
     });
 
     test('倒计时清单为空 → 每个状态都显示倒计时（含 stopped）', () => {
-        expect(metaLineParts(node({ state: 'stopped' }), NOW, empty).tail).toContain('无输出');
-        expect(metaLineParts(node({ state: 'sick' }), NOW, empty).tail).toContain('无输出');
+        const meta = (over: Partial<SheetNode>) =>
+            metaLineParts(node({ lastWorkingAt: NOW - 20, ...over }), NOW, empty).tail;
+        expect(meta({ state: 'stopped' })).toContain('无输出');
+        expect(meta({ state: 'sick' })).toContain('无输出');
+        // 「正在输出」窗口也照常显示（清单为空 = 不隐藏静默段）。
+        expect(meta({ state: 'stopped', lastWorkingAt: NOW - 10 })).toContain('正在输出');
     });
 
     test('空清单下计数退化为「不命中任何状态」', () => {
@@ -203,7 +255,12 @@ describe('空清单与未知状态名的边界', () => {
             quietCountdownHiddenStates: 'no_such_state',
         });
         const meta = metaLineParts(
-            node({ state: 'working', progressReportedAt: NOW - 1, remainingSeconds: 60 }),
+            node({
+                state: 'working',
+                lastWorkingAt: NOW - 20,
+                progressReportedAt: NOW - 1,
+                remainingSeconds: 60,
+            }),
             NOW,
             unknown,
         );

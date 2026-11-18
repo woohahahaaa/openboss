@@ -59,8 +59,12 @@ export function LogicTopologyPage() {
     const scan = async () => {
         setScanning(true);
         setError('');
+        // 扫描是 Center 本地读盘，正常毫秒级完成；10 秒没响应说明进程侧
+        // 挂死（如文件系统 open() 卡在内核态），放弃并显示错误，不无限转圈。
+        const ctrl = new AbortController();
+        const timer = window.setTimeout(() => ctrl.abort(), 10_000);
         try {
-            const res = await fetch('/api/topology/nodes', { cache: 'no-store' });
+            const res = await fetch('/api/topology/nodes', { cache: 'no-store', signal: ctrl.signal });
             if (!res.ok) {
                 const text = await res.text().catch(() => '');
                 throw new Error(text || `扫描失败 (${res.status})`);
@@ -69,8 +73,13 @@ export function LogicTopologyPage() {
             setResult(data);
         } catch (e) {
             setResult(null);
-            setError(e instanceof Error ? e.message : String(e));
+            if (e instanceof DOMException && e.name === 'AbortError') {
+                setError('扫描超时：Center 10 秒内未响应节点扫描，请重启 Center 后重试');
+            } else {
+                setError(e instanceof Error ? e.message : String(e));
+            }
         } finally {
+            window.clearTimeout(timer);
             setScanning(false);
         }
     };

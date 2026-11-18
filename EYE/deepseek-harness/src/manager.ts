@@ -978,6 +978,7 @@ export class EyeManager {
             requestID: env.id ?? p.taskID,
             detail: `reminder dropped (${policy})`,
           });
+          this.skipReminder(env, p, policy);
           return;
         }
       }
@@ -1112,6 +1113,46 @@ export class EyeManager {
       if (rec.count >= REMINDER_MAX_PER_SESSION) return "drop-counter";
     }
     return "execute";
+  }
+
+  /** Skip receipt for a dropped reminder: the same send.message ok envelope
+   *  toOk builds, carrying a machine-readable skipped marker. Center's
+   *  request-based reminder send (SendToPairedEyeRequest) resolves any
+   *  non-error reply — a drop that used to sit silent would have burned the
+   *  full request timeout on Center and then been counted as a delivery
+   *  failure; replying here settles the request immediately, behaviourally
+   *  equivalent to the old fire-and-forget ("sent = success"): the suppress
+   *  window only opens right after a really delivered reminder, so at skip
+   *  time the session has just been reminded. Not counted as executed (the
+   *  reminder counter note stays on the ok route path), and cached in
+   *  recentResponses like every executed reply so a re-delivered command id
+   *  replays the cached skip. */
+  private skipReminder(env: Envelope, p: SendMessagePayload, policy: "drop-duplicate" | "drop-counter"): void {
+    const detail = {
+      taskType: "send.message" as AckTaskType,
+      requestID: env.id ?? "",
+      sessionID: p.sessionID,
+      taskID: env.id ?? p.taskID,
+      type: p.type,
+      eyeInstanceID: this.opts.identity.eyeInstanceID,
+      skipped: true,
+      reason: policy,
+    };
+    const response: UnifiedEnvelope<AckDetail> = {
+      time: this.frameNowMs(),
+      host: this.opts.identity.hostID,
+      agentType: this.opts.identity.agent as AgentType,
+      event: { type: EVENT.Ack, status: "success", detail },
+    };
+    if (this.transport.send(response) && typeof env.id === "string") {
+      this.recentResponses.set(env.id, { env: response, expiresAt: this.nowMs() + COMMAND_DEDUPE_TTL_MS });
+      if (this.recentResponses.size > COMMAND_DEDUPE_MAX) {
+        const now = this.nowMs();
+        for (const [rid, rec] of this.recentResponses) {
+          if (rec.expiresAt <= now) this.recentResponses.delete(rid);
+        }
+      }
+    }
   }
 
   private noteReminderExecuted(sessionID: string): void {

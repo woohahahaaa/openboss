@@ -414,6 +414,51 @@ describe("HTTP surface", () => {
     await expect(adapter.promptAsync("run-1", [{ type: "text", text: "show now" }])).rejects.toThrow("GUI bridge → 503");
   });
 
+  test("falls back to ACP when the GUI bridge port is dead", async () => {
+    // 连接拒绝/超时（fetch 网络层 throw）= 桥进程不在：回退 ACP 注入。
+    const savedToken = process.env["CODEBUDDY_GATEWAY_PASSWORD"];
+    process.env["CODEBUDDY_GATEWAY_PASSWORD"] = "test-token";
+    const root = projectsRootWith("target-project", "run-1", [line({ cwd: "/Users/Agent/WorkBuddy/target-project" })]);
+    const bridge = join(root, "bridge.json");
+    writeFileSync(bridge, JSON.stringify({ port: 54321, token: "bridge-token" }));
+    const calls: Array<{ url: string; body: string }> = [];
+    const fetchImpl = (async (url: unknown, init: unknown) => {
+      const u = String(url);
+      if (u.endsWith("/prompt")) {
+        throw new TypeError("fetch failed"); // dead port: ECONNREFUSED
+      }
+      calls.push({ url: u, body: (init as { body?: string }).body ?? "" });
+      if (u.endsWith("/api/v1/acp/connect")) {
+        return new Response(JSON.stringify({ connectionId: "cid-1", sessionToken: "tok-1" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      const parsed = JSON.parse((init as { body?: string }).body ?? "{}") as { method: string; id: string };
+      const frame = parsed.method === "initialize"
+        ? { jsonrpc: "2.0", id: parsed.id, result: { protocolVersion: 1 } }
+        : { jsonrpc: "2.0", id: parsed.id, result: { stopReason: "end_turn" } };
+      return new Response(`:ok\n\nevent: message\ndata: ${JSON.stringify(frame)}\n\n`, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    }) as typeof fetch;
+    try {
+      const adapter = new HttpWorkBuddyAdapter({
+        baseUrl: "http://127.0.0.1:8321",
+        projectsRoot: root,
+        fetchImpl,
+        guiBridgeEndpoint: bridge,
+      });
+      expect(await adapter.promptAsync("run-1", [{ type: "text", text: "show now" }])).toBe(true);
+      const promptCall = calls.find((c) => c.body.includes("session/prompt"));
+      expect(promptCall).toBeDefined();
+    } finally {
+      if (savedToken === undefined) delete process.env["CODEBUDDY_GATEWAY_PASSWORD"];
+      else process.env["CODEBUDDY_GATEWAY_PASSWORD"] = savedToken;
+    }
+  });
+
   test("promptAsync rejects empty text instead of faking success", async () => {
     const adapter = adapterFor(mkdtempSync(join(tmpdir(), "eye-wb-promptfail-")));
     await expect(

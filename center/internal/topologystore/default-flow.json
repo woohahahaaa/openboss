@@ -5,7 +5,8 @@
     "freeze-countdown",
     "deadline-trigger",
     "trigger-scopes",
-    "remind-failed-terminal"
+    "remind-failed-terminal",
+    "poll-heal-system-error-only"
   ],
   "nodes": [
     {
@@ -1213,7 +1214,7 @@
           "reportsDebug": false
         },
         "values": {
-          "rules": "[{\"name\":\"faultState\",\"match\":\"any\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"system_error;sick;deleted;archived;parent_archived\"}]}]"
+          "rules": "[{\"name\":\"faultState\",\"match\":\"any\",\"conds\":[{\"field\":\"State\",\"op\":\"=\",\"value\":\"system_error\"}]}]"
         },
         "routeHandles": [
           "faultState"
@@ -1231,7 +1232,7 @@
                   "match": "any",
                   "conds.0.field": "State",
                   "conds.0.op": "=",
-                  "conds.0.value": "system_error;sick;deleted;archived;parent_archived"
+                  "conds.0.value": "system_error"
                 }
               }
             ]
@@ -8930,7 +8931,7 @@
         },
         "values": {
           "valueType": "json",
-          "value": "{\"ReminderedCount\":\"+1\",\"LastRemindedAt\":\"now\",\"StateColor\":\"#f4514f\",\"RemindFailedCount\":\"0\"}"
+          "value": "{\"ReminderedCount\":\"+1\",\"LastRemindedAt\":\"now\",\"StateColor\":\"#f07900\",\"RemindFailedCount\":\"0\"}"
         },
         "nickname": "提醒成功写入值",
         "parent": "group-default-9"

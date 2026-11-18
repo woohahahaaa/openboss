@@ -469,7 +469,7 @@ function CenterPanel({
             return;
         }
         const pluginsOutdated = Object.keys(pluginUpdates ?? {}).length > 0;
-        if (snap.available || pluginsOutdated) return; // 横幅会出现，用户接着点"一键升级"
+        if (snap.available || pluginsOutdated) return; // 明细行会出现，用户接着点"一键升级"
         showNotice(`已是最新版本 v${snap.current}（插件也是最新）`, 'ok');
     };
 
@@ -597,6 +597,13 @@ function CenterPanel({
         });
     };
 
+    // 更新信息统一成明细行（版本对比），和「插件待更新」一样每项一行。
+    const centerUpdateLine = (() => {
+        const from = centerVersion ?? updateStatus?.current ?? '';
+        const to = updateStatus?.latest ?? '';
+        return from && to ? `Center 待更新：${from} → ${to}` : 'Center 有更新';
+    })();
+
     // 升级中的进度文案：准备中 → 百分比 + 大小 + 网速。
     const upgradeProgressText = (() => {
         if (!upgrading) return '';
@@ -630,31 +637,32 @@ function CenterPanel({
                     {checkBusy || updateStatus?.checking ? '检查中…' : '检查更新'}
                 </Button>
                 {(centerAvailable || hasPluginUpdates) && !upgrading && (
-                    <>
-                        <span className="wg-center-hero-latest">
-                            {centerAvailable
-                                ? hasPluginUpdates
-                                    ? `检测到新版本 v${updateStatus?.latest ?? ''}，插件有更新`
-                                    : `检测到新版本 v${updateStatus?.latest ?? ''}`
-                                : '插件有更新'}
-                        </span>
-                        <Button
-                            size="sm"
-                            variant="primary"
-                            className="wg-center-hero-upgrade"
-                            title="升级 Center 并重装所有落后的插件"
-                            onClick={() => setUpgradeConfirm(true)}
-                        >
-                            一键升级
-                        </Button>
-                    </>
+                    <Button
+                        size="sm"
+                        variant="primary"
+                        className="wg-center-hero-upgrade"
+                        title="升级 Center 并重装所有落后的插件"
+                        onClick={() => setUpgradeConfirm(true)}
+                    >
+                        一键升级
+                    </Button>
                 )}
             </div>
-            {hasPluginUpdates && (
-                <div className="wg-center-plugins">
-                    {`插件有更新：${pendingPlugins
-                        .map(([agent]) => agentDisplayName(agent))
-                        .join(' · ')}（点「一键升级」重装）`}
+            {(centerAvailable || hasPluginUpdates) && (
+                <div className="wg-center-updates">
+                    {centerAvailable && <div>{centerUpdateLine}</div>}
+                    {pendingPlugins.map(([agent, info]) => (
+                        <div key={agent}>
+                            {`插件待更新：${agentDisplayName(agent)} ${info.installed} → ${info.latest}`}
+                        </div>
+                    ))}
+                    <div className="wg-center-updates-hint">
+                        {centerAvailable
+                            ? hasPluginUpdates
+                                ? '点「一键升级」升级 Center 并重装插件'
+                                : '点「一键升级」升级 Center'
+                            : '点「一键升级」重装插件'}
+                    </div>
                 </div>
             )}
             {upgrading && <div className="wg-upgrade-msg">{upgradeProgressText}</div>}
