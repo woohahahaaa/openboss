@@ -1,5 +1,5 @@
 // Package selfupdate 负责 OpenBoss 的自升级：从公开仓库
-// woohahahaaa/openboss-releases 读取最新版本号，下载对应平台资产，校验
+// woohahahaaa/openboss 读取最新版本号，下载对应平台资产，校验
 // SHA256 后原地替换二进制与 EYE 目录。
 //
 // 版本号放在 release 资产 version.txt 里（而不是 GitHub API）：检查只是对
@@ -32,7 +32,7 @@ import (
 )
 
 const (
-	releaseRepo = "woohahahaaa/openboss-releases"
+	releaseRepo = "woohahahaaa/openboss"
 	baseURL     = "https://github.com/" + releaseRepo + "/releases/latest/download"
 
 	// maxDownloadBytes 是对单个资产的体积上限（防御异常响应把磁盘写满）。

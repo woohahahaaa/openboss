@@ -1,6 +1,6 @@
 # OpenBoss installer for Windows. Run in PowerShell:
 #
-#   irm https://raw.githubusercontent.com/woohahahaaa/openboss-releases/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/woohahahaaa/openboss/main/install.ps1 | iex
 #
 # 安装脚本做这些事：下载最新发行版、校验 SHA256、装到固定目录并加入用户
 # PATH、注册登录自启（任务计划程序，被安全软件拦截时退回启动文件夹）、在
@@ -15,7 +15,7 @@
 # 本文件由 woohkit 在 release 时按项目配置渲染生成，勿手改。
 $ErrorActionPreference = "Stop"
 
-$Base = "https://github.com/woohahahaaa/openboss-releases/releases/latest/download"
+$Base = "https://github.com/woohahahaaa/openboss/releases/latest/download"
 $Asset = "openboss-windows-amd64.zip"
 $Root = if ($env:OPENBOSS_HOME) { $env:OPENBOSS_HOME } else { Join-Path $env:LOCALAPPDATA "OpenBoss" }
 $AppDir = Join-Path $Root "app"

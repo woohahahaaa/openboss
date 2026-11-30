@@ -1,7 +1,7 @@
 #!/bin/sh
 # OpenBoss installer for macOS / Linux.
 #
-#   curl -fsSL https://raw.githubusercontent.com/woohahahaaa/openboss-releases/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/woohahahaaa/openboss/main/install.sh | sh
 #
 # 安装脚本做这些事：下载最新发行版、校验 SHA256、装到固定目录并链接到
 # PATH、注册登录自启（launchd / systemd --user）；macOS 还会把
@@ -17,7 +17,7 @@
 # 本文件由 woohkit 在 release 时按项目配置渲染生成，勿手改。
 set -eu
 
-BASE="https://github.com/woohahahaaa/openboss-releases/releases/latest/download"
+BASE="https://github.com/woohahahaaa/openboss/releases/latest/download"
 APP_DIR="${OPENBOSS_HOME:-$HOME/.openboss}/app"
 BIN_DIR="${OPENBOSS_BIN_DIR:-$HOME/.local/bin}"
 

@@ -109,8 +109,9 @@ proj_service_pause() {
 # 三、release
 # ===========================================================================
 
-RELEASE_REPO="woohahahaaa/openboss-releases"
-INSTALL_MIRROR="$RELEASE_REPO"
+# 发布到源码仓库本身（开源仓库）。安装器与 README 就在这个仓库的 main 分支
+# （release 时渲染回根目录并随发布提交），因此不再需要独立的镜像仓库。
+RELEASE_REPO="woohahahaaa/openboss"
 RELEASE_PLATFORMS="darwin-universal windows-amd64 linux-amd64 linux-arm64"
 RELEASE_PLATFORM_NOTE="macOS universal / Windows x64 / Linux x64+arm64"
 
