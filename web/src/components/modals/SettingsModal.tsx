@@ -383,6 +383,13 @@ function fmtMB(bytes: number): string {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** 检查更新的错误是完整的 Go 错误（含 URL 包装），提示条只留最后一段原因。 */
+function shortUpdateError(err: string): string {
+    const trimmed = err.trim();
+    const cut = trimmed.lastIndexOf(': ');
+    return cut >= 0 && cut + 2 < trimmed.length ? trimmed.slice(cut + 2) : trimmed;
+}
+
 function CenterPanel({
     agents,
     onPluginsUpdated,
@@ -471,7 +478,13 @@ function CenterPanel({
         }
         const pluginsOutdated = Object.keys(pluginUpdates ?? {}).length > 0;
         if (snap.available || pluginsOutdated) return; // 明细行会出现，用户接着点"一键升级"
-        showNotice(`已是最新版本 v${snap.current}（插件也是最新）`, 'ok');
+        if (snap.error) {
+            // 远端检查失败（超时、限流、404…）：不能当「已是最新」报——这里
+            // 是用户唯一能看到失败原因的地方。
+            showNotice(`检查更新失败：${shortUpdateError(snap.error)}`, 'error');
+            return;
+        }
+        showNotice(`已是最新版本 v${snap.current}（插件均为最新）`, 'ok');
     };
 
     /** 重装所有「宿主实际加载的版本 ≠ 库内版本」的插件；返回失败条目
