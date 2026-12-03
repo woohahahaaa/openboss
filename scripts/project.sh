@@ -194,3 +194,11 @@ proj_asset() {
     linux-arm64)      printf '%s\n' "openboss-linux-arm64.tar.gz" ;;
   esac
 }
+
+# proj_release_notes_extra — 发布说明的项目附加段（接在标准安装命令之后）。
+proj_release_notes_extra() {
+  printf '本版变更：\n'
+  printf '  - 内部调试界面（Session Sheet / Debug Console / 逻辑拓扑 / 配对支持 / 测试记录 / 会话详情弹窗）只在 dev 构建显示，正式版不再出现。\n'
+  printf '  - 设置页「提示语」更名为「提醒文案」；节点相关措辞由「扫描」改为「加载」（节点定义已随构建内置）。\n'
+  printf '  - 停在 1.14.0 或更早的机器，自动更新查的是旧仓库，请按上面的命令重装一次。\n'
+}
