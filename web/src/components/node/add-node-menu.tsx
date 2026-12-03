@@ -60,7 +60,7 @@ function AddNodeMenu({
                 role="menu"
             >
                 <div className="border-b border-border px-3 py-2 text-xs text-muted-foreground">
-                    {scanning ? '自动扫描中…' : total > 0 ? `扫描到 ${total} 个节点` : '未解析出函数'}
+                    {scanning ? '加载中…' : total > 0 ? `共 ${total} 个节点` : '未找到节点'}
                 </div>
                 {/* 触发器容器：固定置顶的特殊分组（像编组端口一样特殊处理）。
                     类型来自扫描结果（role=trigger），点它创建 type:"trigger" 的
@@ -122,7 +122,7 @@ function AddNodeMenu({
                 )}
                 <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
                     {scanning ? (
-                        <div className="px-2 py-6 text-center text-sm text-muted-foreground">扫描中…</div>
+                        <div className="px-2 py-6 text-center text-sm text-muted-foreground">加载中…</div>
                     ) : total === 0 ? (
                         <div className="px-2 py-6 text-center text-xs text-muted-foreground leading-relaxed">
                             未在 center/internal/nodelogic 解析出函数

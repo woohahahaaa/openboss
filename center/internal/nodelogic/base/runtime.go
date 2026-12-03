@@ -17,7 +17,7 @@ type Runtime struct {
 	// SendReminder 送一条提醒到会话的配对 eye；返回是否成功。
 	SendReminder func(sessionID, text string) bool
 	// RemindText 按提醒来源渲染提醒正文：source = supervisor / progress
-	// 提示语（与设置页的两份全局文案同名）；sessionID 用于取该会话的
+	// 提醒文案（与设置页的两份全局文案同名）；sessionID 用于取该会话的
 	// 静默/进度上下文做变量替换。返回渲染后的正文。
 	RemindText func(source, sessionID string) string
 	// Boss 处理一次 boss 工具调用：eventType= boss_quiet|boss_stop|boss_progress

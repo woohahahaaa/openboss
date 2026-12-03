@@ -20,6 +20,7 @@ import { ModalOverlay } from '@/components/ModalOverlay';
 import { ProcessSwitchConfirmModal } from '@/components/modals/ProcessSwitchConfirmModal';
 import { Broom } from 'lucide-react';
 import { NotificationsProvider, useNotifications } from '@/lib/notifications';
+import { IS_DEV_BUILD } from '@/lib/devMode';
 import {
     useFrozenCenterState,
     useSelection,
@@ -46,8 +47,22 @@ const EXPAND_KEY = 'openboss.expandedAgent';
 // when state.agents happens to be empty for any reason.
 const INSTALL_FLAG_KEY = 'openboss.hasInstalledAgent';
 
+/** 仅开发构建可用的工具页（入口都藏在系统设置里；非 dev 下 URL 直达也不行）。 */
+const DEV_ONLY_PAGES = new Set([
+    '/session-sheet',
+    '/debug',
+    '/debug/console',
+    '/plugin-test',
+    '/ui-debug',
+    '/topology',
+]);
+
 export function App() {
     const { pathname } = useLocation();
+    // 非 dev 构建：这些工具页连 URL 直达也堵掉，落回主界面（入口同样隐藏）。
+    if (!IS_DEV_BUILD && DEV_ONLY_PAGES.has(pathname)) {
+        return <Navigate to="/" replace />;
+    }
     if (pathname === '/session-sheet') {
         return <SessionSheetPage />;
     }

@@ -16,6 +16,7 @@ import {
 } from '@/lib/types';
 import { chipColor } from '@/lib/colors';
 import { SessionEditModal, type SessionEditUpdates } from '@/components/modals/SessionEditModal';
+import { IS_DEV_BUILD } from '@/lib/devMode';
 import {
     ROW,
     PROJECT_ROW,
@@ -138,11 +139,12 @@ export function SessionTree({
     const handleRowClick = (node: SheetNode) => {
         if (readOnly) return;
         onSelect?.(node);
-        setEditing(node);
+        // 会话详情弹窗只在 dev 构建里存在（非 dev 下点行不开窗）。
+        if (IS_DEV_BUILD) setEditing(node);
     };
 
     return (
-        <div className="wg-tree-scroll">
+        <div className={`wg-tree-scroll${IS_DEV_BUILD ? '' : ' wg-no-detail'}`}>
             <div
                 className="wg-sheet"
                 style={{
@@ -240,7 +242,7 @@ export function SessionTree({
                 })}
             </div>
 
-            {editing && (
+            {IS_DEV_BUILD && editing && (
                 <SessionEditModal
                     node={editing}
                     agent={agent}

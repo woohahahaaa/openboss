@@ -589,8 +589,8 @@ func runServer(dev bool, logf func(string, ...interface{})) error {
 			}
 			return s.SendRemind(context.Background(), sessionID, text, suppressUntil) == nil
 		},
-		// RemindText 渲染「发送提醒」节点的两份内置文案：监工提示语 / 进度
-		// 汇报提示语（与设置页全局文案同名、同模板渲染）。会话上下文取自
+		// RemindText 渲染「发送提醒」节点的两份内置文案：监工提醒 / 进度提醒
+		// （与设置页全局文案同名、同模板渲染）。会话上下文取自
 		// 会话活动表；查不到记录时用零值（%min 走渲染器的下限 1）。
 		RemindText: func(source, sessionID string) string {
 			cfgMu.RLock()

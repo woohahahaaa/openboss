@@ -41,7 +41,7 @@ type nodeEngineGateway struct {
 func newNodeEngineGateway(store *topologystore.Store, onError func(string)) *nodeEngineGateway {
 	// 进度提醒间隔进节点系统的配置快照：派生字段 progressRemindDue（画布
 	// 「判断进度提醒」的 intervalDue 分支）按它算，不再写死分钟数。装配时读
-	// 一次配置，与 boss 分派捕获 cfg 同口径（设置页对提示语的保存口径同样是
+	// 一次配置，与 boss 分派捕获 cfg 同口径（设置页对提醒文案的保存口径同样是
 	// 「重启 center 后生效」）；读不到时 base 退回源码默认。
 	if c, err := config.Load(); err == nil {
 		base.SetProgressRemindSec(c.ProgressReportRemindMin * 60)

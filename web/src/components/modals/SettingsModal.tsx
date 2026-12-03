@@ -38,15 +38,16 @@ import { useUpdateStatus } from '@/lib/update';
 import { useEyeUpdates } from '@/lib/eye-update';
 import { agentDisplayName } from '@/lib/agentNames';
 import { restartHintText } from '@/lib/restart-hint';
+import { IS_DEV_BUILD } from '@/lib/devMode';
 
 type Tab = 'center' | 'prompt' | 'specialStates' | 'pairing' | 'pluginTest';
 
-const TABS: { id: Tab; label: string }[] = [
+const TABS: { id: Tab; label: string; devOnly?: boolean }[] = [
     { id: 'center', label: 'OpenBoss' },
-    { id: 'prompt', label: '提示语' },
-    { id: 'specialStates', label: '特殊 state 标记' },
-    { id: 'pairing', label: '配对支持' },
-    { id: 'pluginTest', label: '测试记录' },
+    { id: 'prompt', label: '提醒文案' },
+    { id: 'specialStates', label: '特殊 state 标记', devOnly: true },
+    { id: 'pairing', label: '配对支持', devOnly: true },
+    { id: 'pluginTest', label: '测试记录', devOnly: true },
 ];
 
 // Each placeholder is content-named; the server substitutes every occurrence
@@ -309,7 +310,7 @@ export function SettingsModal({ state, onClose, onPluginsUpdated }: SettingsModa
             <div className="wg-settings-body">
                 <div className="wg-settings-main">
                     <div className="wg-modal-nav">
-                        {TABS.map((t) => (
+                        {TABS.filter((t) => !t.devOnly || IS_DEV_BUILD).map((t) => (
                             <div
                                 key={t.id}
                                 className={`wg-row ${tab === t.id ? 'active' : ''}`}
@@ -673,8 +674,9 @@ function CenterPanel({
                     {notice.text}
                 </div>
             )}
-            <div className="wg-center-group">
-                <div className="wg-section-title">工具</div>
+            {IS_DEV_BUILD && (
+                <div className="wg-center-group">
+                    <div className="wg-section-title">工具</div>
                 <div className="wg-center-row">
                     <div className="wg-center-cell">
                         <Button
@@ -728,6 +730,7 @@ function CenterPanel({
                     </div>
                 </div>
             </div>
+            )}
             <div className="wg-center-group">
                 <div className="wg-section-title">系统操作</div>
                 <div className="wg-center-row">
@@ -1005,15 +1008,15 @@ function SpecialStatesPanel() {
 
 type PromptTab = 'agentmd' | 'toolguide' | 'merged' | 'monitor' | 'progress';
 
-const PROMPT_TABS: Array<{ id: PromptTab; label: string }> = [
+const PROMPT_TABS: Array<{ id: PromptTab; label: string; devOnly?: boolean }> = [
     { id: 'agentmd', label: 'Agent.md 全局提示' },
-    { id: 'toolguide', label: 'Agent 侧 Tool 说明' },
-    { id: 'monitor', label: '监工提示语' },
-    { id: 'progress', label: '进度汇报提示语' },
-    { id: 'merged', label: '监工&进度汇报提示语' },
+    { id: 'toolguide', label: 'Agent 侧 Tool 说明', devOnly: true },
+    { id: 'monitor', label: '监工提醒' },
+    { id: 'progress', label: '进度提醒' },
+    { id: 'merged', label: '监工&进度汇报合并提示' },
 ];
 
-/** 每个 tab 对应的「恢复默认」scope（监工提示语的 scope 名是 prompt）。 */
+/** 每个 tab 对应的「恢复默认」scope（监工提醒的 scope 名是 prompt）。 */
 const PROMPT_TAB_RESET_SCOPE: Record<PromptTab, 'prompt' | 'progress' | 'merged' | 'agentmd' | 'toolguide'> = {
     agentmd: 'agentmd',
     toolguide: 'toolguide',
@@ -1079,7 +1082,7 @@ function PromptPanel({ state }: { state: CenterState | null }) {
         const err = await saveConfig(undefined, text, progressText, mergedText, agentMdText, toolGuideText);
         setMsg(err ? `保存失败: ${err}` : '已保存（重启 center 后生效）');
         push({
-            text: err ? `提示语保存失败：${err}` : '提示语已保存（重启 center 后生效）',
+            text: err ? `提醒文案保存失败：${err}` : '提醒文案已保存（重启 center 后生效）',
             kind: err ? 'error' : 'success',
         });
     };
@@ -1129,7 +1132,7 @@ function PromptPanel({ state }: { state: CenterState | null }) {
                 </div>
             )}
             <div className="wg-prompt-tabs">
-                {PROMPT_TABS.map((t) => (
+                {PROMPT_TABS.filter((t) => !t.devOnly || IS_DEV_BUILD).map((t) => (
                     <Button
                         key={t.id}
                         size="sm"
@@ -1157,7 +1160,7 @@ function PromptPanel({ state }: { state: CenterState | null }) {
                     ) : progressTab ? (
                         '主会话距上次 progress 汇报超过设定间隔时，Center 按此文案向会话注入进度提醒。变量（如 %progressReportRemindMin、%progressPercent、%progressReportedAt、%currentTime）会被替换为实际值。boss 工具会自动以标签样式高亮。'
                     ) : mergedTab ? (
-                        '「监工提示语」与「进度汇报提示语」的合并版：一条文案同时说清静默时长与进度检查，两套变量都可以用。当前没有提醒通道发送它，是给需要统一措辞时备用的文案。'
+                        '「监工提醒」与「进度提醒」的合并文案：一条文案同时说清静默时长与进度检查，两套变量都可以用。当前没有提醒通道发送它，是给需要统一措辞时备用的文案。'
                     ) : toolGuideTab ? (
                         '这份文案是 Agent 侧统一的 boss 工具说明（含 action 参数契约：stop | progress | quiet）。保存后 Center 会在下次安装插件时把它写到各插件目录的 tool-guide.md，插件启动时读取作为工具说明——修改后需要重新安装 Agent 插件才会生效。'
                     ) : (

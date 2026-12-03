@@ -54,6 +54,10 @@
 .wg-session-row.active {
     background: var(--muted);
 }
+/* 非 dev 构建：会话详情弹窗整体不可用（点行不开窗），行也别摆出可点的样子。 */
+.wg-tree-scroll.wg-no-detail .wg-session-row {
+    cursor: default;
+}
 
 /* part-pre1 —— 树形装饰（Section 1）。固定宽度由 JS 算，里面一条横线，
    横线 y = status light 中心（17px），右对齐，宽 32px（左端与 trunk 竖线对齐，

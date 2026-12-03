@@ -7984,7 +7984,7 @@
               "hasDefault": true,
               "defaultText": "manual",
               "role": "config",
-              "help": "提醒正文来源：supervisor = 设置页的监工提示语文案（发送时按会话渲染变量）/ progress = 设置页的进度汇报提示语文案 / manual = 使用下方提醒文案",
+              "help": "提醒正文来源：supervisor = 设置页「监工提醒」的文案（发送时按会话渲染变量）/ progress = 设置页「进度提醒」的文案 / manual = 使用下方提醒文案",
               "enum": [
                 "supervisor",
                 "progress",
@@ -8039,7 +8039,7 @@
               "hasDefault": true,
               "defaultText": "manual",
               "role": "config",
-              "help": "提醒正文来源：supervisor = 设置页的监工提示语文案（发送时按会话渲染变量）/ progress = 设置页的进度汇报提示语文案 / manual = 使用下方提醒文案",
+              "help": "提醒正文来源：supervisor = 设置页「监工提醒」的文案（发送时按会话渲染变量）/ progress = 设置页「进度提醒」的文案 / manual = 使用下方提醒文案",
               "enum": [
                 "supervisor",
                 "progress",
@@ -8094,7 +8094,7 @@
               "hasDefault": true,
               "defaultText": "manual",
               "role": "config",
-              "help": "提醒正文来源：supervisor = 设置页的监工提示语文案（发送时按会话渲染变量）/ progress = 设置页的进度汇报提示语文案 / manual = 使用下方提醒文案",
+              "help": "提醒正文来源：supervisor = 设置页「监工提醒」的文案（发送时按会话渲染变量）/ progress = 设置页「进度提醒」的文案 / manual = 使用下方提醒文案",
               "enum": [
                 "supervisor",
                 "progress",

@@ -102,7 +102,7 @@ func Test发送提醒ManualUsesConfiguredText(t *testing.T) {
 }
 
 // Test发送提醒TemplateSourceRendersViaRuntime 选了内置文案来源时，正文取自
-// runtime 渲染结果（监工提示语 / 进度汇报提示语），手填文案被忽略。
+// runtime 渲染结果（监工提醒 / 进度提醒），手填文案被忽略。
 func Test发送提醒TemplateSourceRendersViaRuntime(t *testing.T) {
 	base.SetRuntime(&base.Runtime{
 		RemindText: func(source, sessionID string) string {

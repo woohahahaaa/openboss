@@ -99,13 +99,13 @@ export function LogicTopologyPage() {
                 <div className="flex flex-col leading-tight">
                     <span className="text-sm font-semibold tracking-tight">逻辑拓扑</span>
                     <span className="text-xs text-muted-foreground">
-                        节点系统 · 自动扫描 nodelogic 逻辑函数生成节点
+                        节点系统 · 节点定义随构建内置
                     </span>
                 </div>
                 {/* 标题栏右侧：扫描状态 + 节点 UI 调试入口（全库唯一入口，另开窗口）。 */}
                 <div className="ml-auto flex items-center gap-2">
                     {scanning && (
-                        <span className="text-xs text-muted-foreground">自动扫描中…</span>
+                        <span className="text-xs text-muted-foreground">加载中…</span>
                     )}
                     <Button
                         variant="ghost"

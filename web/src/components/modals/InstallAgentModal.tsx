@@ -18,6 +18,7 @@ import { opSummaryLine } from '@/lib/opSummary';
 import { installErrorHint } from '@/lib/installErrorHints';
 import { agentDisplayName } from '@/lib/agentNames';
 import { restartHintText } from '@/lib/restart-hint';
+import { IS_DEV_BUILD } from '@/lib/devMode';
 import { ChatGPTHookAuthorization } from '@/components/modals/ChatGPTHookAuthorization';
 import { OpSummary } from '@/components/modals/OpSummary';
 import { OP_VERBS } from '@/lib/opVerbs';
@@ -612,7 +613,7 @@ export function InstallAgentModal({ onInstalled, onClose, initialAgent }: Instal
                                     onClick={() => setUninstallAgent(entry.agent)}
                                     className="wg-agp-uninstall"
                                 >
-                                    卸载
+                                    卸载插件
                                 </Button>
                             </div>
                         </div>
@@ -715,10 +716,22 @@ function UninstallAgentSteps({ agent }: { agent: string }) {
 
     const steps = plan?.steps ?? [];
     const hasResidual = steps.some((s) => !s.done);
+    const residualCount = steps.filter((s) => !s.done).length;
+    // 非 dev：不摆每步 op 明细，只报残留数量；「已无残留」由下面按钮行说。
+    const plainSummary = IS_DEV_BUILD
+        ? null
+        : plan == null
+          ? loading
+              ? '正在检查残留…'
+              : '无法读取卸载计划'
+          : residualCount > 0
+            ? `检测到 ${residualCount} 项待清理，卸载会删除已安装的文件并恢复配置。`
+            : null;
 
     return (
         <div className="wg-ig">
-            {plan == null && loading ? (
+            {plainSummary && <div className="wg-ig-none">{plainSummary}</div>}
+            {IS_DEV_BUILD && (plan == null && loading ? (
                 // Residual scan in progress: per-row spinners.
                 <table className="wg-ig-table">
                     <thead>
@@ -775,29 +788,31 @@ function UninstallAgentSteps({ agent }: { agent: string }) {
                             )}
                         </tbody>
                     </table>
-                    <div className="wg-ig-actions-row">
-                        {uninstalled && (
-                            <span className="wg-ig-result-tip ok">卸载成功</span>
-                        )}
-                        {hasResidual ? (
-                            <Button
-                                size="sm"
-                                variant="primary"
-                                disabled={uninstalling}
-                                onClick={() => void runUninstall()}
-                            >
-                                {uninstalling ? '卸载中…' : '卸载'}
-                            </Button>
-                        ) : (
-                            <>
-                                <div className="wg-ig-none">已无残留，无需卸载</div>
-                                <Button size="sm" variant="default" disabled>
-                                    卸载
-                                </Button>
-                            </>
-                        )}
-                    </div>
                 </>
+            ))}
+            {plan != null && (
+                <div className="wg-ig-actions-row">
+                    {uninstalled && (
+                        <span className="wg-ig-result-tip ok">卸载成功</span>
+                    )}
+                    {hasResidual ? (
+                        <Button
+                            size="sm"
+                            variant="primary"
+                            disabled={uninstalling}
+                            onClick={() => void runUninstall()}
+                        >
+                            {uninstalling ? '卸载中…' : '卸载'}
+                        </Button>
+                    ) : (
+                        <>
+                            <div className="wg-ig-none">已无残留，无需卸载</div>
+                            <Button size="sm" variant="default" disabled>
+                                卸载
+                            </Button>
+                        </>
+                    )}
+                </div>
             )}
         </div>
     );

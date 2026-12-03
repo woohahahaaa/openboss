@@ -3220,16 +3220,16 @@ const edgeSeq = useRef(0);
                             <EmptyHeader>
                                 <EmptyTitle>
                                     {scanning
-                                        ? '正在自动扫描 nodelogic…'
+                                        ? '正在加载节点定义…'
                                         : scanned.length === 0
-                                          ? '未扫描到节点'
+                                          ? '未找到节点'
                                           : '画布是空的'}
                                 </EmptyTitle>
                                 <EmptyDescription>
                                     {scanning
-                                        ? '扫描范围：center/internal/nodelogic（Go + TS）'
+                                        ? '节点定义内置在 Center 中，开发态实时读源码'
                                         : scanned.length === 0
-                                          ? '扫描完成但未解析出函数；查看页顶错误横幅或 Center 日志'
+                                          ? '内置定义未解析出函数；查看页顶错误横幅或 Center 日志'
                                           : '点右下角「＋」选择要添加的节点，或在画布上右键'}
                                 </EmptyDescription>
                             </EmptyHeader>

@@ -15,7 +15,7 @@ export interface ConfigSnapshot {
     version: string;
     reminderText: string;
     progressReportText: string;
-    /** 「监工&进度汇报提示语」合并版（预留文案，暂无提醒通道使用）。 */
+    /** 「监工提醒」与「进度提醒」的合并版（预留文案，暂无提醒通道使用）。 */
     mergedReminderText?: string;
     agentMdText?: string;
     toolGuideText?: string;
@@ -501,8 +501,8 @@ export async function bossStopSession(sessionID: string): Promise<SessionTestRes
 export type SessionReminderKind = 'monitor' | 'progress';
 
 /**
- * POST /api/session/test/remind — send the configured 监工提示语 / 进度汇报
- * 提示语 (server-side rendered, like the automatic reminders) to the session.
+ * POST /api/session/test/remind — send the configured 监工提醒 / 进度提醒
+ * 文案 (server-side rendered, like the automatic reminders) to the session.
  */
 export async function sendSessionReminder(
     sessionID: string,
