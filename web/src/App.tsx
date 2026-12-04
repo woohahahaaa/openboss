@@ -443,14 +443,17 @@ const handleSelectAgent = (info: AgentInfo) => {
                     <span className="wg-content-sub">
                         {flat.filter((f) => f.kind === 'session').length} session <span className="wg-content-sep"> · </span>
                         {activeAgent?.pairingEnabled ? (
-                            <button
-                                type="button"
-                                className="wg-eye-count"
-                                onClick={() => setEyePanelOpen(true)}
-                                title="查看当前 EYE 与它们监控的 session"
-                            >
-                                eye {activeAgent?.eyeSessions.filter((item) => item.sessionIDs.length > 0).length ?? 0}/{activeAgent?.eyeSessions.length ?? 0}
-                            </button>
+                            // dev 构建不摆 eye 计数（配对状态的参考意义只在正式版）。
+                            !IS_DEV_BUILD && (
+                                <button
+                                    type="button"
+                                    className="wg-eye-count"
+                                    onClick={() => setEyePanelOpen(true)}
+                                    title="查看当前 EYE 与它们监控的 session"
+                                >
+                                    eye {activeAgent?.eyeSessions.filter((item) => item.sessionIDs.length > 0).length ?? 0}/{activeAgent?.eyeSessions.length ?? 0}
+                                </button>
+                            )
                         ) : activeAgent?.pairingSupported ? (
                             <span className="wg-eye-count-failed" title="该宿主支持配对，但还没有注册可配对的 EYE，当前按 Agent 归属路由">
                                 session 和 EYE 配对暂未生效
